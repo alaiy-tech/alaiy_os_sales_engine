@@ -28,6 +28,15 @@
   "source_section",
   "ng_product_id",
   "ng_variant_id",
+  "ng_title",
+  "ng_image",
+  "ng_price",
+  "ng_month_sold",
+  "customer",
+  "category",
+  "source_path",
+  "candidate_on",
+  "rejected_on",
   "lane",
   "listing_mode",
   "column_break_source",
@@ -70,7 +79,6 @@
    "fieldtype": "Link",
    "label": "Supplier Product",
    "options": "Supplier Product",
-   "reqd": 1,
    "in_list_view": 1
   },
   {
@@ -86,7 +94,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Proposed\nApproved\nListing\nLive\nPaused\nStopped\nRejected",
+   "options": "Candidate\nProposed\nApproved\nListing\nLive\nPaused\nStopped\nRejected",
    "default": "Proposed",
    "in_list_view": 1,
    "in_standard_filter": 1
@@ -192,6 +200,56 @@
    "fieldname": "ng_variant_id",
    "fieldtype": "Data",
    "label": "NayaGlobal variant id"
+  },
+  {
+   "fieldname": "ng_title",
+   "fieldtype": "Small Text",
+   "label": "NayaGlobal title"
+  },
+  {
+   "fieldname": "ng_image",
+   "fieldtype": "Data",
+   "label": "NayaGlobal image"
+  },
+  {
+   "fieldname": "ng_price",
+   "fieldtype": "Currency",
+   "label": "NayaGlobal price",
+   "options": "INR"
+  },
+  {
+   "fieldname": "ng_month_sold",
+   "fieldtype": "Int",
+   "label": "NayaGlobal monthly sales"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Retailer",
+   "options": "Customer",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "category",
+   "fieldtype": "Data",
+   "label": "Retailer category",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "source_path",
+   "fieldtype": "Select",
+   "label": "Found by",
+   "options": "\nSupply-led\nDemand-led"
+  },
+  {
+   "fieldname": "candidate_on",
+   "fieldtype": "Date",
+   "label": "Candidate on"
+  },
+  {
+   "fieldname": "rejected_on",
+   "fieldtype": "Date",
+   "label": "Rejected on"
   },
   {
    "fieldname": "lane",
@@ -346,7 +404,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-23 18:30:00.000000",
+ "modified": "2026-11-23 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Product",
