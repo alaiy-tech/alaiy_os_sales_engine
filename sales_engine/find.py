@@ -107,8 +107,6 @@ def add_candidate(product, category, customer, limits):
 		"source_path": "Supply-led",
 		"candidate_on": today(),
 		"rejected_on": None,
-		"matched_on": None,
-		"matches": [],
 		"ng_product_id": product["product_id"],
 		"ng_variant_id": variant,
 		"ng_title": product.get("title"),

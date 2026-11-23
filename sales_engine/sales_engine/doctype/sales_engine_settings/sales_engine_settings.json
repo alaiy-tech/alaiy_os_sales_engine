@@ -22,7 +22,6 @@
   "column_break_runs",
   "candidates_per_day",
   "proposals_per_day",
-  "matches_per_candidate",
   "rank_pool_size",
   "rank_batch_size",
   "recompute_days",
@@ -132,11 +131,6 @@
    "label": "Proposals per day"
   },
   {
-   "fieldname": "matches_per_candidate",
-   "fieldtype": "Int",
-   "label": "Match: Amazon listings per candidate"
-  },
-  {
    "fieldname": "rank_pool_size",
    "fieldtype": "Int",
    "label": "Rank: pool size"
@@ -188,7 +182,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-23 21:00:00.000000",
+ "modified": "2026-11-23 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Settings",
