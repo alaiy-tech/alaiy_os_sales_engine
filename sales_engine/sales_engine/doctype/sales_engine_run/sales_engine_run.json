@@ -1,0 +1,137 @@
+{
+ "actions": [],
+ "creation": "2026-11-19 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "skill",
+  "operator",
+  "session_id",
+  "model",
+  "message",
+  "reply",
+  "tool_calls",
+  "components",
+  "column_break_usage",
+  "stop_reason",
+  "input_tokens",
+  "cache_read_tokens",
+  "output_tokens",
+  "elapsed_ms"
+ ],
+ "fields": [
+  {
+   "fieldname": "skill",
+   "fieldtype": "Data",
+   "label": "Skill",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "operator",
+   "fieldtype": "Link",
+   "label": "Operator",
+   "options": "User",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "session_id",
+   "fieldtype": "Data",
+   "label": "Session",
+   "read_only": 1
+  },
+  {
+   "fieldname": "model",
+   "fieldtype": "Data",
+   "label": "Model",
+   "read_only": 1
+  },
+  {
+   "fieldname": "message",
+   "fieldtype": "Small Text",
+   "label": "Message",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reply",
+   "fieldtype": "Long Text",
+   "label": "Reply",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tool_calls",
+   "fieldtype": "JSON",
+   "label": "Tool calls",
+   "read_only": 1,
+   "description": "One entry per call: tool, status (ok, error, blocked) and the gate that held it."
+  },
+  {
+   "fieldname": "components",
+   "fieldtype": "JSON",
+   "label": "Components shown",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_usage",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "stop_reason",
+   "fieldtype": "Data",
+   "label": "Stop reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "input_tokens",
+   "fieldtype": "Int",
+   "label": "Input tokens",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cache_read_tokens",
+   "fieldtype": "Int",
+   "label": "Cached input tokens",
+   "read_only": 1
+  },
+  {
+   "fieldname": "output_tokens",
+   "fieldtype": "Int",
+   "label": "Output tokens",
+   "read_only": 1
+  },
+  {
+   "fieldname": "elapsed_ms",
+   "fieldtype": "Int",
+   "label": "Time (ms)",
+   "in_list_view": 1,
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-11-19 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Engine",
+ "name": "Sales Engine Run",
+ "owner": "Administrator",
+ "states": [],
+ "track_changes": 0,
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "in_create": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "description": "One row per merchant-agent turn: what ran, what it called, what it cost. Written by sales_engine.api.",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "System Manager"
+  },
+  {
+   "read": 1,
+   "role": "OS Manager"
+  }
+ ]
+}

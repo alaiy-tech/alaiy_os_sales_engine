@@ -9,6 +9,10 @@ readme = "README.md"
 dynamic = ["version"]
 dependencies = [
     # "frappe~=16.0.0" # Installed and managed by bench.
+    "anthropic~=2.10",
+    "langchain-anthropic~=1.7",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
 ]
 
 [build-system]

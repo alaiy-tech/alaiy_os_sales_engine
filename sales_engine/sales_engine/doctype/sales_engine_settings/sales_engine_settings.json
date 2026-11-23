@@ -1,0 +1,96 @@
+{
+ "actions": [],
+ "creation": "2026-11-19 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "model_section",
+  "anthropic_api_key",
+  "refusal_fallback",
+  "agent_section",
+  "reply_instructions",
+  "agent_config",
+  "amazon_section",
+  "production_url",
+  "production_api_key",
+  "amazon_connection"
+ ],
+ "fields": [
+  {
+   "fieldname": "model_section",
+   "fieldtype": "Section Break",
+   "label": "Model"
+  },
+  {
+   "fieldname": "anthropic_api_key",
+   "fieldtype": "Password",
+   "label": "Anthropic API key",
+   "length": 300
+  },
+  {
+   "fieldname": "refusal_fallback",
+   "fieldtype": "Check",
+   "label": "Retry a safety refusal on another model",
+   "description": "Anthropic's server-side fallback (beta server-side-fallback-2026-07-01, fallbacks: default)."
+  },
+  {
+   "fieldname": "agent_section",
+   "fieldtype": "Section Break",
+   "label": "Merchant agent"
+  },
+  {
+   "fieldname": "reply_instructions",
+   "fieldtype": "Long Text",
+   "label": "Reply instructions",
+   "description": "How the agent writes its replies: length, Markdown, tables, links. Replaces the reference rules (a sentence or two of plain prose, no tables). Leave empty to keep those."
+  },
+  {
+   "fieldname": "agent_config",
+   "fieldtype": "JSON",
+   "label": "Agent config",
+   "description": "Every MerchantAgentConfig value. Edit it on /sales-engine-pipeline."
+  },
+  {
+   "fieldname": "amazon_section",
+   "fieldtype": "Section Break",
+   "label": "Amazon store (production)"
+  },
+  {
+   "fieldname": "production_url",
+   "fieldtype": "Data",
+   "label": "Production URL",
+   "description": "The Frappe site that runs the Amazon SP-API connector, e.g. https://desk.example.com"
+  },
+  {
+   "fieldname": "production_api_key",
+   "fieldtype": "Password",
+   "label": "Production API key",
+   "length": 300,
+   "description": "api_key:api_secret of a user who can read Amazon Product Listing, Amazon FBA Inventory and Sales Order."
+  },
+  {
+   "fieldname": "amazon_connection",
+   "fieldtype": "Data",
+   "label": "Amazon connection",
+   "description": "Name of the Amazon Connection on production whose data the agent reads."
+  }
+ ],
+ "links": [],
+ "modified": "2026-11-19 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Engine",
+ "name": "Sales Engine Settings",
+ "owner": "Administrator",
+ "states": [],
+ "track_changes": 0,
+ "issingle": 1,
+ "description": "Everything the Sales Engine pipeline runs with. Set on /sales-engine-pipeline.",
+ "permissions": [
+  {
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "role": "System Manager"
+  }
+ ]
+}

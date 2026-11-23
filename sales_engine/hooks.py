@@ -5,6 +5,9 @@ app_description = "Merchant agent for Alaiy Commerce OS: sales, catalog, invento
 app_email = "mail@alaiy.com"
 app_license = "agpl-3.0"
 
+# Sales Engine runs on top of Alaiy OS (which itself requires ERPNext).
+required_apps = ["alaiy_os"]
+
 # Apps
 # ------------------
 

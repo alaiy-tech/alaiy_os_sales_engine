@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sales Engine</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+	--ink: #17202b;
+	--soft: #5b6673;
+	--faint: #8b95a0;
+	--paper: #f4f5f2;
+	--card: #ffffff;
+	--line: #dfe3dc;
+	--accent: #1f5fbf;
+	--accent-soft: #e8eefa;
+	--good: #1f7a4d;
+	--warn: #b3741a;
+	--bad: #b42318;
+	--body: "Figtree", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 15px/1.5 var(--body); }
+button, input, textarea { font: inherit; color: inherit; }
+header { display: flex; align-items: baseline; gap: 16px; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
+header h1 { margin: 0; font-size: 18px; font-weight: 700; }
+header .status { color: var(--soft); font-size: 13px; }
+header .status b { font-weight: 600; color: var(--ink); }
+header .nav { margin-left: auto; color: var(--accent); font-size: 13px; text-decoration: none; }
+header .who { color: var(--soft); font-size: 13px; }
+.layout { display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; gap: 16px; padding: 16px 24px; height: calc(100vh - 58px); }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; min-height: 0; }
+.panel h2 { margin: 0; padding: 12px 14px; font-size: 13px; font-weight: 600; color: var(--soft); text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--line); }
+.skills { padding: 8px; overflow: auto; }
+.skill { display: block; width: 100%; text-align: left; padding: 10px; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.skill:hover { background: var(--paper); }
+.skill.on { background: var(--accent-soft); }
+.skill b { display: block; font-weight: 600; font-size: 14px; }
+.skill span { display: block; font-size: 12.5px; color: var(--soft); line-height: 1.35; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.side-actions { padding: 10px; border-top: 1px solid var(--line); display: grid; gap: 6px; }
+.link { background: none; border: 0; color: var(--accent); cursor: pointer; text-align: left; padding: 4px; font-size: 13px; }
+.chat { overflow: auto; padding: 16px; flex: 1; display: flex; flex-direction: column; gap: 14px; }
+.empty { color: var(--soft); margin: auto; text-align: center; max-width: 420px; }
+.msg { max-width: 90%; }
+.msg.user { align-self: flex-end; background: var(--accent); color: #fff; padding: 9px 13px; border-radius: 12px 12px 2px 12px; white-space: pre-wrap; }
+.msg.agent { align-self: flex-start; }
+.msg.agent .text { line-height: 1.5; }
+.msg.agent .text > :first-child { margin-top: 0; }
+.msg.agent .text > :last-child { margin-bottom: 0; }
+.msg.agent .text p, .msg.agent .text ul, .msg.agent .text ol { margin: 0 0 8px; }
+.msg.agent .text ul, .msg.agent .text ol { padding-left: 20px; }
+.msg.agent .text h1, .msg.agent .text h2, .msg.agent .text h3, .msg.agent .text h4 { font-size: 15px; margin: 12px 0 6px; }
+.msg.agent .text a { color: var(--accent); }
+.msg.agent .text code { font-size: 12.5px; background: var(--accent-soft); padding: 1px 4px; border-radius: 4px; }
+.msg.agent .text .table-wrap { overflow-x: auto; margin: 0 0 8px; }
+.msg.agent .text table { border-collapse: collapse; font-size: 13px; background: var(--card); }
+.msg.agent .text th, .msg.agent .text td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+.msg.agent .text th { background: var(--paper); font-weight: 600; }
+.msg.error { color: var(--bad); }
+.meta { font-size: 12px; color: var(--faint); margin-top: 6px; }
+.meta a { color: var(--faint); }
+details.tools { font-size: 12.5px; color: var(--soft); margin-top: 6px; }
+details.tools summary { cursor: pointer; }
+details.tools li { margin: 2px 0; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; background: #fbfcfa; }
+.card h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.tile { border: 1px solid var(--line); border-radius: 6px; padding: 8px; background: var(--card); }
+.tile .k { font-size: 12px; color: var(--soft); }
+.tile .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .d { font-size: 12px; }
+.up { color: var(--good); } .down { color: var(--bad); }
+.digest li { margin: 4px 0; }
+.digest .why { color: var(--soft); font-size: 13px; }
+table.diff { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.diff td, table.diff th { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
+table.diff th { color: var(--soft); font-weight: 500; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 4px 11px; cursor: pointer; font-size: 13px; }
+.chip:hover { border-color: var(--accent); color: var(--accent); }
+form.composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
+form.composer textarea { flex: 1; resize: none; height: 48px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.btn { border: 0; border-radius: 8px; padding: 0 16px; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.small { padding: 4px 10px; font-size: 13px; }
+.btn.ghost { background: none; color: var(--soft); border: 1px solid var(--line); }
+.changes { overflow: auto; padding: 10px; display: grid; gap: 10px; align-content: start; }
+.change { border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.change .top { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--soft); }
+.change .sum { font-weight: 600; margin: 4px 0; font-size: 14px; }
+.change .acts { display: flex; gap: 6px; margin-top: 8px; }
+.badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--paper); }
+.badge.staged { background: #fff4e0; color: var(--warn); }
+.badge.applied { background: #e4f3ea; color: var(--good); }
+.badge.discarded { color: var(--faint); }
+.thinking { color: var(--soft); font-style: italic; }
+@media (max-width: 1000px) { .layout { grid-template-columns: 1fr; height: auto; } .chat { min-height: 50vh; } }
+</style>
+</head>
+<body>
+<header>
+	<h1>Sales Engine</h1>
+	<div class="status" id="status">Loading…</div>
+	<a class="nav" href="/sales-engine-pipeline">Pipeline and settings →</a>
+	<div class="who">{{ user_name }}</div>
+</header>
+<div class="layout">
+	<section class="panel">
+		<h2>Skills</h2>
+		<div class="skills" id="skills"></div>
+		<div class="side-actions">
+			<button class="link" id="new-session">Start a new conversation</button>
+		</div>
+	</section>
+	<section class="panel">
+		<div class="chat" id="chat">
+			<div class="empty" id="empty">Pick a skill on the left, or leave “Any skill” on and ask a question. The agent reads your Amazon store (listings, orders, FBA stock) and changes nothing.</div>
+		</div>
+		<form class="composer" id="composer">
+			<textarea id="message" placeholder="Ask the merchant agent…" maxlength="4000"></textarea>
+			<button class="btn" id="send" type="submit">Send</button>
+		</form>
+	</section>
+	<section class="panel">
+		<h2>Changes</h2>
+		<div class="changes" id="changes"></div>
+	</section>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+<script>
+const CSRF = "{{ page_csrf }}";
+const SKILL_METHODS = {
+	"performance-insights": "performance_insights",
+	"catalog-listings": "catalog_listings",
+	"inventory-operations": "inventory_operations",
+	"pricing-promotions": "pricing_promotions",
+	"marketing-campaigns": "marketing_campaigns",
+};
+const EXAMPLES = {
+	"": "What needs my attention today?",
+	"performance-insights": "Why are sales down this week?",
+	"catalog-listings": "Audit the listings that need work and fix the worst one.",
+	"inventory-operations": "Give me today's briefing.",
+	"pricing-promotions": "Which listings have the thinnest margin?",
+	"marketing-campaigns": "Which products would be worth advertising?",
+};
+let skill = "";
+let sessionId = newId();
+let busy = false;
+
+function newId() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36); }
+const $ = (id) => document.getElementById(id);
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+
+async function call(method, args, post = true) {
+	const url = "/api/method/sales_engine.api." + method;
+	const opts = post
+		? { method: "POST", headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": CSRF }, body: JSON.stringify(args || {}) }
+		: { headers: { "X-Frappe-CSRF-Token": CSRF } };
+	const res = await fetch(post ? url : url + "?" + new URLSearchParams(args || {}), opts);
+	const body = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		let msg = body.exception || res.statusText;
+		try { msg = JSON.parse(JSON.parse(body._server_messages)[0]).message; } catch (e) {}
+		throw new Error(msg);
+	}
+	return body.message;
+}
+
+function renderSkills(list) {
+	const box = $("skills");
+	box.replaceChildren();
+	const all = [{ name: "", description: "The agent picks the skill from your question." }, ...list];
+	for (const s of all) {
+		const b = el("button", "skill" + (s.name === skill ? " on" : ""));
+		b.append(el("b", null, s.name ? s.name.replace(/-/g, " ") : "Any skill"), el("span", null, s.description));
+		b.onclick = () => { skill = s.name; renderSkills(list); $("message").placeholder = EXAMPLES[skill] || "Ask the merchant agent…"; $("message").focus(); };
+		box.append(b);
+	}
+}
+
+function money(v, cur) { return typeof v === "number" ? (cur === "INR" ? "₹" : "") + v.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : String(v ?? "—"); }
+
+function sparkline(points) {
+	if (!points || points.length < 2) return null;
+	const vals = points.map((p) => p.value), lo = Math.min(...vals), hi = Math.max(...vals), w = 140, h = 32;
+	const d = vals.map((v, i) => `${(i / (vals.length - 1) * w).toFixed(1)},${(h - (hi === lo ? h / 2 : (v - lo) / (hi - lo) * h)).toFixed(1)}`).join(" ");
+	const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	svg.setAttribute("width", w); svg.setAttribute("height", h); svg.setAttribute("viewBox", `0 -2 ${w} ${h + 4}`);
+	const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+	line.setAttribute("points", d); line.setAttribute("fill", "none"); line.setAttribute("stroke", "#1f5fbf"); line.setAttribute("stroke-width", "1.5");
+	svg.append(line);
+	return svg;
+}
+
+function renderUi(ev) {
+	const { component, payload } = ev.data;
+	const card = el("div", "card");
+	if (component === "suggestions") {
+		const chips = el("div", "chips");
+		for (const s of payload.suggestions || []) {
+			const c = el("button", "chip", s);
+			c.onclick = () => { $("message").value = s; send(); };
+			chips.append(c);
+		}
+		return chips;
+	}
+	if (payload.title || payload.headline) card.append(el("h3", null, payload.title || payload.headline));
+	if (component === "metrics") {
+		if (payload.period) card.append(el("div", "meta", payload.period));
+		const tiles = el("div", "tiles");
+		for (const m of payload.metrics || []) {
+			const t = el("div", "tile");
+			t.append(el("div", "k", m.metric || m.name || ""));
+			if (m.series) { t.append(el("div", "d", m.series.segment || "")); const s = sparkline(m.series.points); if (s) t.append(s); }
+			else if (m.value !== undefined) t.append(el("div", "v", money(m.value, m.currency)));
+			else if (m.spend !== undefined) t.append(el("div", "v", `${money(m.revenue, m.currency)} on ${money(m.spend, m.currency)}`));
+			if (typeof m.change_pct === "number") t.append(el("div", "d " + (m.change_pct >= 0 ? "up" : "down"), `${m.change_pct > 0 ? "+" : ""}${m.change_pct}%`));
+			if (m.note) t.append(el("div", "d", m.note));
+			tiles.append(t);
+		}
+		card.append(tiles);
+	} else if (component === "digest") {
+		const ul = el("ul", "digest");
+		for (const i of payload.items || []) {
+			const li = el("li");
+			li.append(el("div", null, i.headline));
+			if (i.why_it_matters) li.append(el("div", "why", i.why_it_matters));
+			ul.append(li);
+		}
+		card.append(ul);
+	} else if (component === "change_preview") {
+		const change = payload.change || payload;
+		if (payload.note) card.append(el("div", "meta", payload.note));
+		card.append(diffTable(change));
+		const acts = el("div", "chips");
+		acts.append(actionButton("Approve", change.change_id, "approve_change"), actionButton("Discard", change.change_id, "discard_change", true));
+		card.append(acts);
+	} else {
+		const pre = el("pre", null, JSON.stringify(payload, null, 2));
+		pre.style.cssText = "font-size:12px;overflow:auto;margin:0";
+		card.append(pre);
+	}
+	return card;
+}
+
+function diffTable(change) {
+	const t = el("table", "diff");
+	const head = el("tr"); ["Item", "Field", "Before", "After"].forEach((h) => head.append(el("th", null, h)));
+	t.append(head);
+	for (const it of change.items || []) {
+		const r = el("tr");
+		[it.target, it.field, fmt(it.before), fmt(it.after)].forEach((v) => r.append(el("td", null, v)));
+		t.append(r);
+	}
+	const wrap = el("div");
+	wrap.append(t);
+	if (change.margin_before_pct != null) wrap.append(el("div", "meta", `Margin ${change.margin_before_pct}% → ${change.margin_after_pct}%` + (change.margin_impact != null ? `, ${money(change.margin_impact, change.currency)} over 30 days at the current pace` : "")));
+	for (const n of change.guardrail_notes || []) wrap.append(el("div", "meta", n));
+	return wrap;
+}
+function fmt(v) { return v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v); }
+
+function actionButton(label, changeId, method, ghost) {
+	const b = el("button", "btn small" + (ghost ? " ghost" : ""), label);
+	b.onclick = async () => {
+		b.disabled = true;
+		try { const r = await call(method, { change_id: changeId, session_id: sessionId }); addAgent({ reply: r.result }); }
+		catch (e) { addError(e.message); }
+		loadChanges();
+	};
+	return b;
+}
+
+// The agent writes Markdown. Listing text inside it comes from Amazon, so the HTML is
+// sanitized, and links open in a new tab.
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+	if (node.tagName === "A") { node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer"); }
+});
+function markdown(text) {
+	const d = el("div", "text");
+	d.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true, breaks: true }));
+	for (const t of d.querySelectorAll("table")) { const w = el("div", "table-wrap"); t.replaceWith(w); w.append(t); }
+	return d;
+}
+
+function addUser(text) { $("empty")?.remove(); const m = el("div", "msg user", text); $("chat").append(m); m.scrollIntoView({ block: "end" }); }
+function addError(text) { const m = el("div", "msg agent error", text); $("chat").append(m); m.scrollIntoView({ block: "end" }); }
+function addAgent(r) {
+	const m = el("div", "msg agent");
+	// Text and components in the order the model produced them, so what's on screen
+	// matches the conversation the agent resolves "the first one" against.
+	const shown = (r.events || []).filter((e) => e.type === "text_delta" || e.type === "ui");
+	if (!shown.length) m.append(markdown(r.reply || "(no text reply)"));
+	for (const e of shown) m.append(e.type === "ui" ? renderUi(e) : markdown(e.data.text));
+	const calls = (r.events || []).filter((e) => e.type === "tool_result");
+	if (calls.length) {
+		const d = el("details", "tools");
+		d.append(el("summary", null, `${calls.length} tool call${calls.length > 1 ? "s" : ""}`));
+		const ul = el("ul");
+		for (const c of calls) ul.append(el("li", null, `${c.data.tool} — ${c.data.status}${c.data.reason ? " (" + c.data.reason + ")" : ""}`));
+		d.append(ul);
+		m.append(d);
+	}
+	if (r.usage) {
+		const meta = el("div", "meta", `${r.skill || "any skill"} · ${(r.elapsed_ms / 1000).toFixed(1)}s · ${r.usage.input_tokens} in / ${r.usage.output_tokens} out`);
+		m.append(meta);
+	}
+	$("chat").append(m);
+	m.scrollIntoView({ block: "end" });
+}
+
+async function send(ev) {
+	ev?.preventDefault();
+	const text = $("message").value.trim() || (!$("message").value && EXAMPLES[skill]);
+	if (!text || busy) return;
+	busy = true; $("send").disabled = true; $("message").value = "";
+	addUser(text);
+	const wait = el("div", "msg agent thinking", "Working…");
+	$("chat").append(wait);
+	try {
+		const r = skill
+			? await call(SKILL_METHODS[skill], { message: text, session_id: sessionId })
+			: await call("chat", { message: text, session_id: sessionId });
+		wait.remove();
+		addAgent(r);
+	} catch (e) { wait.remove(); addError(e.message); }
+	busy = false; $("send").disabled = false;
+	loadChanges();
+}
+
+async function loadChanges() {
+	const box = $("changes");
+	try {
+		const list = await call("changes", {}, false);
+		box.replaceChildren();
+		if (!list.length) { box.append(el("div", "meta", "Nothing staged yet. Changes the agent proposes wait here for your approval.")); return; }
+		for (const c of list) {
+			const card = el("div", "change");
+			const top = el("div", "top");
+			top.append(el("span", null, `${c.change_id} · ${c.kind.replace(/_/g, " ")}`), el("span", "badge " + c.status, c.status));
+			card.append(top, el("div", "sum", c.summary), diffTable(c));
+			if (c.status === "staged") {
+				const acts = el("div", "acts");
+				acts.append(actionButton("Approve", c.change_id, "approve_change"), actionButton("Discard", c.change_id, "discard_change", true));
+				card.append(acts);
+			}
+			box.append(card);
+		}
+	} catch (e) { box.replaceChildren(el("div", "meta", e.message)); }
+}
+
+async function init() {
+	try {
+		const [list, st] = await Promise.all([call("skills", {}, false), call("status", {}, false)]);
+		renderSkills(list);
+		const s = $("status");
+		s.replaceChildren();
+		const bits = [["Model", st.model + " · " + st.effort], ["Data", st.backend]];
+		bits.forEach(([k, v], i) => { if (i) s.append(" · "); s.append(k + " "); s.append(el("b", null, v)); });
+		if (!st.api_key_configured) { s.append(" · "); s.append(el("b", "down", "no model API key")); }
+	} catch (e) { $("status").textContent = e.message; }
+	loadChanges();
+}
+
+$("composer").addEventListener("submit", send);
+$("message").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+$("new-session").onclick = () => { sessionId = newId(); $("chat").replaceChildren(el("div", "empty", "New conversation.")); };
+init();
+</script>
+</body>
+</html>
