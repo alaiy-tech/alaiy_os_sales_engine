@@ -12,6 +12,7 @@
   "bsr",
   "monthly_sold",
   "offer_count",
+  "offers_read",
   "rating",
   "review_count",
   "chosen"
@@ -38,15 +39,17 @@
   {
    "fieldname": "price",
    "fieldtype": "Currency",
-   "label": "Price",
-   "options": "INR"
+   "label": "Lowest new offer",
+   "options": "INR",
+   "description": "0 means Amazon showed no new offer."
   },
   {
    "fieldname": "buy_box_price",
    "fieldtype": "Currency",
    "label": "Buy Box price",
    "options": "INR",
-   "in_list_view": 1
+   "in_list_view": 1,
+   "description": "0 means nobody holds the Buy Box."
   },
   {
    "fieldname": "bsr",
@@ -62,6 +65,12 @@
    "fieldname": "offer_count",
    "fieldtype": "Int",
    "label": "Offers"
+  },
+  {
+   "fieldname": "offers_read",
+   "fieldtype": "Check",
+   "label": "Offers read",
+   "description": "Off means Amazon did not answer for this ASIN, so its prices and offer count are unknown."
   },
   {
    "fieldname": "rating",
@@ -81,7 +90,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-23 18:00:00.000000",
+ "modified": "2026-11-23 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Product Match",

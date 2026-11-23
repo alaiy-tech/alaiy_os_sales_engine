@@ -37,6 +37,7 @@
   "source_path",
   "candidate_on",
   "rejected_on",
+  "matched_on",
   "lane",
   "listing_mode",
   "column_break_source",
@@ -252,6 +253,11 @@
    "label": "Rejected on"
   },
   {
+   "fieldname": "matched_on",
+   "fieldtype": "Date",
+   "label": "Matched on"
+  },
+  {
    "fieldname": "lane",
    "fieldtype": "Select",
    "label": "Lane",
@@ -404,7 +410,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-23 20:00:00.000000",
+ "modified": "2026-11-23 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Product",
