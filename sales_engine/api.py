@@ -1,6 +1,6 @@
 """Sales Engine HTTP API: one endpoint per merchant-agent skill, plus the change queue.
 
-Every endpoint needs a logged-in user with System Manager or OS Manager. Call them as
+Every endpoint needs a logged-in user with System Manager, Admin or Operations. Call them as
 ``POST /api/method/sales_engine.api.<name>``. A turn takes ``message`` and an optional
 ``session_id`` (a new one is returned when it is left out); send the same id back to keep
 the conversation going.
@@ -15,7 +15,7 @@ import frappe
 
 from sales_engine import merchant
 
-ROLES = ("System Manager", "OS Manager")
+ROLES = ("System Manager", "Admin", "Operations")
 MAX_MESSAGE_CHARS = 4000
 
 
@@ -74,6 +74,7 @@ def _log_run(session_id: str, skill: str | None, message: str, model: str, resul
 	"""One Sales Engine Run row per turn, for the pipeline page."""
 	frappe.get_doc({
 		"doctype": "Sales Engine Run",
+		"kind": "chat",
 		"skill": skill,
 		"operator": frappe.session.user,
 		"session_id": session_id,

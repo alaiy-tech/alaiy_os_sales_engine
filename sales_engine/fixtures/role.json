@@ -1,0 +1,42 @@
+[
+ {
+  "doctype": "Role",
+  "name": "Admin",
+  "role_name": "Admin",
+  "desk_access": 1,
+  "is_custom": 0,
+  "disabled": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Operations",
+  "role_name": "Operations",
+  "desk_access": 1,
+  "is_custom": 0,
+  "disabled": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Builder",
+  "role_name": "Builder",
+  "desk_access": 1,
+  "is_custom": 0,
+  "disabled": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Executive View",
+  "role_name": "Executive View",
+  "desk_access": 1,
+  "is_custom": 0,
+  "disabled": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Store Agent",
+  "role_name": "Store Agent",
+  "desk_access": 0,
+  "is_custom": 0,
+  "disabled": 0
+ }
+]

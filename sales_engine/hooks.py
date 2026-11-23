@@ -5,8 +5,10 @@ app_description = "Merchant agent for Alaiy Commerce OS: sales, catalog, invento
 app_email = "mail@alaiy.com"
 app_license = "agpl-3.0"
 
-# Sales Engine runs on top of Alaiy OS (which itself requires ERPNext).
-required_apps = ["alaiy_os"]
+# Sales Engine runs on the same site as Commerce and reads the Amazon connector directly.
+required_apps = ["alaiy_os", "alaiy_os_commerce", "alaiy_os_connector_amazon_sp_api"]
+
+fixtures = [{"dt": "Role", "filters": [["name", "in", ["Admin", "Operations", "Builder", "Executive View", "Store Agent"]]]}]
 
 # Apps
 # ------------------

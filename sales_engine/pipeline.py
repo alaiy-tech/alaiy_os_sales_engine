@@ -75,8 +75,6 @@ DOC_FIELDS = {
 	"anthropic_api_key": {"node": "agent", "type": "secret", "label": "Anthropic API key"},
 	"refusal_fallback": {"node": "agent", "type": "boolean", "label": "Retry a safety refusal on another model"},
 	"reply_instructions": {"node": "presentation", "type": "text", "label": "Reply instructions"},
-	"production_url": {"node": "data", "type": "string", "label": "Production URL"},
-	"production_api_key": {"node": "data", "type": "secret", "label": "Production API key"},
 	"amazon_connection": {"node": "data", "type": "string", "label": "Amazon connection"},
 }
 
@@ -113,9 +111,7 @@ HELP = {
 	"stage_shows_preview": "Staging a change shows its preview card on its own.",
 	"reply_instructions": "How the agent writes replies: length, Markdown, tables, links. Replaces the reference rules (a sentence or two of plain prose, no tables). Empty keeps those.",
 	"refusal_fallback": "Anthropic's server-side fallback (beta) when the model declines a request.",
-	"production_url": "The Frappe site running the Amazon SP-API connector, e.g. https://desk.example.com.",
-	"production_api_key": "api_key:api_secret of a user there who can read the Amazon tables and Sales Orders.",
-	"amazon_connection": "The Amazon Connection on production to read, e.g. retailer-my-store.",
+	"amazon_connection": "The Amazon Connection on this site to read, e.g. retailer-my-store.",
 }
 
 

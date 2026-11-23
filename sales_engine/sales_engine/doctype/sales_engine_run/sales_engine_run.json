@@ -4,6 +4,7 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "kind",
   "skill",
   "operator",
   "session_id",
@@ -17,9 +18,19 @@
   "input_tokens",
   "cache_read_tokens",
   "output_tokens",
-  "elapsed_ms"
+  "elapsed_ms",
+  "summary"
  ],
  "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "\nchat\nfind\nnightly\nmeasure\nrules\nstock_sync\norder_watch\napply\nlisting\nexplus\nsettlement\ndigest",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
   {
    "fieldname": "skill",
    "fieldtype": "Data",
@@ -108,10 +119,17 @@
    "label": "Time (ms)",
    "in_list_view": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "summary",
+   "fieldtype": "JSON",
+   "label": "Summary",
+   "read_only": 1,
+   "description": "Counts per step, Keepa tokens used and errors."
   }
  ],
  "links": [],
- "modified": "2026-11-19 15:00:00.000000",
+ "modified": "2026-11-23 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Run",
@@ -131,7 +149,15 @@
   },
   {
    "read": 1,
-   "role": "OS Manager"
+   "role": "Admin"
+  },
+  {
+   "read": 1,
+   "role": "Operations"
+  },
+  {
+   "read": 1,
+   "role": "Builder"
   }
  ]
 }

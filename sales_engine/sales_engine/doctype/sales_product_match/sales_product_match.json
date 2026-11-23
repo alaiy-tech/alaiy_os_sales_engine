@@ -1,0 +1,94 @@
+{
+ "actions": [],
+ "creation": "2026-11-23 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "asin",
+  "title",
+  "image",
+  "price",
+  "buy_box_price",
+  "bsr",
+  "monthly_sold",
+  "offer_count",
+  "rating",
+  "review_count",
+  "chosen"
+ ],
+ "fields": [
+  {
+   "fieldname": "asin",
+   "fieldtype": "Data",
+   "label": "ASIN",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "title",
+   "fieldtype": "Small Text",
+   "label": "Title",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "image",
+   "fieldtype": "Data",
+   "label": "Image"
+  },
+  {
+   "fieldname": "price",
+   "fieldtype": "Currency",
+   "label": "Price",
+   "options": "INR"
+  },
+  {
+   "fieldname": "buy_box_price",
+   "fieldtype": "Currency",
+   "label": "Buy Box price",
+   "options": "INR",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "bsr",
+   "fieldtype": "Int",
+   "label": "BSR"
+  },
+  {
+   "fieldname": "monthly_sold",
+   "fieldtype": "Int",
+   "label": "Monthly sold"
+  },
+  {
+   "fieldname": "offer_count",
+   "fieldtype": "Int",
+   "label": "Offers"
+  },
+  {
+   "fieldname": "rating",
+   "fieldtype": "Float",
+   "label": "Rating"
+  },
+  {
+   "fieldname": "review_count",
+   "fieldtype": "Int",
+   "label": "Reviews"
+  },
+  {
+   "fieldname": "chosen",
+   "fieldtype": "Check",
+   "label": "Chosen",
+   "in_list_view": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-11-23 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Engine",
+ "name": "Sales Product Match",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1
+}

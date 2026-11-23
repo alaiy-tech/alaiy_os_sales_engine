@@ -1,0 +1,415 @@
+{
+ "actions": [],
+ "creation": "2026-11-17 12:00:00.000000",
+ "description": "A product the sales engine works on: the NayaGlobal product, its Amazon listing, its plan and what selling it has taught.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "supplier_product",
+  "item",
+  "status",
+  "column_break_main",
+  "amazon_sku",
+  "asin",
+  "plan_section",
+  "why",
+  "target_audience",
+  "expected_orders_per_week",
+  "max_orders_per_week",
+  "column_break_plan",
+  "price",
+  "landed_cost",
+  "amazon_fees",
+  "price_floor",
+  "cost_ceiling",
+  "learned_section",
+  "learned",
+  "source_section",
+  "ng_product_id",
+  "ng_variant_id",
+  "lane",
+  "listing_mode",
+  "column_break_source",
+  "hs_code",
+  "gst_rate",
+  "cost_section",
+  "cost_product",
+  "cost_freight",
+  "cost_insurance",
+  "cost_duty",
+  "column_break_cost",
+  "cost_globali",
+  "cost_last_mile",
+  "manual_landed_cost",
+  "launch_margin_section",
+  "gross_margin",
+  "gross_margin_pct",
+  "net_check",
+  "column_break_launch",
+  "net_margin",
+  "net_margin_pct",
+  "checks_section",
+  "check_results",
+  "check_detail",
+  "listing_draft",
+  "matches_section",
+  "matches"
+ ],
+ "fields": [
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Series",
+   "options": "SE-PROD-.#####",
+   "default": "SE-PROD-.#####",
+   "hidden": 1
+  },
+  {
+   "fieldname": "supplier_product",
+   "fieldtype": "Link",
+   "label": "Supplier Product",
+   "options": "Supplier Product",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "item",
+   "fieldtype": "Link",
+   "label": "Item",
+   "options": "Item",
+   "fetch_from": "supplier_product.item",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Proposed\nApproved\nListing\nLive\nPaused\nStopped\nRejected",
+   "default": "Proposed",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_main",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "amazon_sku",
+   "fieldtype": "Data",
+   "label": "Amazon SKU",
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "asin",
+   "fieldtype": "Data",
+   "label": "ASIN"
+  },
+  {
+   "fieldname": "plan_section",
+   "fieldtype": "Section Break",
+   "label": "Plan"
+  },
+  {
+   "fieldname": "why",
+   "fieldtype": "Text",
+   "label": "Why It Is Good"
+  },
+  {
+   "fieldname": "target_audience",
+   "fieldtype": "Small Text",
+   "label": "Target Audience"
+  },
+  {
+   "fieldname": "expected_orders_per_week",
+   "fieldtype": "Int",
+   "label": "Expected Orders per Week"
+  },
+  {
+   "fieldname": "max_orders_per_week",
+   "fieldtype": "Int",
+   "label": "Max Orders per Week"
+  },
+  {
+   "fieldname": "column_break_plan",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "price",
+   "fieldtype": "Currency",
+   "label": "Price",
+   "options": "INR"
+  },
+  {
+   "fieldname": "landed_cost",
+   "fieldtype": "Currency",
+   "label": "Landed Cost",
+   "options": "INR"
+  },
+  {
+   "fieldname": "amazon_fees",
+   "fieldtype": "Currency",
+   "label": "Amazon Fees",
+   "options": "INR"
+  },
+  {
+   "fieldname": "price_floor",
+   "fieldtype": "Currency",
+   "label": "Price Floor",
+   "options": "INR"
+  },
+  {
+   "fieldname": "cost_ceiling",
+   "fieldtype": "Currency",
+   "label": "Cost Ceiling",
+   "options": "INR"
+  },
+  {
+   "fieldname": "learned_section",
+   "fieldtype": "Section Break",
+   "label": "What We Learned"
+  },
+  {
+   "fieldname": "learned",
+   "fieldtype": "Text",
+   "label": "What We Learned"
+  },
+  {
+   "fieldname": "source_section",
+   "fieldtype": "Section Break",
+   "label": "NayaGlobal and Amazon"
+  },
+  {
+   "fieldname": "ng_product_id",
+   "fieldtype": "Data",
+   "label": "NayaGlobal product id"
+  },
+  {
+   "fieldname": "ng_variant_id",
+   "fieldtype": "Data",
+   "label": "NayaGlobal variant id"
+  },
+  {
+   "fieldname": "lane",
+   "fieldtype": "Select",
+   "label": "Lane",
+   "options": "\nproven\nunder-served\nnew"
+  },
+  {
+   "fieldname": "listing_mode",
+   "fieldtype": "Select",
+   "label": "Listing mode",
+   "options": "\nExisting ASIN\nNew ASIN"
+  },
+  {
+   "fieldname": "column_break_source",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "hs_code",
+   "fieldtype": "Data",
+   "label": "HS code"
+  },
+  {
+   "fieldname": "gst_rate",
+   "fieldtype": "Percent",
+   "label": "GST rate"
+  },
+  {
+   "fieldname": "cost_section",
+   "fieldtype": "Section Break",
+   "label": "Cost lines per unit"
+  },
+  {
+   "fieldname": "cost_product",
+   "fieldtype": "Currency",
+   "label": "Product",
+   "options": "INR"
+  },
+  {
+   "fieldname": "cost_freight",
+   "fieldtype": "Currency",
+   "label": "Freight",
+   "options": "INR"
+  },
+  {
+   "fieldname": "cost_insurance",
+   "fieldtype": "Currency",
+   "label": "Insurance",
+   "options": "INR"
+  },
+  {
+   "fieldname": "cost_duty",
+   "fieldtype": "Currency",
+   "label": "Duty",
+   "options": "INR"
+  },
+  {
+   "fieldname": "column_break_cost",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "cost_globali",
+   "fieldtype": "Currency",
+   "label": "Globali charges",
+   "options": "INR"
+  },
+  {
+   "fieldname": "cost_last_mile",
+   "fieldtype": "Currency",
+   "label": "Last mile",
+   "options": "INR"
+  },
+  {
+   "fieldname": "manual_landed_cost",
+   "fieldtype": "Currency",
+   "label": "Manual landed cost",
+   "options": "INR",
+   "description": "Typed by a person. Replaces the total."
+  },
+  {
+   "fieldname": "launch_margin_section",
+   "fieldtype": "Section Break",
+   "label": "Margin at launch"
+  },
+  {
+   "fieldname": "gross_margin",
+   "fieldtype": "Currency",
+   "label": "Gross margin",
+   "options": "INR"
+  },
+  {
+   "fieldname": "gross_margin_pct",
+   "fieldtype": "Percent",
+   "label": "Gross margin %"
+  },
+  {
+   "fieldname": "net_check",
+   "fieldtype": "Select",
+   "label": "Net margin check",
+   "options": "\nPass\nFail\nNot enough data"
+  },
+  {
+   "fieldname": "column_break_launch",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "net_margin",
+   "fieldtype": "Currency",
+   "label": "Net margin",
+   "options": "INR",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "net_margin_pct",
+   "fieldtype": "Percent",
+   "label": "Net margin %",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "checks_section",
+   "fieldtype": "Section Break",
+   "label": "Checks and draft"
+  },
+  {
+   "fieldname": "check_results",
+   "fieldtype": "JSON",
+   "label": "Check results",
+   "description": "Each check's result and reason. Never a figure below gross margin; those go in Check detail."
+  },
+  {
+   "fieldname": "check_detail",
+   "fieldtype": "JSON",
+   "label": "Check detail",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "listing_draft",
+   "fieldtype": "JSON",
+   "label": "Listing draft"
+  },
+  {
+   "fieldname": "matches_section",
+   "fieldtype": "Section Break",
+   "label": "Amazon matches"
+  },
+  {
+   "fieldname": "matches",
+   "fieldtype": "Table",
+   "label": "Matches",
+   "options": "Sales Product Match"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-23 18:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Engine",
+ "name": "Sales Product",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Admin",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "report": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 0,
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Operations",
+   "permlevel": 0,
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Builder",
+   "permlevel": 0,
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Executive View",
+   "permlevel": 0,
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Admin",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Builder",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Executive View",
+   "permlevel": 1,
+   "read": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "naming_series:",
+ "naming_rule": "By \"Naming Series\" field",
+ "title_field": "item",
+ "track_changes": 0
+}

@@ -1,0 +1,250 @@
+{
+ "actions": [],
+ "creation": "2026-11-17 12:00:00.000000",
+ "description": "One Sales Product's day on Amazon.in: what sold, what it cost, what came back. Written by the daily job.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "sales_product",
+  "date",
+  "computed_at",
+  "column_break_main",
+  "notes",
+  "sales_section",
+  "orders",
+  "units",
+  "revenue",
+  "returns",
+  "cancellations",
+  "column_break_sales",
+  "amazon_fees",
+  "fees_basis",
+  "unit_cost",
+  "ng_cost",
+  "margin",
+  "net_margin",
+  "live_section",
+  "our_price",
+  "buy_box_price",
+  "buy_box",
+  "column_break_live",
+  "ng_stock",
+  "ng_stock_known"
+ ],
+ "fields": [
+  {
+   "fieldname": "sales_product",
+   "fieldtype": "Link",
+   "label": "Sales Product",
+   "options": "Sales Product",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "date",
+   "fieldtype": "Date",
+   "label": "Date",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "computed_at",
+   "fieldtype": "Datetime",
+   "label": "Computed At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_main",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes",
+   "description": "What could not be read for this day."
+  },
+  {
+   "fieldname": "sales_section",
+   "fieldtype": "Section Break",
+   "label": "Sales"
+  },
+  {
+   "fieldname": "orders",
+   "fieldtype": "Int",
+   "label": "Orders",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "units",
+   "fieldtype": "Float",
+   "label": "Units"
+  },
+  {
+   "fieldname": "revenue",
+   "fieldtype": "Currency",
+   "label": "Revenue",
+   "options": "INR",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "returns",
+   "fieldtype": "Int",
+   "label": "Returns"
+  },
+  {
+   "fieldname": "cancellations",
+   "fieldtype": "Int",
+   "label": "Cancellations"
+  },
+  {
+   "fieldname": "column_break_sales",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "amazon_fees",
+   "fieldtype": "Currency",
+   "label": "Amazon Fees",
+   "options": "INR"
+  },
+  {
+   "fieldname": "fees_basis",
+   "fieldtype": "Select",
+   "label": "Fees Basis",
+   "options": "Settled\nEstimated\nNone"
+  },
+  {
+   "fieldname": "unit_cost",
+   "fieldtype": "Currency",
+   "label": "NayaGlobal Cost per Unit",
+   "options": "INR",
+   "read_only": 1,
+   "description": "NayaGlobal's price that day in INR, kept from the first time the day was measured."
+  },
+  {
+   "fieldname": "ng_cost",
+   "fieldtype": "Currency",
+   "label": "NayaGlobal Cost",
+   "options": "INR"
+  },
+  {
+   "fieldname": "margin",
+   "fieldtype": "Currency",
+   "label": "Margin",
+   "options": "INR",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "net_margin",
+   "fieldtype": "Currency",
+   "label": "Net margin",
+   "options": "INR",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "live_section",
+   "fieldtype": "Section Break",
+   "label": "Live Readings (today only)"
+  },
+  {
+   "fieldname": "our_price",
+   "fieldtype": "Currency",
+   "label": "Our Price",
+   "options": "INR"
+  },
+  {
+   "fieldname": "buy_box_price",
+   "fieldtype": "Currency",
+   "label": "Buy Box Price",
+   "options": "INR"
+  },
+  {
+   "fieldname": "buy_box",
+   "fieldtype": "Select",
+   "label": "Buy Box",
+   "options": "\nOurs\nOther seller\nNobody"
+  },
+  {
+   "fieldname": "column_break_live",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "ng_stock",
+   "fieldtype": "Float",
+   "label": "NayaGlobal Stock"
+  },
+  {
+   "fieldname": "ng_stock_known",
+   "fieldtype": "Check",
+   "label": "NayaGlobal Stock Known"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-23 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Engine",
+ "name": "Sales Daily Result",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "permlevel": 0,
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Admin",
+   "permlevel": 0,
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Operations",
+   "permlevel": 0,
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Builder",
+   "permlevel": 0,
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Executive View",
+   "permlevel": 0,
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Admin",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Builder",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Executive View",
+   "permlevel": 1,
+   "read": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "date",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "format:{sales_product}-{date}",
+ "naming_rule": "Expression"
+}

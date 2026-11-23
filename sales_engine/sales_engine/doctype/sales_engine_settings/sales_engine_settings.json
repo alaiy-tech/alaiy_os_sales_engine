@@ -11,9 +11,27 @@
   "reply_instructions",
   "agent_config",
   "amazon_section",
-  "production_url",
-  "production_api_key",
-  "amazon_connection"
+  "amazon_connection",
+  "nayaglobal_supplier",
+  "column_break_store",
+  "globali_warehouse",
+  "run_section",
+  "enabled",
+  "nightly_run",
+  "live_writes",
+  "column_break_runs",
+  "candidates_per_day",
+  "proposals_per_day",
+  "rank_pool_size",
+  "rank_batch_size",
+  "recompute_days",
+  "commerce_section",
+  "max_live_products",
+  "handling_days",
+  "stock_threshold",
+  "column_break_commerce",
+  "min_margin_amount",
+  "min_margin_percent"
  ],
  "fields": [
   {
@@ -53,30 +71,118 @@
   {
    "fieldname": "amazon_section",
    "fieldtype": "Section Break",
-   "label": "Amazon store (production)"
-  },
-  {
-   "fieldname": "production_url",
-   "fieldtype": "Data",
-   "label": "Production URL",
-   "description": "The Frappe site that runs the Amazon SP-API connector, e.g. https://desk.example.com"
-  },
-  {
-   "fieldname": "production_api_key",
-   "fieldtype": "Password",
-   "label": "Production API key",
-   "length": 300,
-   "description": "api_key:api_secret of a user who can read Amazon Product Listing, Amazon FBA Inventory and Sales Order."
+   "label": "Store"
   },
   {
    "fieldname": "amazon_connection",
    "fieldtype": "Data",
    "label": "Amazon connection",
-   "description": "Name of the Amazon Connection on production whose data the agent reads."
+   "description": "Name of the Amazon Connection on this site."
+  },
+  {
+   "fieldname": "nayaglobal_supplier",
+   "fieldtype": "Link",
+   "label": "NayaGlobal supplier",
+   "options": "Supplier"
+  },
+  {
+   "fieldname": "column_break_store",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "globali_warehouse",
+   "fieldtype": "Link",
+   "label": "Globali warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "run_section",
+   "fieldtype": "Section Break",
+   "label": "Runs"
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "nightly_run",
+   "fieldtype": "Check",
+   "label": "Nightly run"
+  },
+  {
+   "fieldname": "live_writes",
+   "fieldtype": "Check",
+   "label": "Live writes",
+   "description": "Off means every apply is a dry run: nothing is sent to Amazon or NayaGlobal."
+  },
+  {
+   "fieldname": "column_break_runs",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "candidates_per_day",
+   "fieldtype": "Int",
+   "label": "Candidates per day"
+  },
+  {
+   "fieldname": "proposals_per_day",
+   "fieldtype": "Int",
+   "label": "Proposals per day"
+  },
+  {
+   "fieldname": "rank_pool_size",
+   "fieldtype": "Int",
+   "label": "Rank: pool size"
+  },
+  {
+   "fieldname": "rank_batch_size",
+   "fieldtype": "Int",
+   "label": "Rank: batch size"
+  },
+  {
+   "fieldname": "recompute_days",
+   "fieldtype": "Int",
+   "label": "Measure: recompute window (days)"
+  },
+  {
+   "fieldname": "commerce_section",
+   "fieldtype": "Section Break",
+   "label": "Moved from Commerce"
+  },
+  {
+   "fieldname": "max_live_products",
+   "fieldtype": "Int",
+   "label": "Maximum live products"
+  },
+  {
+   "fieldname": "handling_days",
+   "fieldtype": "Int",
+   "label": "Handling days"
+  },
+  {
+   "fieldname": "stock_threshold",
+   "fieldtype": "Int",
+   "label": "Stock threshold"
+  },
+  {
+   "fieldname": "column_break_commerce",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "min_margin_amount",
+   "fieldtype": "Currency",
+   "label": "Minimum margin amount",
+   "options": "INR"
+  },
+  {
+   "fieldname": "min_margin_percent",
+   "fieldtype": "Percent",
+   "label": "Minimum margin %"
   }
  ],
  "links": [],
- "modified": "2026-11-19 16:00:00.000000",
+ "modified": "2026-11-23 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Settings",

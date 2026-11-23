@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-import json
 import re
 from datetime import date, timedelta
 from typing import Any
 from urllib.parse import quote
 
 import frappe
-import requests
+from alaiy_os_connector_amazon_sp_api import api as amazon_api
+from alaiy_os_connector_amazon_sp_api.spapi.auth import LwaError
+from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiError
 
 from sales_engine.vendor.merchant_agent import (
 	ActorKind,
@@ -44,13 +45,8 @@ OPEN_STATUSES = ["Unshipped", "PartiallyShipped"]
 STATUS = {"active": "active", "inactive": "paused", "suppressed": "paused", "incomplete": "draft", "pending": "draft"}
 METRICS = ("sales", "orders", "units", "average_order_value")
 HISTORY_METRICS = ("cancellations", "cancellation_rate", "returns", "return_rate", "amazon_fees", "margin", "buy_box_pct")
-CONNECTOR = "alaiy_os_connector_amazon_sp_api.api"
 NAMED_PERIODS = {"this_week": 7, "last_week": 7, "this_month": 30, "last_month": 30}
 PERIOD_UNITS = {"day": 1, "week": 7, "month": 30}
-
-
-class ProductionError(Exception):
-	pass
 
 
 def _pct_change(now: float, before: float) -> float | None:
@@ -71,32 +67,22 @@ def _period(period: str | None, today: date, default_days: int) -> tuple[date, d
 
 
 class AmazonMerchantBackend(MerchantBackend):
-	"""Reads the Amazon SP-API connector's tables on the production site over its REST API,
-	so nothing is copied here and nothing there changes."""
+	"""Reads the Amazon SP-API connector's tables on this site. Callers are role-checked in
+	sales_engine.api, so table reads don't depend on each role's Amazon permissions."""
 
 	def __init__(self, config: MerchantAgentConfig):
 		self._config = config
 		self._today = frappe.utils.getdate()
 		doc = frappe.get_cached_doc("Sales Engine Settings")
-		self._url = doc.production_url.rstrip("/")
-		self._headers = {"Authorization": "token " + doc.get_password("production_api_key"), "Accept": "application/json"}
+		if not doc.amazon_connection:
+			frappe.throw("not set: amazon_connection")
 		self._conn = doc.amazon_connection
 		# SP-API: GET /sellers/v1/marketplaceParticipations (Sellers API) returns the
 		# connection's marketplaces with countryCode, domainName and defaultCurrencyCode.
-		marketplace = self._get("frappe.client.get_value", doctype="Amazon Connection", filters=self._conn,
-								fieldname="primary_marketplace")["primary_marketplace"]
-		self._marketplace = self._get("frappe.client.get_value", doctype="Amazon Marketplace", filters=marketplace,
-									  fieldname=["domain", "currency"])
+		marketplace = frappe.get_doc("Amazon Marketplace", frappe.get_doc("Amazon Connection", self._conn).primary_marketplace)
+		self._marketplace = {"domain": marketplace.domain, "currency": marketplace.currency}
 		self._rows: dict[str, dict[str, Any]] | None = None
 		self._sales_cache: dict[tuple, list[dict[str, Any]]] = {}
-
-	def _get(self, method: str, **params: Any) -> Any:
-		"""One call to a whitelisted method on the production site."""
-		query = {k: v if isinstance(v, str) else json.dumps(v) for k, v in params.items()}
-		response = requests.get(f"{self._url}/api/method/{method}", params=query, headers=self._headers, timeout=60)
-		if not response.ok:
-			raise ProductionError(f"{method} on production returned {response.status_code}: {response.text[:300]}")
-		return response.json()["message"]
 
 	def _listings(self) -> dict[str, dict[str, Any]]:
 		"""Every sellable listing on the connection, keyed by SKU, summary fields only.
@@ -106,8 +92,8 @@ class AmazonMerchantBackend(MerchantBackend):
 			return self._rows
 		# SP-API: GET /listings/2021-08-01/items/{sellerId}?marketplaceIds={id}
 		#   &includedData=summaries,offers,fulfillmentAvailability (searchListingsItems)
-		rows = self._get(
-			"frappe.client.get_list", doctype="Amazon Product Listing", limit_page_length=0,
+		rows = frappe.get_all(
+			"Amazon Product Listing",
 			filters={"connection": self._conn, "is_variation_parent": 0},
 			fields=["sku", "title", "asin", "brand", "product", "product_type", "listing_status", "fulfillment_channel",
 					"price", "currency", "quantity", "condition", "amazon_category_l1", "amazon_category_l3", "last_published_at"],
@@ -115,19 +101,16 @@ class AmazonMerchantBackend(MerchantBackend):
 		fba: dict[str, int] = {}
 		# SP-API: GET /fba/inventory/v1/summaries?granularityType=Marketplace&granularityId={id}
 		#   &marketplaceIds={id}&details=true (FBA Inventory API, getInventorySummaries)
-		for f in self._get("frappe.client.get_list", doctype="Amazon FBA Inventory", limit_page_length=0,
-						   filters={"connection": self._conn}, fields=["seller_sku", "fulfillable_qty"]):
+		for f in frappe.get_all("Amazon FBA Inventory", filters={"connection": self._conn}, fields=["seller_sku", "fulfillable_qty"]):
 			fba[f["seller_sku"]] = fba.get(f["seller_sku"], 0) + (f["fulfillable_qty"] or 0)
 		items = sorted({r["product"] for r in rows if r["product"]})
 		cost: dict[str, float] = {}
 		reorder: dict[str, int] = {}
 		if items:
 			# ERPNext, not Amazon: SP-API has no cost or reorder level.
-			for i in self._get("frappe.client.get_list", doctype="Item", limit_page_length=0,
-							   filters={"name": ["in", items]}, fields=["name", "valuation_rate"]):
+			for i in frappe.get_all("Item", filters={"name": ["in", items]}, fields=["name", "valuation_rate"]):
 				cost[i["name"]] = i["valuation_rate"]
-			for r in self._get("frappe.client.get_list", doctype="Item Reorder", parent="Item", limit_page_length=0,
-							   filters={"parent": ["in", items]}, fields=["parent", "warehouse_reorder_level"]):
+			for r in frappe.get_all("Item Reorder", filters={"parent": ["in", items]}, fields=["parent", "warehouse_reorder_level"]):
 				reorder[r["parent"]] = max(reorder.get(r["parent"], 0), int(r["warehouse_reorder_level"] or 0))
 
 		self._rows = {}
@@ -183,8 +166,8 @@ class AmazonMerchantBackend(MerchantBackend):
 		#   then GET /orders/v0/orders/{orderId}/orderItems for SellerSKU, QuantityOrdered and
 		#   ItemPrice (Orders API). For long ranges, the Reports API's
 		#   GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL report returns the same in one file.
-		lines = self._get(
-			"frappe.client.get_list", doctype="Sales Order", limit_page_length=0,
+		lines = frappe.get_all(
+			"Sales Order",
 			filters=[["amazon_connection", "=", self._conn], ["docstatus", "<", 2],
 					 ["amazon_order_status", "not in", NOT_SALES],
 					 ["transaction_date", ">=", str(start)], ["transaction_date", "<", str(end)]],
@@ -321,9 +304,8 @@ class AmazonMerchantBackend(MerchantBackend):
 		never_imported = {row["order_id"] for row in returns if row["kind"] == "Cancellation"} - set(order_day)
 		if never_imported:
 			never_imported -= {
-				row["amazon_order_id"] for row in self._get(
-					"frappe.client.get_list", doctype="Sales Order", limit_page_length=0,
-					filters=[["amazon_order_id", "in", sorted(never_imported)]], fields=["amazon_order_id"],
+				row["amazon_order_id"] for row in frappe.get_all(
+					"Sales Order", filters=[["amazon_order_id", "in", sorted(never_imported)]], fields=["amazon_order_id"],
 				)
 			}
 		for item in returns:
@@ -392,8 +374,8 @@ class AmazonMerchantBackend(MerchantBackend):
 		)
 
 	def _order_lines(self, start: date, end: date) -> list[dict[str, Any]]:
-		lines = self._get(
-			"frappe.client.get_list", doctype="Sales Order", limit_page_length=0,
+		lines = frappe.get_all(
+			"Sales Order",
 			filters=[["amazon_connection", "=", self._conn], ["transaction_date", ">=", str(start)], ["transaction_date", "<", str(end)]],
 			fields=["amazon_order_id as order_id", "transaction_date as day", "amazon_order_status as status", "docstatus",
 					"`tabSales Order Item`.amazon_seller_sku as sku", "`tabSales Order Item`.qty as units",
@@ -405,16 +387,14 @@ class AmazonMerchantBackend(MerchantBackend):
 		return lines
 
 	def _store_owner(self) -> str | None:
-		row = self._get("frappe.client.get_value", doctype="Retailer Channel",
-						filters={"marketplace": "Amazon", "connection": self._conn}, fieldname="customer")
-		return row["customer"] if row else None
+		return frappe.db.get_value("Retailer Channel", {"marketplace": "Amazon", "connection": self._conn}, "customer")
 
 	def _store_returns(self, start: date) -> list[dict[str, Any]] | None:
 		owner = self._store_owner()
 		if not owner:
 			return None
-		return self._get(
-			"frappe.client.get_list", doctype="Marketplace Return", limit_page_length=0,
+		return frappe.get_all(
+			"Marketplace Return",
 			filters=[["marketplace", "=", "Amazon"], ["customer", "=", owner], ["requested_at", ">=", str(start)]],
 			fields=["kind", "marketplace_order_id as order_id", "sku", "qty", "requested_at", "refunded_amount", "synced_at"],
 		)
@@ -422,7 +402,7 @@ class AmazonMerchantBackend(MerchantBackend):
 	def _fees_per_unit(self, sold: list[dict[str, Any]], start: date) -> tuple[dict, dict, bool]:
 		settled: dict[tuple[str, str], float] = {}
 		days = (self._today - start).days + 1
-		for row in self._get(f"{CONNECTOR}.get_settled_fees", days=days, connection=self._conn)["by_sku_day"]:
+		for row in amazon_api.get_settled_fees(days=days, connection=self._conn)["by_sku_day"]:
 			if row["units"]:
 				for order_id in row["orders"]:
 					settled.setdefault((order_id, row["sku"]), row["total_fee"] / row["units"])
@@ -430,8 +410,8 @@ class AmazonMerchantBackend(MerchantBackend):
 		if not unsettled:
 			return settled, {}, False
 		try:
-			quotes = self._get(f"{CONNECTOR}.get_fee_estimates", skus=unsettled, connection=self._conn)["estimates"]
-		except ProductionError:
+			quotes = amazon_api.get_fee_estimates(skus=unsettled, connection=self._conn)["estimates"]
+		except (SpApiError, LwaError):
 			return settled, {}, True
 		return settled, {sku: quote["total_fee"] for sku, quote in quotes.items() if "error" not in quote}, False
 
@@ -439,15 +419,15 @@ class AmazonMerchantBackend(MerchantBackend):
 		owner = self._store_owner()
 		if not skus or not owner:
 			return {}
-		listings = self._get(
-			"frappe.client.get_list", doctype="Retailer Listing", limit_page_length=0,
+		listings = frappe.get_all(
+			"Retailer Listing",
 			filters=[["customer", "=", owner], ["marketplace", "=", "Amazon"], ["listing_id", "in", skus]],
 			fields=["listing_id", "item"],
 		)
 		supplier_cost: dict[str, float] = {}
 		if listings:
-			for row in self._get(
-				"frappe.client.get_list", doctype="Supplier Product", limit_page_length=0,
+			for row in frappe.get_all(
+				"Supplier Product",
 				filters=[["item", "in", sorted({row["item"] for row in listings})]],
 				fields=["item", "cost_price", "currency"],
 			):
@@ -465,7 +445,7 @@ class AmazonMerchantBackend(MerchantBackend):
 			return unavailable("buy_box_pct needs one listing_id as the segment.")
 		if end < self._today:
 			return unavailable("Amazon's Buy Box share is only available for a period ending today.")
-		result = self._get(f"{CONNECTOR}.get_buy_box_summary", asins=[asin], days=(self._today - start).days, connection=self._conn)
+		result = amazon_api.get_buy_box_summary(asins=[asin], days=(self._today - start).days, connection=self._conn)
 		share = (result["share"].get(asin) or {}).get("buy_box_pct")
 		if share is None:
 			return unavailable(f"No Buy Box share: {result['share_error']}"[:140] if result["share_error"] else "Amazon reported no Buy Box share for this period.")
@@ -526,7 +506,7 @@ class AmazonMerchantBackend(MerchantBackend):
 		# SP-API: GET /listings/2021-08-01/items/{sellerId}/{sku}?marketplaceIds={id}
 		#   &includedData=summaries,attributes (getListingsItem): the description,
 		#   bullet_point, generic_keyword and image locator attributes.
-		doc = self._get("frappe.client.get", doctype="Amazon Product Listing", name=listing_id)
+		doc = frappe.get_doc("Amazon Product Listing", listing_id).as_dict()
 		bullets = [b["bullet"] for b in doc.get("bullet_points") or []]
 		images = doc.get("images") or []
 		main = next((i["image_url"] for i in images if i.get("is_main")), None) or (images[0]["image_url"] if images else None)
@@ -583,8 +563,8 @@ class AmazonMerchantBackend(MerchantBackend):
 		# SP-API: GET /orders/v0/orders?MarketplaceIds={id}&OrderStatuses=Unshipped,PartiallyShipped
 		#   (Orders API); each order's LatestShipDate is the promised date. Returns would come
 		#   from the Reports API's GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA report.
-		lines = self._get(
-			"frappe.client.get_list", doctype="Sales Order", limit_page_length=0, order_by="delivery_date asc",
+		lines = frappe.get_all(
+			"Sales Order", order_by="delivery_date asc",
 			filters=[["amazon_connection", "=", self._conn], ["docstatus", "<", 2],
 					 ["amazon_order_status", "in", OPEN_STATUSES], ["delivery_date", "<", str(self._today)]],
 			fields=["amazon_order_id", "delivery_date", "creation", "`tabSales Order Item`.amazon_seller_sku as sku"],
