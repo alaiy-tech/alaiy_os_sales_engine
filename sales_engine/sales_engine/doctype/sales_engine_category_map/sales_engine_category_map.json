@@ -8,8 +8,6 @@
   "category",
   "confirmed",
   "column_break_map",
-  "ng_category_id",
-  "ng_category_level",
   "browse_node",
   "hs_code",
   "gst_rate"
@@ -42,17 +40,6 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "ng_category_id",
-   "fieldtype": "Data",
-   "label": "NayaGlobal category id",
-   "in_list_view": 1
-  },
-  {
-   "fieldname": "ng_category_level",
-   "fieldtype": "Int",
-   "label": "NayaGlobal category level (1 to 3)"
-  },
-  {
    "fieldname": "browse_node",
    "fieldtype": "Data",
    "label": "Amazon browse node",
@@ -70,7 +57,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-23 20:00:00.000000",
+ "modified": "2026-11-23 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Category Map",
