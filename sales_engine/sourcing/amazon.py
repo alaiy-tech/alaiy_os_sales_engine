@@ -1,5 +1,5 @@
 import frappe
-from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiClient
+from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiClient, SpApiError
 from alaiy_os_connector_amazon_sp_api.spapi.constants import (
 	CATALOG_ITEMS_PATH,
 	CATALOG_MAX_IDENTIFIERS,
@@ -8,7 +8,7 @@ from alaiy_os_connector_amazon_sp_api.spapi.constants import (
 from alaiy_os_connector_amazon_sp_api.spapi.listings import search_catalog
 from alaiy_os_connector_amazon_sp_api.spapi.pricing import competitive_summary
 
-__all__ = ["already_sold", "buy_box", "family", "search_catalog"]
+__all__ = ["already_sold", "buy_box", "family", "fee", "search_catalog"]
 
 
 def store():
@@ -69,3 +69,21 @@ def buy_box(asins):
 
 def already_sold(asin):
 	return bool(frappe.db.exists("Amazon Product Listing", {"connection": store(), "asin": asin}))
+
+
+def fee(asin, price):
+	connection = frappe.get_doc("Amazon Connection", store())
+	marketplace_id = frappe.get_cached_doc("Amazon Marketplace", connection.primary_marketplace).marketplace_id
+	try:
+		reply = SpApiClient(connection.name).post(f"/products/fees/v0/items/{asin}/feesEstimate", body={"FeesEstimateRequest": {
+			"MarketplaceId": marketplace_id,
+			"IsAmazonFulfilled": False,
+			"PriceToEstimateFees": {"ListingPrice": {"Amount": price, "CurrencyCode": "INR"}},
+			"Identifier": f"{asin}-{price}",
+		}})
+	except (SpApiError, frappe.ValidationError):
+		return None
+	result = (reply.get("payload") or reply).get("FeesEstimateResult") or {}
+	if result.get("Status") != "Success":
+		return None
+	return float(result["FeesEstimate"]["TotalFeesEstimate"]["Amount"])

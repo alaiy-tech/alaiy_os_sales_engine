@@ -134,3 +134,31 @@ class TestSourcingPrice(IntegrationTestCase):
 		candidate.reload()
 		self.assertEqual((candidate.status, candidate.variants[0].launch_price), ("Priced", 529))
 		self.assertEqual(fee.call_args.args[0], "B0SIMB")
+
+	def amazon_store(self):
+		from sales_engine.tests.sourcing_fixtures import STORE
+
+		if not frappe.db.exists("Amazon Connection", STORE):
+			frappe.get_doc({"doctype": "Amazon Connection", "name": STORE, "connection_id": STORE, "primary_marketplace": "A21TJRUUN4KGV"}).db_insert()
+		gates = frappe.get_single("Sourcing Gates")
+		gates.append("weight_bands", {"max_kg": 1, "fee": 55})
+		gates.save(ignore_permissions=True)
+		return frappe.get_single("Sourcing Gates")
+
+	def test_the_amazon_fee_comes_from_amazons_fees_api(self):
+		gates = self.amazon_store()
+		quote = {"payload": {"FeesEstimateResult": {"Status": "Success", "FeesEstimate": {"TotalFeesEstimate": {"Amount": 118.0, "CurrencyCode": "INR"}}}}}
+		with patch("sales_engine.sourcing.amazon.SpApiClient") as client:
+			client.return_value.post.return_value = quote
+			self.assertEqual(price.amazon_fee("B0SIMB", 529, 0.3, gates), 173.0)
+		path = client.return_value.post.call_args.args[0]
+		body = client.return_value.post.call_args.kwargs["body"]["FeesEstimateRequest"]
+		self.assertEqual(path, "/products/fees/v0/items/B0SIMB/feesEstimate")
+		self.assertEqual((body["MarketplaceId"], body["PriceToEstimateFees"]["ListingPrice"]), ("A21TJRUUN4KGV", {"Amount": 529, "CurrencyCode": "INR"}))
+
+	def test_an_amazon_fee_error_is_not_enough_data(self):
+		gates = self.amazon_store()
+		refused = {"payload": {"FeesEstimateResult": {"Status": "ClientError", "Error": {"Message": "invalid ASIN"}}}}
+		with patch("sales_engine.sourcing.amazon.SpApiClient") as client:
+			client.return_value.post.return_value = refused
+			self.assertIsNone(price.amazon_fee("B0BAD", 529, 0.3, gates))

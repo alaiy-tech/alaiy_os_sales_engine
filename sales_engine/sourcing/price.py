@@ -1,10 +1,8 @@
 import math
 
 import frappe
-from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiError
-from alaiy_os_connector_amazon_sp_api.spapi.fees import estimate_fees
 
-from sales_engine.sourcing import nayaglobal
+from sales_engine.sourcing import amazon, nayaglobal
 from sales_engine.sourcing.common import check, each, missing, required, stop
 from sales_engine.sourcing.gates import chargeable_kg
 
@@ -44,14 +42,10 @@ def amazon_fee(asin, price, kg, gates):
 	band = next((row for row in sorted(gates.weight_bands, key=lambda row: row.max_kg) if row.max_kg >= kg), None)
 	if band is None:
 		return None
-	store = frappe.get_single("Sales Engine Settings").store_connection
-	try:
-		quote = estimate_fees([{"asin": asin, "price": price, "currency": "INR", "fba": False}], connection=store).get(asin)
-	except (SpApiError, frappe.ValidationError):
+	total = amazon.fee(asin, price)
+	if total is None:
 		return None
-	if not quote or "error" in quote:
-		return None
-	return quote["total_fee"] / (1 + gates.fee_gst_pct / 100) + band.fee
+	return total / (1 + gates.fee_gst_pct / 100) + band.fee
 
 
 def margins(price, fee, landed, gst_pct, gates):
