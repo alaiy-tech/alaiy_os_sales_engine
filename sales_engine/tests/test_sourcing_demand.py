@@ -76,3 +76,16 @@ class TestSourcingDemand(IntegrationTestCase):
 		with patch("sales_engine.sourcing.demand.get_products") as keepa, self.assertRaises(NotSet):
 			demand.run(new_run())
 		keepa.assert_not_called()
+
+	def test_bsr_alone_when_monthly_sold_is_not_required(self):
+		from sales_engine.tests.sourcing_fixtures import set_single
+
+		set_single("Sourcing Gates", {"require_monthly_sold": 0})
+		candidate = matched("6005", ["B0B"])
+		with patch("sales_engine.sourcing.demand.get_products", return_value={"B0B": keepa_product(monthly_sold=-1, bsr=9800)}):
+			demand.run(new_run())
+		candidate.reload()
+		row = [r for r in candidate.checks if r.check == "Demand"][0]
+		self.assertEqual(row.result, "pass")
+		self.assertIn("monthly sold not given: judged on BSR only", row.reason)
+		self.assertEqual(candidate.status, "Demand checked")

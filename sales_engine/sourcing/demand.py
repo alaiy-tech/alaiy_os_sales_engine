@@ -62,15 +62,18 @@ def judge(candidate, products, gates):
 		row.update({key: value or 0 for key, value in figures.items()})
 		add_missing(row, [key for key, value in figures.items() if value is None])
 		row.lane = lane(figures, gates)
-		if figures["monthly_sold"] is None or figures["bsr"] is None:
-			absent = [name for name, key in (("monthly sold", "monthly_sold"), ("BSR", "bsr")) if figures[key] is None]
+		sold, bsr = figures["monthly_sold"], figures["bsr"]
+		absent = [name for name, value in (("monthly sold", sold if gates.require_monthly_sold else 0), ("BSR", bsr)) if value is None]
+		if absent:
 			result, reason = "not enough data", "not enough data: " + ", ".join(absent)
-		elif figures["monthly_sold"] < gates.min_monthly_sold:
-			result, reason = "fail", f"{figures['monthly_sold']} sold a month is below {gates.min_monthly_sold}"
-		elif figures["bsr"] > gates.max_bsr:
-			result, reason = "fail", f"BSR {figures['bsr']} is above {gates.max_bsr}"
+		elif sold is not None and sold < gates.min_monthly_sold:
+			result, reason = "fail", f"{sold} sold a month is below {gates.min_monthly_sold}"
+		elif bsr > gates.max_bsr:
+			result, reason = "fail", f"BSR {bsr} is above {gates.max_bsr}"
+		elif sold is None:
+			result, reason = "pass", f"BSR {bsr}, {row.lane}; monthly sold not given: judged on BSR only"
 		else:
-			result, reason = "pass", f"{figures['monthly_sold']} sold a month, BSR {figures['bsr']}, {row.lane}"
+			result, reason = "pass", f"{sold} sold a month, BSR {bsr}, {row.lane}"
 		check(candidate, "demand", "Demand", result, reason, row.variant_id)
 		if result != "pass":
 			row.passed = 0

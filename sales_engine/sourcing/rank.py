@@ -1,6 +1,6 @@
 import frappe
 
-from sales_engine.sourcing.common import count, required, retailer
+from sales_engine.sourcing.common import count, missing, required, retailer
 
 
 def run(run):
@@ -10,7 +10,7 @@ def run(run):
 	candidates = [frappe.get_doc("Sourcing Candidate", name) for name in names]
 	for candidate in candidates:
 		candidate.score = sum((row.monthly_sold or 0) * (row.gross_margin_pct or 0) for row in candidate.variants if row.passed)
-	candidates.sort(key=lambda candidate: candidate.score, reverse=True)
+	candidates.sort(key=lambda candidate: (-candidate.score, best_bsr(candidate)))
 
 	for position, candidate in enumerate(candidates, start=1):
 		if position <= settings.shown_per_night:
@@ -22,3 +22,8 @@ def run(run):
 			count(run, "rank", "waiting")
 		candidate.save(ignore_permissions=True)
 		frappe.db.commit()
+
+
+def best_bsr(candidate):
+	ranks = [row.bsr for row in candidate.variants if row.passed and row.bsr and "bsr" not in missing(row)]
+	return min(ranks) if ranks else float("inf")

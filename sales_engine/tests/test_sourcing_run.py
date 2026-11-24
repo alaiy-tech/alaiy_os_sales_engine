@@ -174,3 +174,13 @@ class TestSourcingRun(IntegrationTestCase):
 		stale.reload()
 		self.assertEqual(stale.status, "Shortlisted")
 		self.assertEqual(frappe.db.get_value("Supplier Product", f"{SUPPLIER}-46", "weight"), 0.3)
+
+	def test_rank_uses_bsr_when_monthly_sold_is_missing(self):
+		set_single("Sales Engine Settings", {"shown_per_night": 1})
+		fast = priced("4602", 0, 30)
+		slow = priced("4601", 0, 30)
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": slow.name}, {"bsr": 40000, "missing": '["monthly_sold"]'})
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": fast.name}, {"bsr": 900, "missing": '["monthly_sold"]'})
+		rank.run(new_run())
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", fast.name, "status"), "Shown")
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", slow.name, "status"), "Priced")

@@ -20,6 +20,7 @@
   "restricted_categories",
   "section_demand",
   "min_monthly_sold",
+  "require_monthly_sold",
   "max_bsr",
   "column_demand",
   "proven_monthly_sold",
@@ -135,6 +136,12 @@
    "fieldname": "min_monthly_sold",
    "fieldtype": "Int",
    "label": "Min Monthly Sold"
+  },
+  {
+   "fieldname": "require_monthly_sold",
+   "fieldtype": "Check",
+   "label": "Require Keepa monthly sold",
+   "description": "On: a listing with no monthly sold figure stops with \"not enough data\". Off: it is judged on BSR alone."
   },
   {
    "fieldname": "max_bsr",

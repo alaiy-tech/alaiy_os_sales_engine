@@ -133,3 +133,36 @@ class TestSourcingMatch(IntegrationTestCase):
 			with self.assertRaises(ValueError) as caught:
 				claude.ask("system", "user")
 		self.assertIn("token limit", str(caught.exception))
+
+	def test_the_family_call_sends_labelled_images(self):
+		calls = []
+
+		def ask(system, user, images=()):
+			calls.append(list(images))
+			return [CHOSEN, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))][len(calls) - 1]
+
+		with (
+			patch("sales_engine.sourcing.amazon.search_catalog", return_value=RESULTS),
+			patch("sales_engine.sourcing.amazon.family", return_value=FAMILY),
+			patch("sales_engine.sourcing.amazon.buy_box", return_value={"B0RED": 693.0, "B0GRN": 649.0}),
+			patch("sales_engine.sourcing.claude.ask", side_effect=ask),
+		):
+			match.run(new_run())
+		self.assertEqual([label for label, _ in calls[0]], ["NayaGlobal product", "Amazon result B0RED"])
+		self.assertIn("Amazon variant B0GRN", [label for label, _ in calls[1]])
+
+	def test_images_go_to_the_model_and_a_broken_one_is_skipped(self):
+		from types import SimpleNamespace
+
+		from sales_engine.sourcing import claude
+
+		good = SimpleNamespace(status_code=200, headers={"Content-Type": "image/jpeg"}, content=b"jpegbytes")
+		bad = SimpleNamespace(status_code=404, headers={}, content=b"")
+		reply = SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="{}")])
+		with patch("sales_engine.sourcing.claude.requests.get", side_effect=[good, bad]), patch("sales_engine.sourcing.claude.anthropic.Anthropic") as client:
+			client.return_value.messages.create.return_value = reply
+			claude.ask("system", "user", [("Amazon result B0RED", "https://x/r.jpg"), ("Amazon result B0GRN", "https://x/g.jpg")])
+		content = client.return_value.messages.create.call_args.kwargs["messages"][0]["content"]
+		self.assertEqual([block["type"] for block in content], ["text", "text", "image", "text"])
+		self.assertEqual(content[2]["source"]["media_type"], "image/jpeg")
+		self.assertIn("B0GRN could not be loaded", content[3]["text"])
