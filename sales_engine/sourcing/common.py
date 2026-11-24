@@ -21,3 +21,21 @@ def retailer():
 	if not customer:
 		frappe.throw(f"No retailer owns the Amazon connection {settings.store_connection}.")
 	return customer
+
+
+def check(candidate, step, name, result, reason, variant_id=None):
+	candidate.append("checks", {"step": step, "check": name, "result": result, "reason": reason, "variant_id": variant_id})
+
+
+def stop(candidate, step, reason, retry):
+	candidate.status = "Stopped"
+	candidate.stop_reason = reason
+	candidate.stopped_step = step
+	candidate.retry = 1 if retry else 0
+
+
+def count(run, step, key):
+	summary = frappe.parse_json(run.summary or "{}")
+	summary.setdefault(step, {})
+	summary[step][key] = summary[step].get(key, 0) + 1
+	run.summary = frappe.as_json(summary)

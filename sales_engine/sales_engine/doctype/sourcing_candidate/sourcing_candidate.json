@@ -1,0 +1,178 @@
+{
+ "actions": [],
+ "creation": "2026-11-24 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "customer",
+  "offer_id",
+  "category",
+  "status",
+  "stop_reason",
+  "stopped_step",
+  "retry",
+  "last_run",
+  "column_main",
+  "parent_asin",
+  "family_reason",
+  "score",
+  "rank",
+  "decided_by",
+  "decided_on",
+  "reject_reason",
+  "section_rows",
+  "variants",
+  "matches",
+  "checks"
+ ],
+ "fields": [
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer",
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "offer_id",
+   "fieldtype": "Data",
+   "label": "NayaGlobal product id",
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "category",
+   "fieldtype": "Data",
+   "label": "Category"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Pulled\nShortlisted\nMatched\nDemand checked\nPriced\nShown\nApproved\nRejected\nStopped",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "stop_reason",
+   "fieldtype": "Small Text",
+   "label": "Stop Reason"
+  },
+  {
+   "fieldname": "stopped_step",
+   "fieldtype": "Data",
+   "label": "Stopped Step"
+  },
+  {
+   "fieldname": "retry",
+   "fieldtype": "Check",
+   "label": "Retry",
+   "description": "Stopped for not enough data: tried again at the next run."
+  },
+  {
+   "fieldname": "last_run",
+   "fieldtype": "Link",
+   "label": "Last Run",
+   "options": "Sourcing Run"
+  },
+  {
+   "fieldname": "column_main",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "parent_asin",
+   "fieldtype": "Data",
+   "label": "Amazon family (parent ASIN)"
+  },
+  {
+   "fieldname": "family_reason",
+   "fieldtype": "Small Text",
+   "label": "Family Reason"
+  },
+  {
+   "fieldname": "score",
+   "fieldtype": "Float",
+   "label": "Score"
+  },
+  {
+   "fieldname": "rank",
+   "fieldtype": "Int",
+   "label": "Rank"
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Link",
+   "label": "Decided By",
+   "options": "User"
+  },
+  {
+   "fieldname": "decided_on",
+   "fieldtype": "Datetime",
+   "label": "Decided On"
+  },
+  {
+   "fieldname": "reject_reason",
+   "fieldtype": "Small Text",
+   "label": "Reject Reason"
+  },
+  {
+   "fieldname": "section_rows",
+   "fieldtype": "Section Break",
+   "label": "Section Rows"
+  },
+  {
+   "fieldname": "variants",
+   "fieldtype": "Table",
+   "label": "Variants",
+   "options": "Sourcing Candidate Variant"
+  },
+  {
+   "fieldname": "matches",
+   "fieldtype": "Table",
+   "label": "Amazon search results",
+   "options": "Sourcing Candidate Match"
+  },
+  {
+   "fieldname": "checks",
+   "fieldtype": "Table",
+   "label": "Checks",
+   "options": "Sourcing Candidate Check"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-24 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Engine",
+ "name": "Sourcing Candidate",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Operations",
+   "read": 1
+  },
+  {
+   "role": "Admin",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "Admin",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "permlevel": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "hash"
+}

@@ -1,0 +1,221 @@
+{
+ "actions": [],
+ "creation": "2026-11-24 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "supplier_product",
+  "variant_id",
+  "options",
+  "stock",
+  "stock_read_at",
+  "asin",
+  "asin_attributes",
+  "asin_image",
+  "product_type",
+  "pair_reason",
+  "buy_box",
+  "lowest_new",
+  "offers",
+  "bsr",
+  "monthly_sold",
+  "rating",
+  "reviews",
+  "lane",
+  "cost_lines",
+  "landed_cost",
+  "gst_rate",
+  "amazon_fees",
+  "launch_price",
+  "gross_margin",
+  "gross_margin_pct",
+  "net_margin",
+  "net_margin_pct",
+  "passed",
+  "kept",
+  "offer"
+ ],
+ "fields": [
+  {
+   "fieldname": "supplier_product",
+   "fieldtype": "Link",
+   "label": "Supplier Product",
+   "options": "Supplier Product",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "variant_id",
+   "fieldtype": "Data",
+   "label": "Variant Id",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "options",
+   "fieldtype": "JSON",
+   "label": "Options"
+  },
+  {
+   "fieldname": "stock",
+   "fieldtype": "Int",
+   "label": "Stock",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "stock_read_at",
+   "fieldtype": "Datetime",
+   "label": "Stock Read At"
+  },
+  {
+   "fieldname": "asin",
+   "fieldtype": "Data",
+   "label": "Paired ASIN",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "asin_attributes",
+   "fieldtype": "JSON",
+   "label": "ASIN attributes"
+  },
+  {
+   "fieldname": "asin_image",
+   "fieldtype": "Data",
+   "label": "ASIN image"
+  },
+  {
+   "fieldname": "product_type",
+   "fieldtype": "Data",
+   "label": "Product Type"
+  },
+  {
+   "fieldname": "pair_reason",
+   "fieldtype": "Small Text",
+   "label": "Pair Reason"
+  },
+  {
+   "fieldname": "buy_box",
+   "fieldtype": "Currency",
+   "label": "Buy Box",
+   "options": "INR"
+  },
+  {
+   "fieldname": "lowest_new",
+   "fieldtype": "Currency",
+   "label": "Lowest new offer",
+   "options": "INR"
+  },
+  {
+   "fieldname": "offers",
+   "fieldtype": "Int",
+   "label": "Offers"
+  },
+  {
+   "fieldname": "bsr",
+   "fieldtype": "Int",
+   "label": "BSR"
+  },
+  {
+   "fieldname": "monthly_sold",
+   "fieldtype": "Int",
+   "label": "Monthly Sold"
+  },
+  {
+   "fieldname": "rating",
+   "fieldtype": "Float",
+   "label": "Rating"
+  },
+  {
+   "fieldname": "reviews",
+   "fieldtype": "Int",
+   "label": "Reviews"
+  },
+  {
+   "fieldname": "lane",
+   "fieldtype": "Select",
+   "label": "Lane",
+   "options": "\nproven\nunder-served\nother"
+  },
+  {
+   "fieldname": "cost_lines",
+   "fieldtype": "JSON",
+   "label": "Cost Lines"
+  },
+  {
+   "fieldname": "landed_cost",
+   "fieldtype": "Currency",
+   "label": "Landed Cost",
+   "options": "INR"
+  },
+  {
+   "fieldname": "gst_rate",
+   "fieldtype": "Percent",
+   "label": "GST rate"
+  },
+  {
+   "fieldname": "amazon_fees",
+   "fieldtype": "Currency",
+   "label": "Amazon Fees",
+   "options": "INR"
+  },
+  {
+   "fieldname": "launch_price",
+   "fieldtype": "Currency",
+   "label": "Launch Price",
+   "options": "INR",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "gross_margin",
+   "fieldtype": "Currency",
+   "label": "Gross Margin",
+   "options": "INR"
+  },
+  {
+   "fieldname": "gross_margin_pct",
+   "fieldtype": "Percent",
+   "label": "Gross margin %"
+  },
+  {
+   "fieldname": "net_margin",
+   "fieldtype": "Currency",
+   "label": "Net Margin",
+   "permlevel": 1,
+   "options": "INR"
+  },
+  {
+   "fieldname": "net_margin_pct",
+   "fieldtype": "Percent",
+   "label": "Net margin %",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "passed",
+   "fieldtype": "Check",
+   "label": "Passed",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "kept",
+   "fieldtype": "Check",
+   "label": "Kept"
+  },
+  {
+   "fieldname": "offer",
+   "fieldtype": "JSON",
+   "label": "Prepared Amazon offer",
+   "description": "The create_listing arguments saved at approval. Never sent by this pipeline."
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-24 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Engine",
+ "name": "Sourcing Candidate Variant",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1
+}
