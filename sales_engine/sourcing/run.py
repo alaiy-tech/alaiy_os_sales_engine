@@ -11,12 +11,21 @@ def nightly():
 	settings = frappe.get_single("Sales Engine Settings")
 	if not settings.nightly_run:
 		return
-	required(settings, "run_hour")
-	if now_datetime().hour != settings.run_hour:
+	required(settings, "run_hour", "run_timeout_s")
+	now = now_datetime()
+	for name in frappe.get_all("Sourcing Run", filters={"status": "Running", "started": ["<", now.date()]}, pluck="name"):
+		stale = frappe.get_doc("Sourcing Run", name)
+		note_error(stale, "The run never finished: its job was stopped or the site went down.")
+		stale.status = "Failed"
+		stale.finished = now
+		stale.save(ignore_permissions=True)
+		frappe.db.commit()
+		alert(stale, 0)
+	if now.hour != settings.run_hour:
 		return
-	if frappe.db.exists("Sourcing Run", {"started": [">=", today()]}):
+	if frappe.db.exists("Sourcing Run", {"started": [">=", now.date()]}):
 		return
-	start()
+	frappe.enqueue("sales_engine.sourcing.run.start", queue="long", timeout=settings.run_timeout_s)
 
 
 def start():

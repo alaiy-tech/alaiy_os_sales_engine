@@ -19,6 +19,7 @@ SETTINGS = {
 	"products_per_category": 10,
 	"shown_per_night": 10,
 	"run_hour": 1,
+	"run_timeout_s": 14400,
 	"nightly_run": 1,
 	"match_results": 5,
 	"match_model": "claude-test",

@@ -111,12 +111,21 @@ class TestSourcingRun(IntegrationTestCase):
 		self.assertIn("Failed", sendmail.call_args.kwargs["subject"])
 
 	def test_nightly_waits_for_the_run_hour(self):
-		with patch("sales_engine.sourcing.run.start") as start, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 3)):
+		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 3)):
 			nightly_run.nightly()
-		start.assert_not_called()
-		with patch("sales_engine.sourcing.run.start") as start, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 1)):
+		enqueue.assert_not_called()
+		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 1)):
 			nightly_run.nightly()
-		start.assert_called_once()
+		enqueue.assert_called_once_with("sales_engine.sourcing.run.start", queue="long", timeout=14400)
+
+	def test_a_run_left_running_on_an_earlier_day_is_failed_and_reported(self):
+		stale = frappe.get_doc({"doctype": "Sourcing Run", "status": "Running", "started": datetime(2026, 11, 20, 1), "summary": "{}"}).insert(ignore_permissions=True)
+		with patch("frappe.sendmail") as sendmail, patch("frappe.enqueue"), patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 3)):
+			nightly_run.nightly()
+		stale.reload()
+		self.assertEqual(stale.status, "Failed")
+		self.assertIn("never finished", stale.errors)
+		sendmail.assert_called_once()
 
 	def test_a_step_that_fails_after_a_commit_still_finishes_the_run(self):
 		from sales_engine.tests.sourcing_fixtures import mariadb_commit, set_single
