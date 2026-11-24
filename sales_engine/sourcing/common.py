@@ -39,3 +39,7 @@ def count(run, step, key):
 	summary.setdefault(step, {})
 	summary[step][key] = summary[step].get(key, 0) + 1
 	run.summary = frappe.as_json(summary)
+
+
+def note_error(run, text):
+	run.errors = (run.errors or "") + text + "\n"

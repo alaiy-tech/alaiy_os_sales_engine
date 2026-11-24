@@ -1,0 +1,160 @@
+import json
+from contextlib import ExitStack
+from unittest.mock import patch
+
+import frappe
+from frappe.utils.password import set_encrypted_password
+
+SUPPLIER = "_Test NayaGlobal"
+CUSTOMER = "_Test Sourcing Retailer"
+STORE = "_test-se-store"
+CATEGORY = "pet-supplies"
+
+SETTINGS = {
+	"store_connection": STORE,
+	"supplier_connection": SUPPLIER,
+	"buyer_api_url": "https://ng.example.test",
+	"destination_country": "IN",
+	"request_timeout_s": 5,
+	"products_per_category": 10,
+	"shown_per_night": 10,
+	"run_hour": 1,
+	"nightly_run": 1,
+	"match_results": 5,
+	"match_model": "claude-test",
+	"match_max_tokens": 1000,
+}
+GATES = {
+	"min_stock": 20,
+	"max_moq": 5,
+	"min_supplier_rating": 4,
+	"min_ng_price": 1,
+	"max_ng_price": 5000,
+	"max_chargeable_kg": 1,
+	"volumetric_divisor": 5000,
+	"min_monthly_sold": 100,
+	"max_bsr": 50000,
+	"proven_monthly_sold": 200,
+	"underserved_max_offers": 5,
+	"workstream": "Delivered duty paid",
+	"shipping_mode": "CIF (Air)",
+	"amazon_shipping": "Easy Ship",
+	"gross_gate_pct": 20,
+	"net_gate_pct": 10,
+	"returns_pct": 5,
+	"ads_pct": 0,
+	"fee_gst_pct": 0,
+	"undercut_pct": 5,
+	"overhead_per_unit": 10,
+	"globali_per_unit": 15,
+	"last_mile_per_unit": 0,
+	"price_cap": 999,
+	"stock_buffer": 5,
+	"max_listed_qty": 30,
+	"fulfillment_channel": "DEFAULT",
+	"reshow_days": 30,
+}
+
+
+def set_single(doctype, values):
+	for field, value in values.items():
+		frappe.db.set_single_value(doctype, field, value)
+	frappe.clear_document_cache(doctype, doctype)
+
+
+def set_up_store():
+	if not frappe.db.exists("Supplier", SUPPLIER):
+		frappe.get_doc({"doctype": "Supplier", "supplier_name": SUPPLIER}).insert(ignore_permissions=True)
+	if not frappe.db.exists("Customer", CUSTOMER):
+		frappe.get_doc({"doctype": "Customer", "customer_name": CUSTOMER, "customer_type": "Company"}).insert(ignore_permissions=True)
+	frappe.db.delete("Retailer Category", {"parent": CUSTOMER})
+	frappe.get_doc({"doctype": "Retailer Category", "parent": CUSTOMER, "parenttype": "Customer", "parentfield": "retailer_categories", "category": CATEGORY, "idx": 1}).db_insert()
+	if not frappe.db.exists("Retailer Channel", {"customer": CUSTOMER}):
+		frappe.get_doc({"doctype": "Retailer Channel", "customer": CUSTOMER, "marketplace": "Amazon", "connection": STORE}).insert(ignore_permissions=True)
+	set_single("Sales Engine Settings", SETTINGS)
+	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "ng_live_test", "buyer_api_key")
+	set_single("Sourcing Gates", GATES)
+
+
+def no_commit():
+	return patch("frappe.db.commit")
+
+
+class Reply:
+	def __init__(self, status, payload, headers=None):
+		self.status_code = status
+		self.headers = headers or {}
+		self._payload = payload
+
+	def json(self):
+		return self._payload
+
+
+def ok(data):
+	return Reply(200, {"success": True, "data": data, "request_id": "t"})
+
+
+class FakeBuyerApi:
+	def __init__(self, products=(), categories=(CATEGORY,)):
+		self.products = {p["id"]: p for p in products}
+		self.categories = list(categories)
+		self.calls = []
+		self.queued = []
+
+	def __call__(self, method, url, headers=None, json=None, timeout=None):
+		path = url.split("ng.example.test", 1)[1]
+		self.calls.append((path, json))
+		if self.queued:
+			return self.queued.pop(0)
+		if path == "/v1/categories":
+			return ok({"categories": [{"id": c, "name": c} for c in self.categories]})
+		if path == "/v1/products/list":
+			summaries = [{"id": p["id"], "title": p["title"]} for p in self.products.values()]
+			return ok({"products": summaries, "page": {"page": json["page"], "page_size": json["page_size"], "has_more": False}})
+		if path == "/v1/products/detail":
+			return ok({"product": self.products[json["product_id"]]})
+		if path == "/v1/cost-estimate":
+			return ok({"estimate": self.products[json["product_id"]]["estimate"]})
+		raise AssertionError(path)
+
+
+def variant(variant_id, colour, stock=50, weight=0.3, size=(20, 10, 5), price=180):
+	return {
+		"id": variant_id,
+		"options": {"Color": colour},
+		"image": f"https://img.example.test/{variant_id}.jpg",
+		"price": {"amount": price, "currency": "INR"},
+		"weight_kg": weight,
+		"dimensions": {"length": size[0], "width": size[1], "height": size[2]} if size else None,
+		"stock": stock,
+	}
+
+
+def product(product_id, variants, title="Auto-rotating cat ball", brand=None, moq=1, rating=4.6, bullets=("Rolls by itself",), description="A ball that rolls."):
+	return {
+		"id": product_id,
+		"title": title,
+		"description": description,
+		"bullet_points": list(bullets),
+		"images": [f"https://img.example.test/{product_id}.jpg"],
+		"category": {"top": "Pet Supplies", "second": "Toys"},
+		"brand": brand,
+		"moq": moq,
+		"monthly_sales": 2400,
+		"dropship": True,
+		"supplier": {"rating": rating},
+		"attributes": {"Material": "Silicone"},
+		"variants": variants,
+		"estimate": {"unit": {"total": 230.0}, "duty": None},
+	}
+
+
+def patched_api(api):
+	stack = ExitStack()
+	stack.enter_context(patch("sales_engine.sourcing.nayaglobal.requests.request", api))
+	stack.enter_context(patch("sales_engine.sourcing.nayaglobal.time.sleep"))
+	return stack
+
+
+def new_run():
+	return frappe.get_doc({"doctype": "Sourcing Run", "status": "Running", "started": frappe.utils.now_datetime(), "summary": json.dumps({})}).insert(ignore_permissions=True)
