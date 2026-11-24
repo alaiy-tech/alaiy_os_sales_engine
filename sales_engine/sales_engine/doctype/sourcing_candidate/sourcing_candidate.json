@@ -13,6 +13,7 @@
   "retry",
   "last_run",
   "column_main",
+  "new_listing",
   "parent_asin",
   "family_reason",
   "score",
@@ -79,6 +80,12 @@
   {
    "fieldname": "column_main",
    "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "new_listing",
+   "fieldtype": "Check",
+   "label": "New listing (gap in the market)",
+   "description": "No Amazon listing is the same product. Demand is judged on the closest similar Amazon item, and approval makes the Items without an Amazon offer until new listings are built."
   },
   {
    "fieldname": "parent_asin",

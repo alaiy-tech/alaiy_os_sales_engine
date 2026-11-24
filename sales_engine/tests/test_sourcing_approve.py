@@ -111,3 +111,11 @@ class TestSourcingApprove(IntegrationTestCase):
 			self.approve(keep=["21"])
 		row = next(r for r in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants if r.variant_id == "21")
 		self.assertEqual(frappe.parse_json(row.offer)["quantity"], 30)
+
+	def test_approving_a_new_listing_makes_items_without_an_offer(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
+		result = self.approve(keep=["21"])
+		self.assertEqual(len(result["items"]), 1)
+		row = next(r for r in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants if r.variant_id == "21")
+		self.assertFalse(row.offer)
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Approved")

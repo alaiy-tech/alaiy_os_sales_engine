@@ -104,7 +104,12 @@ def match_candidate(candidate, settings):
 			"chosen": 1 if result["asin"] == chosen else 0,
 		})
 	if not chosen:
-		stop(candidate, "match", "no match: new listing needed", retry=False)
+		if not results:
+			stop(candidate, "match", "no match, and no similar Amazon items to judge demand on", retry=False)
+			return
+		candidate.new_listing = 1
+		check(candidate, "match", "Match", "pass", "no Amazon listing is the same product: a gap in the market, new listing needed")
+		candidate.status = "Matched"
 		return
 
 	family = amazon.family(chosen)

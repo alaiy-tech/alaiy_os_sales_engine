@@ -85,3 +85,12 @@ class TestSourcingPage(IntegrationTestCase):
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": candidate.name}, {"stock": 0, "missing": '["stock"]'})
 		show_fields("variant_stock")
 		self.assertIsNone(page.cards()[0]["variants"][0]["stock"])
+
+	def test_a_new_listing_card_says_so_and_links_the_similar_item(self):
+		candidate = shown("3006", 1)
+		frappe.db.set_value("Sourcing Candidate", candidate.name, "new_listing", 1)
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": candidate.name}, {"asin": "", "similar_asin": "B0SIMB"})
+		show_fields("variant_amazon")
+		card = page.cards()[0]
+		self.assertTrue(card["new_listing"])
+		self.assertEqual(card["variants"][0]["similar_url"], "https://www.amazon.in/dp/B0SIMB")

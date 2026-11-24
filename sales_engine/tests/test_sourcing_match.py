@@ -47,11 +47,19 @@ class TestSourcingMatch(IntegrationTestCase):
 			match.run(new_run())
 		return frappe.get_doc("Sourcing Candidate", self.candidate.name)
 
-	def test_no_family_stops_with_new_listing_needed(self):
+	def test_no_same_product_on_amazon_goes_on_as_a_new_listing(self):
 		candidate = self.matched([{"results": [{"asin": "B0RED", "same_product": False, "reason": "a dog toy"}], "chosen": None}])
-		self.assertEqual(candidate.status, "Stopped")
-		self.assertEqual(candidate.stop_reason, "no match: new listing needed")
-		self.assertEqual(candidate.retry, 0)
+		self.assertEqual((candidate.status, candidate.new_listing), ("Matched", 1))
+		self.assertEqual([row.asin for row in candidate.matches], ["B0RED"])
+		self.assertTrue(all(not row.asin for row in candidate.variants))
+
+	def test_no_amazon_results_at_all_stops(self):
+		with patch("sales_engine.sourcing.amazon.search_catalog", return_value=[]), patch("sales_engine.sourcing.claude.ask") as ask:
+			match.run(new_run())
+		ask.assert_not_called()
+		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 0))
+		self.assertIn("no similar Amazon items", candidate.stop_reason)
 
 	def test_variants_pair_with_their_child_asins(self):
 		candidate = self.matched([CHOSEN, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))])

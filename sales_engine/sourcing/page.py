@@ -27,14 +27,14 @@ def cards():
 def card(candidate, chosen, sees_net, net_gate):
 	passing = [row for row in candidate.variants if row.passed]
 	first = frappe.get_doc("Supplier Product", passing[0].supplier_product) if passing and passing[0].supplier_product else None
-	out = {"name": candidate.name, "offer_id": candidate.offer_id, "rank": candidate.rank, "score": candidate.score, "title": first.title if first else None}
+	out = {"name": candidate.name, "offer_id": candidate.offer_id, "rank": candidate.rank, "score": candidate.score, "title": first.title if first else None, "new_listing": bool(candidate.new_listing)}
 	if "ng_images" in chosen:
 		out["ng_images"] = [row.image_url for row in first.images] if first else []
 	if "ng_supplier_scores" in chosen:
 		out["ng_supplier_scores"] = {"rating": first.supplier_rating if first else None}
 	if "ng_monthly_sales" in chosen:
 		out["ng_monthly_sales"] = first.monthly_sales if first else None
-	if "amazon_family" in chosen:
+	if "amazon_family" in chosen and candidate.parent_asin:
 		out["amazon_family"] = {"parent_asin": candidate.parent_asin, "reason": candidate.family_reason, "url": amazon_url(candidate.parent_asin)}
 	if "checks" in chosen:
 		out["checks"] = [{"step": c.step, "check": c.check, "variant_id": c.variant_id, "result": c.result, "reason": c.reason} for c in candidate.checks]
@@ -55,8 +55,10 @@ def variant(row, chosen, sees_net, net_gate):
 			lowest_new=row.lowest_new,
 			offers=row.offers,
 			pair_reason=row.pair_reason,
-			amazon_url=amazon_url(row.asin),
-			keepa_url=keepa_url(row.asin),
+			amazon_url=amazon_url(row.asin) if row.asin else None,
+			keepa_url=keepa_url(row.asin or row.similar_asin) if (row.asin or row.similar_asin) else None,
+			similar_asin=row.similar_asin,
+			similar_url=amazon_url(row.similar_asin) if row.similar_asin else None,
 		)
 	if "variant_demand" in chosen:
 		out.update(bsr=row.bsr, monthly_sold=row.monthly_sold, rating=row.rating, reviews=row.reviews, lane=row.lane)

@@ -45,23 +45,37 @@ def run(run):
 	if frappe.utils.cint(frappe.get_single("Keepa Connector Settings").keepa_default_domain) != AMAZON_IN:
 		raise NotSet(f"not set: Keepa Connector Settings default marketplace must be Amazon.in ({AMAZON_IN})")
 	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": "Matched"}, pluck="name")
-	asins = list(dict.fromkeys(
-		row.asin for name in names for row in frappe.get_doc("Sourcing Candidate", name).variants if row.passed and row.asin
-	))
+	asins = []
+	for name in names:
+		candidate = frappe.get_doc("Sourcing Candidate", name)
+		if candidate.new_listing:
+			asins += [row.asin for row in candidate.matches if row.asin]
+		else:
+			asins += [row.asin for row in candidate.variants if row.passed and row.asin]
+	asins = list(dict.fromkeys(asins))
 	products = get_products(asins) if asins else {}
 	run.keepa_asins = (run.keepa_asins or 0) + len(asins)
 	each(run, "demand", lambda candidate: judge(candidate, products, gates))
 
 
+def best_similar(candidate, products):
+	read_all = [(row.asin, read(products.get(row.asin) or {})) for row in candidate.matches if row.asin]
+	ranked = sorted((item for item in read_all if item[1]["bsr"] is not None), key=lambda item: item[1]["bsr"])
+	return ranked[0] if ranked else (read_all[0] if read_all else (None, read({})))
+
+
 def judge(candidate, products, gates):
 	failures = []
+	similar_asin, similar = best_similar(candidate, products) if candidate.new_listing else (None, None)
 	for row in candidate.variants:
 		if not row.passed:
 			continue
-		figures = read(products.get(row.asin) or {})
+		figures = similar if candidate.new_listing else read(products.get(row.asin) or {})
 		row.update({key: value or 0 for key, value in figures.items()})
 		add_missing(row, [key for key, value in figures.items() if value is None])
-		row.lane = lane(figures, gates)
+		row.lane = "new" if candidate.new_listing else lane(figures, gates)
+		if candidate.new_listing:
+			row.similar_asin = similar_asin
 		sold, bsr = figures["monthly_sold"], figures["bsr"]
 		absent = [name for name, value in (("monthly sold", sold if gates.require_monthly_sold else 0), ("BSR", bsr)) if value is None]
 		if absent:
@@ -74,6 +88,8 @@ def judge(candidate, products, gates):
 			result, reason = "pass", f"BSR {bsr}, {row.lane}; monthly sold not given: judged on BSR only"
 		else:
 			result, reason = "pass", f"{sold} sold a month, BSR {bsr}, {row.lane}"
+		if candidate.new_listing:
+			reason = f"similar item {similar_asin}: {reason}"
 		check(candidate, "demand", "Demand", result, reason, row.variant_id)
 		if result != "pass":
 			row.passed = 0

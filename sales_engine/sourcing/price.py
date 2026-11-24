@@ -188,11 +188,14 @@ def price_variant(candidate, row, gates, gst_pct):
 	kg = chargeable_kg(frappe.get_doc("Supplier Product", row.supplier_product), gates)
 	absent = missing(row)
 	competitor = row.buy_box if "buy_box" not in absent else (row.lowest_new if "lowest_new" not in absent else None)
-	if competitor is None and ("offers" in absent or row.offers):
+	if candidate.new_listing:
+		competitor = None
+	elif competitor is None and ("offers" in absent or row.offers):
 		return fail("not enough data", "not enough data: competitor price")
+	fee_asin = row.similar_asin if candidate.new_listing else row.asin
 
 	def fee_at(at):
-		return amazon_fee(row.asin, at, kg, gates)
+		return amazon_fee(fee_asin, at, kg, gates)
 
 	launch, reason = launch_price(competitor, fee_at, landed, gst_pct, gates)
 	if launch is None:

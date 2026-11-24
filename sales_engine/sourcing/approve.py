@@ -46,6 +46,9 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 		row.stock_read_at = now_datetime()
 		quantity = gates.max_listed_qty if stock[variant_id] is None else max(0, min(row.stock - gates.stock_buffer, gates.max_listed_qty))
 		row.kept = 1
+		if candidate.new_listing:
+			items.append(item)
+			continue
 		row.offer = frappe.as_json({
 			"sku": item,
 			"asin": row.asin,
@@ -75,7 +78,7 @@ def reprice(row, new_price, gates):
 	kg = chargeable_kg(frappe.get_doc("Supplier Product", row.supplier_product), gates)
 
 	def at(value):
-		fee = price.amazon_fee(row.asin, value, kg, gates)
+		fee = price.amazon_fee(row.asin or row.similar_asin, value, kg, gates)
 		if fee is None:
 			frappe.throw(f"No Amazon fee estimate for {row.asin} at ₹{value:g}; try again later.")
 		return fee, price.margins(value, fee, row.landed_cost, row.gst_rate, gates)

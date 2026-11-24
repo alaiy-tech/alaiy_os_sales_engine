@@ -11,6 +11,7 @@
   "stock_read_at",
   "missing",
   "asin",
+  "similar_asin",
   "asin_attributes",
   "asin_image",
   "product_type",
@@ -79,6 +80,12 @@
    "in_list_view": 1
   },
   {
+   "fieldname": "similar_asin",
+   "fieldtype": "Data",
+   "label": "Closest similar ASIN",
+   "description": "For a new listing: the similar Amazon item demand and Amazon fees are judged on."
+  },
+  {
    "fieldname": "asin_attributes",
    "fieldtype": "JSON",
    "label": "ASIN attributes"
@@ -139,7 +146,7 @@
    "fieldname": "lane",
    "fieldtype": "Select",
    "label": "Lane",
-   "options": "\nproven\nunder-served\nother"
+   "options": "\nproven\nunder-served\nother\nnew"
   },
   {
    "fieldname": "cost_lines",

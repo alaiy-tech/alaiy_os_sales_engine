@@ -115,3 +115,22 @@ class TestSourcingPrice(IntegrationTestCase):
 			price.run(new_run())
 		candidate.reload()
 		self.assertIn("not enough data: competitor price", [row.reason for row in candidate.checks if row.step == "price"])
+
+	def test_a_new_listing_is_priced_at_the_floor_with_fees_from_the_similar_item(self):
+		gates = frappe.get_single("Sourcing Gates")
+		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
+		gates.save(ignore_permissions=True)
+		set_single("Sourcing Gates", {"globali_per_unit": 40.30})
+		candidate = gated(product("5004", [variant("54", "Red")]))
+		candidate.status = "Demand checked"
+		candidate.new_listing = 1
+		candidate.variants[0].update({"similar_asin": "B0SIMB", "missing": '["buy_box", "lowest_new"]', "offers": 3})
+		candidate.save(ignore_permissions=True)
+		with (
+			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
+			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0) as fee,
+		):
+			price.run(new_run())
+		candidate.reload()
+		self.assertEqual((candidate.status, candidate.variants[0].launch_price), ("Priced", 529))
+		self.assertEqual(fee.call_args.args[0], "B0SIMB")

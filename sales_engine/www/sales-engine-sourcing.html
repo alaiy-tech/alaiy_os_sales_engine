@@ -98,7 +98,9 @@ function variantTable(card) {
 		if ("asin" in v) {
 			const a = el("td");
 			if (v.asin_image) { const img = el("img"); img.src = v.asin_image; a.appendChild(img); a.appendChild(el("br")); }
-			a.appendChild(link(v.amazon_url, v.asin)); a.appendChild(document.createTextNode(" · ")); a.appendChild(link(v.keepa_url, "Keepa"));
+			if (v.asin) a.appendChild(link(v.amazon_url, v.asin));
+			else if (v.similar_url) { a.appendChild(document.createTextNode("Similar: ")); a.appendChild(link(v.similar_url, v.similar_asin)); }
+			if (v.keepa_url) { a.appendChild(document.createTextNode(" · ")); a.appendChild(link(v.keepa_url, "Keepa")); }
 			a.appendChild(el("div", "facts", Object.values(v.asin_attributes || {}).join(" / ") + (v.pair_reason ? " — " + v.pair_reason : "")));
 			tr.appendChild(a);
 			tr.appendChild(el("td", null, money(v.buy_box)));
@@ -130,6 +132,7 @@ function render(card) {
 	if (card.ng_images) { const imgs = el("div", "imgs row"); card.ng_images.slice(0, 5).forEach((src) => { const i = el("img"); i.src = src; imgs.appendChild(i); }); top.appendChild(imgs); }
 	const facts = el("div", "facts");
 	facts.appendChild(el("div", null, "NayaGlobal product " + card.offer_id));
+	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing: no Amazon listing is the same product (a gap in the market). Demand and Amazon fees are judged on the closest similar item. Approving makes the Items; the Amazon listing comes later."));
 	if ("ng_monthly_sales" in card) facts.appendChild(el("div", null, "Sold a month at NayaGlobal: " + num(card.ng_monthly_sales)));
 	if (card.ng_supplier_scores) facts.appendChild(el("div", null, "Supplier rating: " + (card.ng_supplier_scores.rating ?? "—")));
 	if (card.amazon_family) { const f = el("div", null, "Amazon family: "); f.appendChild(link(card.amazon_family.url, card.amazon_family.parent_asin)); f.appendChild(document.createTextNode(" — " + (card.amazon_family.reason || ""))); facts.appendChild(f); }
@@ -150,7 +153,7 @@ function render(card) {
 	}
 	const decide = el("div", "decide");
 	const tick = (text) => { const l = el("label"); const c = el("input"); c.type = "checkbox"; l.appendChild(c); l.appendChild(document.createTextNode(" " + text)); decide.appendChild(l); return c; };
-	const paired = tick("Each variant is paired with the right Amazon variant");
+	const paired = tick(card.new_listing ? "Nothing on Amazon is the same product" : "Each variant is paired with the right Amazon variant");
 	const noApproval = tick("This product needs no Amazon approval");
 	const approve = el("button", "btn", "Approve");
 	const reason = el("input"); reason.type = "text"; reason.placeholder = "Reason, to reject";
@@ -166,7 +169,7 @@ function render(card) {
 		rows.forEach((r) => { const p = r.querySelector(".price"); if (p && Number(p.value) !== Number(p.dataset.launch)) prices[r.dataset.variant] = Number(p.value); });
 		try {
 			const done = await call("approve.approve", { candidate: card.name, keep, prices, paired_ok: paired.checked ? 1 : 0, no_approval_needed: noApproval.checked ? 1 : 0 }, true);
-			box.replaceChildren(el("div", "pass", "Approved: Items " + done.items.join(", ") + ". The Amazon offers are prepared, not published."));
+			box.replaceChildren(el("div", "pass", "Approved: Items " + done.items.join(", ") + (card.new_listing ? ". The Amazon listing is still to be made." : ". The Amazon offers are prepared, not published.")));
 		} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
 	};
 	reject.onclick = async () => {
