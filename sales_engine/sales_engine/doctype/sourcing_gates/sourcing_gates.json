@@ -1,0 +1,291 @@
+{
+ "actions": [],
+ "creation": "2026-11-24 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_supplier",
+  "min_stock",
+  "max_moq",
+  "min_supplier_rating",
+  "min_ng_price",
+  "max_ng_price",
+  "column_supplier",
+  "max_chargeable_kg",
+  "volumetric_divisor",
+  "allowed_brands",
+  "blocked_terms",
+  "restricted_categories",
+  "section_demand",
+  "min_monthly_sold",
+  "max_bsr",
+  "column_demand",
+  "proven_monthly_sold",
+  "underserved_max_offers",
+  "section_money",
+  "workstream",
+  "shipping_mode",
+  "amazon_shipping",
+  "gross_gate_pct",
+  "net_gate_pct",
+  "returns_pct",
+  "ads_pct",
+  "fee_gst_pct",
+  "undercut_pct",
+  "column_money",
+  "overhead_per_unit",
+  "globali_per_unit",
+  "last_mile_per_unit",
+  "price_cap",
+  "gst_rates",
+  "weight_bands",
+  "section_offer",
+  "stock_buffer",
+  "max_listed_qty",
+  "fulfillment_channel",
+  "column_offer",
+  "reshow_days"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_supplier",
+   "fieldtype": "Section Break",
+   "label": "Supplier gates"
+  },
+  {
+   "fieldname": "min_stock",
+   "fieldtype": "Int",
+   "label": "Min Stock"
+  },
+  {
+   "fieldname": "max_moq",
+   "fieldtype": "Int",
+   "label": "Maximum MOQ"
+  },
+  {
+   "fieldname": "min_supplier_rating",
+   "fieldtype": "Float",
+   "label": "Min Supplier Rating"
+  },
+  {
+   "fieldname": "min_ng_price",
+   "fieldtype": "Currency",
+   "label": "Minimum NayaGlobal price",
+   "options": "INR"
+  },
+  {
+   "fieldname": "max_ng_price",
+   "fieldtype": "Currency",
+   "label": "Maximum NayaGlobal price",
+   "options": "INR"
+  },
+  {
+   "fieldname": "column_supplier",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "max_chargeable_kg",
+   "fieldtype": "Float",
+   "label": "Maximum chargeable weight (kg)"
+  },
+  {
+   "fieldname": "volumetric_divisor",
+   "fieldtype": "Int",
+   "label": "Volumetric Divisor"
+  },
+  {
+   "fieldname": "allowed_brands",
+   "fieldtype": "Table",
+   "label": "Allowed Brands",
+   "options": "Sourcing Allowed Brand"
+  },
+  {
+   "fieldname": "blocked_terms",
+   "fieldtype": "Table",
+   "label": "Blocked Terms",
+   "options": "Sourcing Blocked Term"
+  },
+  {
+   "fieldname": "restricted_categories",
+   "fieldtype": "Table",
+   "label": "Restricted Categories",
+   "options": "Sourcing Restricted Category"
+  },
+  {
+   "fieldname": "section_demand",
+   "fieldtype": "Section Break",
+   "label": "Demand gates"
+  },
+  {
+   "fieldname": "min_monthly_sold",
+   "fieldtype": "Int",
+   "label": "Min Monthly Sold"
+  },
+  {
+   "fieldname": "max_bsr",
+   "fieldtype": "Int",
+   "label": "Maximum BSR"
+  },
+  {
+   "fieldname": "column_demand",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "proven_monthly_sold",
+   "fieldtype": "Int",
+   "label": "Proven lane: monthly sold at least"
+  },
+  {
+   "fieldname": "underserved_max_offers",
+   "fieldtype": "Int",
+   "label": "Under-served lane: offers fewer than"
+  },
+  {
+   "fieldname": "section_money",
+   "fieldtype": "Section Break",
+   "label": "Money"
+  },
+  {
+   "fieldname": "workstream",
+   "fieldtype": "Select",
+   "label": "Workstream",
+   "options": "\nBuy FOB\nDelivered duty paid\nEnd to end"
+  },
+  {
+   "fieldname": "shipping_mode",
+   "fieldtype": "Select",
+   "label": "NayaGlobal shipping mode",
+   "options": "\nFOB\nCIF (Sea)\nCIF (Air)"
+  },
+  {
+   "fieldname": "amazon_shipping",
+   "fieldtype": "Select",
+   "label": "Amazon Shipping",
+   "options": "\nEasy Ship\nSelf Ship"
+  },
+  {
+   "fieldname": "gross_gate_pct",
+   "fieldtype": "Percent",
+   "label": "Gross margin gate %"
+  },
+  {
+   "fieldname": "net_gate_pct",
+   "fieldtype": "Percent",
+   "label": "Net margin gate %"
+  },
+  {
+   "fieldname": "returns_pct",
+   "fieldtype": "Percent",
+   "label": "Returns allowance %"
+  },
+  {
+   "fieldname": "ads_pct",
+   "fieldtype": "Percent",
+   "label": "Ads %"
+  },
+  {
+   "fieldname": "fee_gst_pct",
+   "fieldtype": "Percent",
+   "label": "GST on Amazon fees %"
+  },
+  {
+   "fieldname": "undercut_pct",
+   "fieldtype": "Percent",
+   "label": "Undercut %"
+  },
+  {
+   "fieldname": "column_money",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "overhead_per_unit",
+   "fieldtype": "Currency",
+   "label": "Overhead Per Unit",
+   "options": "INR"
+  },
+  {
+   "fieldname": "globali_per_unit",
+   "fieldtype": "Currency",
+   "label": "Globali charges per unit",
+   "options": "INR"
+  },
+  {
+   "fieldname": "last_mile_per_unit",
+   "fieldtype": "Currency",
+   "label": "Last Mile Per Unit",
+   "options": "INR"
+  },
+  {
+   "fieldname": "price_cap",
+   "fieldtype": "Currency",
+   "label": "Price Cap",
+   "options": "INR"
+  },
+  {
+   "fieldname": "gst_rates",
+   "fieldtype": "Table",
+   "label": "GST rates",
+   "options": "Sourcing GST Rate"
+  },
+  {
+   "fieldname": "weight_bands",
+   "fieldtype": "Table",
+   "label": "Weight handling",
+   "options": "Sourcing Weight Band"
+  },
+  {
+   "fieldname": "section_offer",
+   "fieldtype": "Section Break",
+   "label": "Offer and re-show"
+  },
+  {
+   "fieldname": "stock_buffer",
+   "fieldtype": "Int",
+   "label": "Stock Buffer"
+  },
+  {
+   "fieldname": "max_listed_qty",
+   "fieldtype": "Int",
+   "label": "Maximum listed quantity"
+  },
+  {
+   "fieldname": "fulfillment_channel",
+   "fieldtype": "Data",
+   "label": "Fulfillment Channel",
+   "description": "The Amazon fulfilment channel code written on the prepared offer."
+  },
+  {
+   "fieldname": "column_offer",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reshow_days",
+   "fieldtype": "Int",
+   "label": "Show rejected products again after (days)"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-24 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Engine",
+ "name": "Sourcing Gates",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Admin",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "issingle": 1,
+ "track_changes": 1
+}

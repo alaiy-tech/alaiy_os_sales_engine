@@ -1,0 +1,69 @@
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from sales_engine.sourcing.common import NotSet, required
+
+GATES = "Sourcing Gates"
+
+
+def make_user(role):
+	email = f"_test_sourcing_{frappe.scrub(role)}@example.com"
+	if not frappe.db.exists("User", email):
+		frappe.get_doc({
+			"doctype": "User",
+			"email": email,
+			"first_name": role,
+			"send_welcome_email": 0,
+			"roles": [{"role": role}],
+		}).insert(ignore_permissions=True)
+	return email
+
+
+class TestSourcingRecords(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.users = {role: make_user(role) for role in ("Admin", "Operations", "System Manager")}
+
+	def setUp(self):
+		frappe.db.savepoint("before_test")
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback(save_point="before_test")
+		frappe.clear_document_cache(GATES, GATES)
+
+	def test_gates_install_empty(self):
+		meta = frappe.get_meta(GATES)
+		gates = frappe.get_single(GATES)
+		for df in meta.fields:
+			if df.fieldtype in ("Section Break", "Column Break", "Tab Break", "Table"):
+				continue
+			self.assertIn(gates.get(df.fieldname), (None, ""), df.fieldname)
+
+	def test_only_admin_writes_gates(self):
+		self.assertTrue(frappe.has_permission(GATES, "write", user=self.users["Admin"]))
+		self.assertFalse(frappe.has_permission(GATES, "write", user=self.users["Operations"]))
+		self.assertFalse(frappe.has_permission(GATES, "write", user=self.users["System Manager"]))
+		self.assertTrue(frappe.has_permission(GATES, "read", user=self.users["System Manager"]))
+		self.assertFalse(frappe.has_permission(GATES, "read", user=self.users["Operations"]))
+
+	def test_gates_keep_version_history(self):
+		gates = frappe.get_single(GATES)
+		gates.min_stock = 20
+		gates.save(ignore_permissions=True, ignore_version=False)
+		before = frappe.db.count("Version", {"ref_doctype": GATES})
+		gates = frappe.get_single(GATES)
+		gates.min_stock = 25
+		gates.save(ignore_permissions=True, ignore_version=False)
+		self.assertEqual(frappe.db.count("Version", {"ref_doctype": GATES}), before + 1)
+
+	def test_required_names_every_empty_field(self):
+		gates = frappe.get_single(GATES)
+		with self.assertRaises(NotSet) as caught:
+			required(gates, "min_stock", "max_moq")
+		self.assertEqual(str(caught.exception), "not set: min_stock, max_moq")
+		gates.min_stock = 0
+		with self.assertRaises(NotSet) as caught:
+			required(gates, "min_stock", "max_moq")
+		self.assertEqual(str(caught.exception), "not set: max_moq")
