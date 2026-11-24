@@ -1,0 +1,67 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from sales_engine.sourcing import demand
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, new_run, no_commit, set_up_store
+
+
+def keepa_product(monthly_sold=300, bsr=9800, offers=4, rating=45, reviews=1200, new_price=64900):
+	current = [-1] * 19
+	current[1], current[3], current[11], current[16], current[17] = new_price, bsr, offers, rating, reviews
+	return {"monthlySold": monthly_sold, "stats": {"current": current}}
+
+
+def matched(offer_id, asins):
+	return frappe.get_doc({
+		"doctype": "Sourcing Candidate",
+		"customer": CUSTOMER,
+		"offer_id": offer_id,
+		"status": "Matched",
+		"variants": [{"variant_id": f"{offer_id}-{n}", "asin": asin, "passed": 1} for n, asin in enumerate(asins)],
+	}).insert(ignore_permissions=True)
+
+
+class TestSourcingDemand(IntegrationTestCase):
+	def setUp(self):
+		frappe.db.savepoint("before_test")
+		self.no_commit = no_commit()
+		self.no_commit.start()
+		set_up_store()
+		self.gates = frappe.get_single("Sourcing Gates")
+
+	def tearDown(self):
+		self.no_commit.stop()
+		frappe.db.rollback(save_point="before_test")
+		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
+
+	def test_keepa_minus_one_is_missing(self):
+		self.assertIsNone(demand.read(keepa_product(bsr=-1))["bsr"])
+		candidate = matched("6001", ["B0A"])
+		with patch("sales_engine.sourcing.demand.get_products", return_value={"B0A": keepa_product(bsr=-1)}):
+			demand.run(new_run())
+		candidate.reload()
+		self.assertEqual([row.result for row in candidate.checks if row.check == "Demand"], ["not enough data"])
+		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 1))
+
+	def test_read_takes_keepa_current_figures(self):
+		self.assertEqual(demand.read(keepa_product()), {"bsr": 9800, "monthly_sold": 300, "rating": 4.5, "reviews": 1200, "offers": 4, "lowest_new": 649.0})
+
+	def test_lane_proven_and_under_served(self):
+		self.assertEqual(demand.lane({"monthly_sold": 250, "offers": 9}, self.gates), "proven")
+		self.assertEqual(demand.lane({"monthly_sold": 120, "offers": 3}, self.gates), "under-served")
+		self.assertEqual(demand.lane({"monthly_sold": 120, "offers": 9}, self.gates), "other")
+
+	def test_one_keepa_call_for_all_candidates(self):
+		first, second = matched("6002", ["B0SAME"]), matched("6003", ["B0SAME"])
+		run = new_run()
+		with patch("sales_engine.sourcing.demand.get_products", return_value={"B0SAME": keepa_product()}) as keepa:
+			demand.run(run)
+		keepa.assert_called_once_with(["B0SAME"])
+		self.assertEqual(run.keepa_asins, 1)
+		for candidate in (first, second):
+			candidate.reload()
+			self.assertEqual(candidate.status, "Demand checked")
+			self.assertEqual((candidate.variants[0].monthly_sold, candidate.variants[0].lane), (300, "proven"))
