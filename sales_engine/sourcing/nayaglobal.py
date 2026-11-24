@@ -37,12 +37,16 @@ def categories():
 	return [category["id"] for category in call("/v1/categories", method="GET")["categories"]]
 
 
-def list_products(category_id, page):
+def stores():
+	return [store["id"] for store in call("/v1/stores", method="GET")["stores"]]
+
+
+def list_products(category_id, page, by="category_id"):
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "max_moq", "min_supplier_rating", "min_ng_price", "max_ng_price")
 	data = call("/v1/products/list", {
 		"destination": destination(),
-		"category_id": category_id,
+		by: category_id,
 		"max_moq": gates.max_moq,
 		"min_supplier_rating": gates.min_supplier_rating,
 		"price": {"min": gates.min_ng_price, "max": gates.max_ng_price},

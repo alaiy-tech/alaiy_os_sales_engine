@@ -103,3 +103,12 @@ class TestSourcingPull(IntegrationTestCase):
 		self.assertFalse(frappe.db.exists("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"}))
 		self.assertTrue(frappe.db.exists("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9002"}))
 		self.assertIn("INTERNAL", run.errors)
+
+	def test_a_store_id_is_pulled_by_store(self):
+		frappe.db.set_value("Retailer Category", {"parent": CUSTOMER}, "category", "naya-pets")
+		api = FakeBuyerApi([CAT_BALL], categories=("kids-and-toys",), stores=("naya-pets",))
+		with patched_api(api):
+			pull.run(new_run())
+		lists = [body for path, body in api.calls if path == "/v1/products/list"]
+		self.assertEqual((lists[0].get("store_id"), lists[0].get("category_id")), ("naya-pets", None))
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"}, "category"), "naya-pets")

@@ -13,17 +13,19 @@ def run(run):
 	required(settings, "products_per_category", "supplier_connection")
 	required(gates, "max_moq", "min_supplier_rating", "min_ng_price", "max_ng_price", "reshow_days")
 	customer = retailer()
-	known = set(nayaglobal.categories())
+	categories = set(nayaglobal.categories())
+	stores = set(nayaglobal.stores())
 
 	for category in get_categories(customer):
-		if category not in known:
+		by = "store_id" if category in stores else "category_id"
+		if category not in categories | stores:
 			count(run, "pull", "unknown category")
-			note_error(run, f"pull: unknown NayaGlobal category {category}")
+			note_error(run, f"pull: {category} is neither a NayaGlobal category nor a NayaGlobal store")
 			continue
 		added = 0
 		page = 1
 		while added < settings.products_per_category:
-			products, has_more = nayaglobal.list_products(category, page)
+			products, has_more = nayaglobal.list_products(category, page, by)
 			for summary in products:
 				if added == settings.products_per_category:
 					break

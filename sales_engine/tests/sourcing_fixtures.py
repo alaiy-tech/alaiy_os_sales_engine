@@ -96,9 +96,10 @@ def ok(data):
 
 
 class FakeBuyerApi:
-	def __init__(self, products=(), categories=(CATEGORY,)):
+	def __init__(self, products=(), categories=(CATEGORY,), stores=()):
 		self.products = {p["id"]: p for p in products}
 		self.categories = list(categories)
+		self.stores = list(stores)
 		self.calls = []
 		self.queued = []
 
@@ -109,6 +110,8 @@ class FakeBuyerApi:
 			return self.queued.pop(0)
 		if path == "/v1/categories":
 			return ok({"categories": [{"id": c, "name": c} for c in self.categories]})
+		if path == "/v1/stores":
+			return ok({"stores": [{"id": s, "name": s} for s in self.stores]})
 		if path == "/v1/products/list":
 			summaries = [{"id": p["id"], "title": p["title"]} for p in self.products.values()]
 			return ok({"products": summaries, "page": {"page": json["page"], "page_size": json["page_size"], "has_more": False}})
