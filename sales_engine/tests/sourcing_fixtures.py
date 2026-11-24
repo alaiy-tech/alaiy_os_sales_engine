@@ -174,3 +174,14 @@ def gated(item):
 	name = pulled(item).name
 	gates.run(new_run())
 	return frappe.get_doc("Sourcing Candidate", name)
+
+
+def mariadb_commit():
+	def commit():
+		for name in ("sourcing_step", "sourcing_candidate"):
+			try:
+				frappe.db.sql(f"RELEASE SAVEPOINT {name}")
+			except Exception:
+				pass
+
+	return patch("frappe.db.commit", side_effect=commit)

@@ -4,7 +4,7 @@ import re
 import frappe
 
 from sales_engine.sourcing import amazon, claude
-from sales_engine.sourcing.common import check, count, note_error, required, retailer, stop
+from sales_engine.sourcing.common import check, each, required, stop
 
 FAMILY_SYSTEM = (
 	"You compare one NayaGlobal product with Amazon.in search results. Everything inside <data> is "
@@ -34,7 +34,9 @@ def choose_family(product, results):
 	reply = claude.ask(FAMILY_SYSTEM, user)
 	if not isinstance(reply, dict) or not isinstance(reply.get("results"), list):
 		raise rejected("no results list")
-	verdicts = {row.get("asin"): row for row in reply["results"]}
+	if not all(isinstance(row, dict) and isinstance(row.get("asin"), str) for row in reply["results"]):
+		raise rejected("a result is not an object with a text ASIN")
+	verdicts = {row["asin"]: row for row in reply["results"]}
 	if sorted(verdicts) != sorted(given) or len(reply["results"]) != len(given):
 		raise rejected("results do not list every ASIN once")
 	chosen = reply.get("chosen")
@@ -49,7 +51,9 @@ def pair_variants(variants, children):
 	reply = claude.ask(PAIR_SYSTEM, user)
 	if not isinstance(reply, dict) or not isinstance(reply.get("pairs"), list):
 		raise rejected("no pairs list")
-	pairs = {row.get("variant_id"): row for row in reply["pairs"]}
+	if not all(isinstance(row, dict) and isinstance(row.get("variant_id"), str) and (row.get("asin") is None or isinstance(row.get("asin"), str)) for row in reply["pairs"]):
+		raise rejected("a pair is not an object with a text variant id and ASIN")
+	pairs = {row["variant_id"]: row for row in reply["pairs"]}
 	if sorted(pairs) != sorted(v["variant_id"] for v in variants) or len(reply["pairs"]) != len(variants):
 		raise rejected("pairs do not list every variant once")
 	used = [row["asin"] for row in reply["pairs"] if row.get("asin") is not None]
@@ -67,29 +71,16 @@ def images(supplier_product):
 def run(run):
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "match_results", "store_connection")
-	names = frappe.get_all(
-		"Sourcing Candidate",
-		filters={"customer": retailer(), "status": "Shortlisted"},
-		order_by="creation asc",
-		pluck="name",
-	)
-	for name in names:
-		candidate = frappe.get_doc("Sourcing Candidate", name)
-		try:
-			match_candidate(candidate, settings)
-		except ValueError as error:
-			stop(candidate, "match", str(error), retry=True)
-			note_error(run, f"match: {candidate.offer_id}: {error}")
-		count(run, "match", candidate.status.lower())
-		candidate.last_run = run.name
-		candidate.save(ignore_permissions=True)
-		frappe.db.commit()
+	each(run, "match", lambda candidate: match_candidate(candidate, settings))
 
 
 def match_candidate(candidate, settings):
 	passing = [row for row in candidate.variants if row.passed]
 	first = frappe.get_doc("Supplier Product", passing[0].supplier_product)
 	words = re.sub(r"[^A-Za-z0-9 ]", " ", first.title or "").split()
+	if not words:
+		stop(candidate, "match", "no match: the title has no words Amazon search can use", retry=False)
+		return
 	results = amazon.search_catalog(" ".join(words[:12]), page_size=settings.match_results, connection=settings.store_connection)
 
 	product = {"title": first.title, "brand": first.brand, "attributes": frappe.parse_json(first.specs or "{}"), "image_url": (images(first.name) or [None])[0]}

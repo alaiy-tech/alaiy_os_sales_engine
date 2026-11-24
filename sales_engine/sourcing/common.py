@@ -51,3 +51,29 @@ def missing(row):
 
 def add_missing(row, names):
 	row.missing = frappe.as_json(sorted(missing(row) | set(names)))
+
+
+def each(run, step, work):
+	names = frappe.get_all(
+		"Sourcing Candidate",
+		filters={"customer": retailer(), "status": INPUT_STATUS[step]},
+		order_by="creation asc",
+		pluck="name",
+	)
+	for name in names:
+		frappe.db.savepoint("sourcing_candidate")
+		candidate = frappe.get_doc("Sourcing Candidate", name)
+		try:
+			work(candidate)
+		except NotSet:
+			frappe.db.rollback(save_point="sourcing_candidate")
+			raise
+		except Exception as error:
+			frappe.db.rollback(save_point="sourcing_candidate")
+			candidate = frappe.get_doc("Sourcing Candidate", name)
+			stop(candidate, step, str(error) or type(error).__name__, retry=True)
+			note_error(run, f"{step}: product {candidate.offer_id}: {frappe.get_traceback()}")
+		count(run, step, candidate.status.lower())
+		candidate.last_run = run.name
+		candidate.save(ignore_permissions=True)
+		frappe.db.commit()

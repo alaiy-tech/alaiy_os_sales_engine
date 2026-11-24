@@ -85,3 +85,13 @@ class TestSourcingMatch(IntegrationTestCase):
 		with patch("alaiy_os_connector_keepa.keepa.product.get_products") as keepa:
 			self.matched([CHOSEN, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))])
 		keepa.assert_not_called()
+
+	def test_a_reply_with_a_null_asin_is_rejected(self):
+		candidate = self.matched([{"results": [{"asin": None, "same_product": True, "reason": "x"}], "chosen": None}])
+		self.assertTrue(candidate.stop_reason.startswith("match reply rejected"))
+
+	def test_a_title_with_no_searchable_words_is_no_match(self):
+		frappe.db.set_value("Supplier Product", self.candidate.variants[0].supplier_product, "title", "猫玩具球")
+		candidate = self.matched([])
+		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 0))
+		self.assertIn("no match", candidate.stop_reason)

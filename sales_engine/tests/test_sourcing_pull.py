@@ -86,3 +86,20 @@ class TestSourcingPull(IntegrationTestCase):
 			frappe.db.set_value("Sourcing Candidate", old.name, "modified", add_days(now_datetime(), -31), update_modified=False)
 			pull.run(new_run())
 		self.assertEqual(frappe.db.count("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"}), 2)
+
+	def test_a_failed_detail_call_skips_only_that_product(self):
+		other = product("9002", [variant("94", "Red")])
+		api = FakeBuyerApi([CAT_BALL, other])
+		real = api.__call__
+
+		def flaky(method, url, headers=None, json=None, timeout=None):
+			if url.endswith("/v1/products/detail") and json["product_id"] == "9001":
+				return Reply(500, {"success": False, "error": {"code": "INTERNAL", "message": "down"}})
+			return real(method, url, headers=headers, json=json, timeout=timeout)
+
+		run = new_run()
+		with patched_api(flaky):
+			pull.run(run)
+		self.assertFalse(frappe.db.exists("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"}))
+		self.assertTrue(frappe.db.exists("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9002"}))
+		self.assertIn("INTERNAL", run.errors)

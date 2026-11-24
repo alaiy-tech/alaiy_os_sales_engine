@@ -5,7 +5,7 @@ from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiError
 from alaiy_os_connector_amazon_sp_api.spapi.fees import estimate_fees
 
 from sales_engine.sourcing import nayaglobal
-from sales_engine.sourcing.common import check, count, required, retailer, stop
+from sales_engine.sourcing.common import check, each, required, stop
 from sales_engine.sourcing.gates import chargeable_kg
 
 NO_FEES = "not enough data: Amazon fees"
@@ -150,32 +150,22 @@ def run(run):
 	if gates.workstream != "End to end":
 		required(gates, "globali_per_unit", "last_mile_per_unit")
 	rates = {row.category: row.rate for row in gates.gst_rates}
-	names = frappe.get_all(
-		"Sourcing Candidate",
-		filters={"customer": retailer(), "status": "Demand checked"},
-		order_by="creation asc",
-		pluck="name",
-	)
-	for name in names:
-		candidate = frappe.get_doc("Sourcing Candidate", name)
-		failures = []
-		for row in candidate.variants:
-			if not row.passed:
-				continue
-			result, reason = price_variant(candidate, row, gates, rates.get(candidate.category))
-			if result != "pass":
-				row.passed = 0
-				failures.append((result, f"{row.variant_id}: {reason}"))
+	each(run, "price", lambda candidate: price_candidate(candidate, gates, rates.get(candidate.category)))
 
-		if any(row.passed for row in candidate.variants):
-			candidate.status = "Priced"
-			count(run, "price", "priced")
-		else:
-			stop(candidate, "price", "; ".join(reason for _, reason in failures), retry=all(result == "not enough data" for result, _ in failures))
-			count(run, "price", "stopped")
-		candidate.last_run = run.name
-		candidate.save(ignore_permissions=True)
-		frappe.db.commit()
+
+def price_candidate(candidate, gates, gst_pct):
+	failures = []
+	for row in candidate.variants:
+		if not row.passed:
+			continue
+		result, reason = price_variant(candidate, row, gates, gst_pct)
+		if result != "pass":
+			row.passed = 0
+			failures.append((result, f"{row.variant_id}: {reason}"))
+	if any(row.passed for row in candidate.variants):
+		candidate.status = "Priced"
+	else:
+		stop(candidate, "price", "; ".join(reason for _, reason in failures), retry=all(result == "not enough data" for result, _ in failures))
 
 
 def price_variant(candidate, row, gates, gst_pct):

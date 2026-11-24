@@ -117,3 +117,38 @@ class TestSourcingRun(IntegrationTestCase):
 		with patch("sales_engine.sourcing.run.start") as start, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 1)):
 			nightly_run.nightly()
 		start.assert_called_once()
+
+	def test_a_step_that_fails_after_a_commit_still_finishes_the_run(self):
+		from sales_engine.tests.sourcing_fixtures import mariadb_commit, set_single
+
+		gates_doc = frappe.get_single("Sourcing Gates")
+		gates_doc.append("gst_rates", {"category": "pet-supplies", "rate": 18})
+		gates_doc.save(ignore_permissions=True)
+		set_single("Sourcing Gates", {"globali_per_unit": 40.30})
+		from sales_engine.tests.sourcing_fixtures import gated
+
+		good = gated(product("4401", [variant("44", "Red")]))
+		bad = gated(product("4402", [variant("45", "Red")]))
+		for candidate in (good, bad):
+			candidate.status = "Demand checked"
+			candidate.variants[0].update({"asin": "B0RED", "buy_box": 649})
+			candidate.save(ignore_permissions=True)
+		frappe.db.delete("Sourcing Run")
+		estimates = {"4401": {"unit": {"total": 230.0}, "duty": None}, "4402": {"unit": {"total": None}, "duty": None}}
+		self.no_commit.stop()
+		try:
+			with (
+				mariadb_commit(),
+				patch("frappe.sendmail") as sendmail,
+				patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", side_effect=lambda product_id, *a: estimates[product_id]),
+				patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
+				patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.gates.run"), patch("sales_engine.sourcing.match.run"), patch("sales_engine.sourcing.demand.run"),
+			):
+				done = frappe.get_doc("Sourcing Run", nightly_run.start())
+		finally:
+			self.no_commit.start()
+		self.assertEqual(done.status, "Failed")
+		self.assertIn("4402", done.errors)
+		sendmail.assert_called_once()
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", good.name, "status"), "Shown")
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", bad.name, ["status", "retry"]), ("Stopped", 1))

@@ -2,7 +2,7 @@ import re
 
 import frappe
 
-from sales_engine.sourcing.common import check, count, missing, required, retailer, stop
+from sales_engine.sourcing.common import check, each, missing, required, stop
 
 
 def chargeable_kg(supplier_product, gates):
@@ -95,39 +95,30 @@ def product_results(candidate, supplier_products, gates):
 def run(run):
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "min_stock", "max_chargeable_kg", "volumetric_divisor", "max_moq", "min_supplier_rating")
-	names = frappe.get_all(
-		"Sourcing Candidate",
-		filters={"customer": retailer(), "status": "Pulled"},
-		order_by="creation asc",
-		pluck="name",
-	)
-	for name in names:
-		candidate = frappe.get_doc("Sourcing Candidate", name)
-		supplier_products = {row.supplier_product: frappe.get_doc("Supplier Product", row.supplier_product) for row in candidate.variants}
+	each(run, "gates", lambda candidate: gate(candidate, gates))
 
-		failures = []
-		for check_name, result, reason in product_results(candidate, list(supplier_products.values()), gates):
-			check(candidate, "gates", check_name, result, reason)
-			if result != "pass":
-				failures.append((result, reason))
 
-		variant_failures = []
-		for row in candidate.variants:
-			results = variant_results(row, supplier_products[row.supplier_product], gates)
-			for check_name, result, reason in results:
-				check(candidate, "gates", check_name, result, reason, row.variant_id)
-			row.passed = 1 if all(result == "pass" for _, result, _ in results) else 0
-			variant_failures += [(result, f"{row.variant_id}: {reason}") for _, result, reason in results if result != "pass"]
+def gate(candidate, gates):
+	supplier_products = {row.supplier_product: frappe.get_doc("Supplier Product", row.supplier_product) for row in candidate.variants}
 
-		if not any(row.passed for row in candidate.variants):
-			failures += variant_failures
-		if failures:
-			reasons = list(dict.fromkeys(reason for _, reason in failures))
-			stop(candidate, "gates", "; ".join(reasons), retry=all(result == "not enough data" for result, _ in failures))
-			count(run, "gates", "stopped")
-		else:
-			candidate.status = "Shortlisted"
-			count(run, "gates", "shortlisted")
-		candidate.last_run = run.name
-		candidate.save(ignore_permissions=True)
-		frappe.db.commit()
+	failures = []
+	for check_name, result, reason in product_results(candidate, list(supplier_products.values()), gates):
+		check(candidate, "gates", check_name, result, reason)
+		if result != "pass":
+			failures.append((result, reason))
+
+	variant_failures = []
+	for row in candidate.variants:
+		results = variant_results(row, supplier_products[row.supplier_product], gates)
+		for check_name, result, reason in results:
+			check(candidate, "gates", check_name, result, reason, row.variant_id)
+		row.passed = 1 if all(result == "pass" for _, result, _ in results) else 0
+		variant_failures += [(result, f"{row.variant_id}: {reason}") for _, result, reason in results if result != "pass"]
+
+	if not any(row.passed for row in candidate.variants):
+		failures += variant_failures
+	if failures:
+		reasons = list(dict.fromkeys(reason for _, reason in failures))
+		stop(candidate, "gates", "; ".join(reasons), retry=all(result == "not enough data" for result, _ in failures))
+	else:
+		candidate.status = "Shortlisted"

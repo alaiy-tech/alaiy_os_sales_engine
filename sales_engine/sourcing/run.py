@@ -26,7 +26,6 @@ def start():
 	frappe.db.commit()
 
 	for step, module in [("retry", None), *STEPS]:
-		frappe.db.savepoint("sourcing_step")
 		try:
 			retry_stopped() if module is None else module.run(run)
 		except NotSet as error:
@@ -34,7 +33,6 @@ def start():
 			summary.setdefault(step, {})["stopped"] = str(error)
 			run.summary = frappe.as_json(summary)
 		except Exception:
-			frappe.db.rollback(save_point="sourcing_step")
 			note_error(run, f"{step}: {frappe.get_traceback()}")
 		run.save(ignore_permissions=True)
 		frappe.db.commit()

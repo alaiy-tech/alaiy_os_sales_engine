@@ -4,7 +4,7 @@ from alaiy_os_commerce.curation import get_categories
 from frappe.utils import add_days, now_datetime
 
 from sales_engine.sourcing import nayaglobal
-from sales_engine.sourcing.common import count, note_error, required, retailer
+from sales_engine.sourcing.common import NotSet, count, note_error, required, retailer
 
 
 def run(run):
@@ -30,7 +30,16 @@ def run(run):
 				if not wanted(customer, summary["id"], gates.reshow_days):
 					count(run, "pull", "already a candidate")
 					continue
-				add(customer, category, nayaglobal.product_detail(summary["id"]), settings.supplier_connection, run)
+				frappe.db.savepoint("sourcing_candidate")
+				try:
+					add(customer, category, nayaglobal.product_detail(summary["id"]), settings.supplier_connection, run)
+				except NotSet:
+					raise
+				except Exception:
+					frappe.db.rollback(save_point="sourcing_candidate")
+					note_error(run, f"pull: product {summary['id']}: {frappe.get_traceback()}")
+					count(run, "pull", "error")
+					continue
 				added += 1
 				count(run, "pull", "added")
 				frappe.db.commit()
