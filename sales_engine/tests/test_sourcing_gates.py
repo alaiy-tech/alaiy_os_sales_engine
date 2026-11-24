@@ -55,3 +55,9 @@ class TestSourcingGates(IntegrationTestCase):
 		too_many = gated(product("8007", [variant("89", "Red")], moq=10))
 		self.assertEqual(too_many.status, "Stopped")
 		self.assertEqual(too_many.retry, 0)
+
+	def test_a_null_stock_is_not_enough_data(self):
+		candidate = gated(product("8008", [variant("80", "Red", stock=None)]))
+		self.assertIn("stock", frappe.parse_json(candidate.variants[0].missing))
+		self.assertEqual(results(candidate, "Stock")[0].result, "not enough data")
+		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 1))

@@ -1,5 +1,5 @@
-from frappe.model.document import Document
+from sales_engine.utils import KeepsEmptyNumbers
 
 
-class SourcingGates(Document):
+class SourcingGates(KeepsEmptyNumbers):
 	pass

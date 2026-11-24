@@ -43,3 +43,11 @@ def count(run, step, key):
 
 def note_error(run, text):
 	run.errors = (run.errors or "") + text + "\n"
+
+
+def missing(row):
+	return set(frappe.parse_json(row.missing or "[]"))
+
+
+def add_missing(row, names):
+	row.missing = frappe.as_json(sorted(missing(row) | set(names)))

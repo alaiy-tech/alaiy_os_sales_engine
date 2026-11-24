@@ -95,8 +95,9 @@ def add(customer, category, product, supplier, run):
 				"supplier_product": f"{supplier}-{variant['id']}",
 				"variant_id": variant["id"],
 				"options": frappe.as_json(variant.get("options") or {}),
-				"stock": variant.get("stock"),
+				"stock": variant.get("stock") or 0,
 				"stock_read_at": now_datetime(),
+				"missing": frappe.as_json(["stock"] if variant.get("stock") is None else []),
 			}
 			for variant in product["variants"]
 		],

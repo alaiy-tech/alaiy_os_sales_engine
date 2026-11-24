@@ -87,3 +87,15 @@ class TestSourcingRecords(IntegrationTestCase):
 
 		frappe.set_user(self.users["Admin"])
 		self.assertEqual(client.get("Sourcing Candidate", name)["variants"][0]["net_margin"], 40)
+
+	def test_empty_gate_numbers_survive_a_save(self):
+		gates = frappe.get_single(GATES)
+		gates.min_stock = 20
+		gates.save(ignore_permissions=True)
+		gates = frappe.get_single(GATES)
+		gates.min_stock = None
+		gates.save(ignore_permissions=True)
+		frappe.clear_document_cache(GATES, GATES)
+		saved = frappe.get_single(GATES)
+		self.assertIsNone(saved.min_stock)
+		self.assertIsNone(saved.price_cap)

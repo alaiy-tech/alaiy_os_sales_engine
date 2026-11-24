@@ -9,6 +9,7 @@
   "options",
   "stock",
   "stock_read_at",
+  "missing",
   "asin",
   "asin_attributes",
   "asin_image",
@@ -64,6 +65,12 @@
    "fieldname": "stock_read_at",
    "fieldtype": "Datetime",
    "label": "Stock Read At"
+  },
+  {
+   "fieldname": "missing",
+   "fieldtype": "JSON",
+   "label": "Missing figures",
+   "description": "Figures a source did not give (for example stock, bsr, buy_box). A number column cannot be empty, so a missing figure is named here, never read as 0."
   },
   {
    "fieldname": "asin",

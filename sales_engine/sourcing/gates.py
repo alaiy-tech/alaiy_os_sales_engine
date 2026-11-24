@@ -2,7 +2,7 @@ import re
 
 import frappe
 
-from sales_engine.sourcing.common import check, count, required, retailer, stop
+from sales_engine.sourcing.common import check, count, missing, required, retailer, stop
 
 
 def chargeable_kg(supplier_product, gates):
@@ -14,7 +14,8 @@ def chargeable_kg(supplier_product, gates):
 
 
 def variant_results(row, supplier_product, gates):
-	missing = [
+	no_stock = "stock" in missing(row)
+	absent = [
 		name
 		for name, value in (
 			("weight", supplier_product.weight),
@@ -25,11 +26,11 @@ def variant_results(row, supplier_product, gates):
 		)
 		if not value
 	]
-	if row.stock is None:
-		missing.append("stock")
-	results = [("Data", "not enough data", "not enough data: " + ", ".join(missing)) if missing else ("Data", "pass", "")]
+	if no_stock:
+		absent.append("stock")
+	results = [("Data", "not enough data", "not enough data: " + ", ".join(absent)) if absent else ("Data", "pass", "")]
 
-	if row.stock is None:
+	if no_stock:
 		results.append(("Stock", "not enough data", "not enough data: stock"))
 	elif row.stock < gates.min_stock:
 		results.append(("Stock", "fail", f"stock {row.stock} is below {gates.min_stock}"))
