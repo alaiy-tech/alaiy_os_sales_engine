@@ -28,6 +28,7 @@ SETTINGS = {
 GATES = {
 	"min_stock": 20,
 	"require_stock": 1,
+	"require_size": 1,
 	"max_moq": 5,
 	"min_supplier_rating": 4,
 	"min_ng_price": 1,

@@ -7,26 +7,26 @@ from sales_engine.sourcing.common import check, each, missing, required, stop
 OK = ("pass", "not checked")
 
 
+def has_size(supplier_product):
+	return all((supplier_product.length, supplier_product.width, supplier_product.height))
+
+
 def chargeable_kg(supplier_product, gates):
-	sizes = (supplier_product.weight, supplier_product.length, supplier_product.width, supplier_product.height)
-	if not all(sizes):
+	weight = supplier_product.weight
+	if not weight:
 		return None
-	weight, length, width, height = sizes
-	return max(weight, length * width * height / gates.volumetric_divisor)
+	if not has_size(supplier_product):
+		return None if gates.require_size else weight
+	return max(weight, supplier_product.length * supplier_product.width * supplier_product.height / gates.volumetric_divisor)
 
 
 def variant_results(row, supplier_product, gates):
 	no_stock = "stock" in missing(row)
 	skip_stock = no_stock and not gates.require_stock
+	sizes = [("length", supplier_product.length), ("width", supplier_product.width), ("height", supplier_product.height)] if gates.require_size else []
 	absent = [
 		name
-		for name, value in (
-			("weight", supplier_product.weight),
-			("length", supplier_product.length),
-			("width", supplier_product.width),
-			("height", supplier_product.height),
-			("cost", supplier_product.cost_price),
-		)
+		for name, value in [("weight", supplier_product.weight), *sizes, ("cost", supplier_product.cost_price)]
 		if not value
 	]
 	if no_stock and not skip_stock:
@@ -47,6 +47,8 @@ def variant_results(row, supplier_product, gates):
 		results.append(("Size", "not enough data", "not enough data: weight or size"))
 	elif kg > gates.max_chargeable_kg:
 		results.append(("Size", "fail", f"chargeable weight {round(kg, 2)} kg is above {gates.max_chargeable_kg} kg"))
+	elif not has_size(supplier_product):
+		results.append(("Size", "pass", f"{round(kg, 2)} kg; size not given: checked on weight only"))
 	else:
 		results.append(("Size", "pass", f"chargeable weight {round(kg, 2)} kg"))
 	return results
@@ -70,9 +72,9 @@ def product_results(candidate, supplier_products, gates):
 	else:
 		results.append(("Supplier", "pass", f"supplier rating {first.supplier_rating}"))
 
-	allowed = {row.brand.strip().lower() for row in gates.allowed_brands}
-	if first.brand and first.brand.strip().lower() not in allowed:
-		results.append(("Brand", "fail", f"brand {first.brand} is not an allowed brand"))
+	blocked_brands = {row.brand.strip().lower() for row in gates.blocked_brands}
+	if first.brand and first.brand.strip().lower() in blocked_brands:
+		results.append(("Brand", "fail", f"brand {first.brand} is a blocked brand"))
 	else:
 		results.append(("Brand", "pass", first.brand or "no brand"))
 

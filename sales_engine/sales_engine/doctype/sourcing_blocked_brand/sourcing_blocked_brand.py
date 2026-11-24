@@ -1,5 +1,5 @@
 from frappe.model.document import Document
 
 
-class SourcingAllowedBrand(Document):
+class SourcingBlockedBrand(Document):
 	pass

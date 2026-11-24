@@ -34,12 +34,8 @@ class TestSourcingRecords(IntegrationTestCase):
 		frappe.clear_document_cache(GATES, GATES)
 
 	def test_gates_install_empty(self):
-		meta = frappe.get_meta(GATES)
-		gates = frappe.get_single(GATES)
-		for df in meta.fields:
-			if df.fieldtype in ("Section Break", "Column Break", "Tab Break", "Table", "Check"):
-				continue
-			self.assertIn(gates.get(df.fieldname), (None, ""), df.fieldname)
+		for df in frappe.get_meta(GATES).fields:
+			self.assertFalse(df.default, df.fieldname)
 
 	def test_only_admin_writes_gates(self):
 		self.assertTrue(frappe.has_permission(GATES, "write", user=self.users["Admin"]))
@@ -60,6 +56,8 @@ class TestSourcingRecords(IntegrationTestCase):
 
 	def test_required_names_every_empty_field(self):
 		gates = frappe.get_single(GATES)
+		gates.min_stock = None
+		gates.max_moq = None
 		with self.assertRaises(NotSet) as caught:
 			required(gates, "min_stock", "max_moq")
 		self.assertEqual(str(caught.exception), "not set: min_stock, max_moq")
@@ -94,6 +92,7 @@ class TestSourcingRecords(IntegrationTestCase):
 		gates.save(ignore_permissions=True)
 		gates = frappe.get_single(GATES)
 		gates.min_stock = None
+		gates.price_cap = None
 		gates.save(ignore_permissions=True)
 		frappe.clear_document_cache(GATES, GATES)
 		saved = frappe.get_single(GATES)

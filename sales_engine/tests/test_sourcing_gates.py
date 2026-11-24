@@ -70,3 +70,27 @@ class TestSourcingGates(IntegrationTestCase):
 		stock = results(candidate, "Stock")[0]
 		self.assertEqual((stock.result, stock.reason), ("not checked", "not checked: NayaGlobal gives no stock"))
 		self.assertEqual((candidate.status, candidate.variants[0].passed), ("Shortlisted", 1))
+
+	def test_without_a_size_the_weight_alone_is_checked(self):
+		from sales_engine.tests.sourcing_fixtures import set_single
+
+		set_single("Sourcing Gates", {"require_size": 0})
+		candidate = gated(product("8010", [variant("70", "Red", weight=0.3, size=None)]))
+		self.assertEqual(results(candidate, "Data")[0].result, "pass")
+		size = results(candidate, "Size")[0]
+		self.assertEqual(size.result, "pass")
+		self.assertIn("size not given: checked on weight only", size.reason)
+		self.assertEqual(candidate.status, "Shortlisted")
+
+	def test_a_missing_size_stops_when_required(self):
+		candidate = gated(product("8011", [variant("71", "Red", weight=0.3, size=None)]))
+		self.assertEqual(results(candidate, "Size")[0].result, "not enough data")
+
+	def test_only_blocked_brands_fail(self):
+		doc = frappe.get_single("Sourcing Gates")
+		doc.append("blocked_brands", {"brand": "Tupperware"})
+		doc.save(ignore_permissions=True)
+		generic = gated(product("8012", [variant("72", "Red")], brand="Generic"))
+		self.assertEqual(results(generic, "Brand")[0].result, "pass")
+		famous = gated(product("8013", [variant("73", "Red")], brand="tupperware"))
+		self.assertEqual(results(famous, "Brand")[0].result, "fail")

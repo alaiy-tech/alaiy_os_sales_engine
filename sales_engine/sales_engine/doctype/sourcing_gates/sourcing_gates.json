@@ -14,7 +14,8 @@
   "column_supplier",
   "max_chargeable_kg",
   "volumetric_divisor",
-  "allowed_brands",
+  "require_size",
+  "blocked_brands",
   "blocked_terms",
   "restricted_categories",
   "section_demand",
@@ -101,10 +102,17 @@
    "label": "Volumetric Divisor"
   },
   {
-   "fieldname": "allowed_brands",
+   "fieldname": "require_size",
+   "fieldtype": "Check",
+   "label": "Require package size",
+   "description": "On: a variant with no length, width or height stops with \"not enough data\". Off: the Size check uses the weight alone."
+  },
+  {
+   "fieldname": "blocked_brands",
    "fieldtype": "Table",
-   "label": "Allowed Brands",
-   "options": "Sourcing Allowed Brand"
+   "label": "Blocked brands",
+   "options": "Sourcing Blocked Brand",
+   "description": "A product whose NayaGlobal brand is on this list fails the Brand check. Any other brand passes."
   },
   {
    "fieldname": "blocked_terms",
