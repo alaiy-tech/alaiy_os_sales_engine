@@ -1,0 +1,119 @@
+from datetime import datetime
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from sales_engine.sourcing import rank
+from sales_engine.sourcing import run as nightly_run
+from sales_engine.tests.sourcing_fixtures import (
+	CUSTOMER,
+	SUPPLIER,
+	FakeBuyerApi,
+	new_run,
+	no_commit,
+	patched_api,
+	product,
+	set_single,
+	set_up_store,
+	variant,
+)
+from sales_engine.tests.test_sourcing_demand import keepa_product
+from sales_engine.tests.test_sourcing_match import CHOSEN, FAMILY, RESULTS, pairs
+from sales_engine.tests.test_sourcing_records import make_user
+
+
+def priced(offer_id, monthly_sold, gross_pct):
+	return frappe.get_doc({
+		"doctype": "Sourcing Candidate",
+		"customer": CUSTOMER,
+		"offer_id": offer_id,
+		"status": "Priced",
+		"variants": [{"variant_id": f"{offer_id}-1", "passed": 1, "monthly_sold": monthly_sold, "gross_margin_pct": gross_pct}],
+	}).insert(ignore_permissions=True)
+
+
+class TestSourcingRun(IntegrationTestCase):
+	def setUp(self):
+		frappe.db.savepoint("before_test")
+		self.no_commit = no_commit()
+		self.no_commit.start()
+		set_up_store()
+		frappe.db.delete("Sourcing Run")
+
+	def tearDown(self):
+		self.no_commit.stop()
+		frappe.db.rollback(save_point="before_test")
+		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
+
+	def test_rank_shows_only_the_settings_count(self):
+		set_single("Sales Engine Settings", {"shown_per_night": 2})
+		low, top, middle = priced("4001", 100, 20), priced("4002", 300, 30), priced("4003", 200, 25)
+		rank.run(new_run())
+		states = {doc.offer_id: (doc.status, doc.rank) for doc in (frappe.get_doc("Sourcing Candidate", d.name) for d in (low, top, middle))}
+		self.assertEqual(states, {"4002": ("Shown", 1), "4003": ("Shown", 2), "4001": ("Priced", 0)})
+
+	def test_a_second_run_continues_without_redoing_work(self):
+		item = product("4101", [variant("41", "Red"), variant("42", "Green")])
+		match_patches = (
+			patch("sales_engine.sourcing.amazon.search_catalog", return_value=RESULTS),
+			patch("sales_engine.sourcing.amazon.family", return_value=FAMILY),
+			patch("sales_engine.sourcing.amazon.buy_box", return_value={"B0RED": 693.0, "B0GRN": 649.0}),
+			patch("sales_engine.sourcing.amazon.already_sold", return_value=False),
+			patch("sales_engine.sourcing.claude.ask", side_effect=[CHOSEN, pairs(("41", "B0RED"), ("42", "B0GRN"))]),
+		)
+		with patched_api(FakeBuyerApi([item])), match_patches[0], match_patches[1], match_patches[2], match_patches[3], match_patches[4]:
+			with patch("sales_engine.sourcing.demand.get_products", side_effect=RuntimeError("Keepa down")):
+				first = frappe.get_doc("Sourcing Run", nightly_run.start())
+			self.assertEqual(first.status, "Failed")
+			self.assertIn("Keepa down", first.errors)
+			products_before = frappe.db.count("Supplier Product", {"supplier": SUPPLIER})
+			with patch("sales_engine.sourcing.demand.get_products", return_value={"B0RED": keepa_product(), "B0GRN": keepa_product()}) as keepa:
+				nightly_run.start()
+		keepa.assert_called_once_with(["B0RED", "B0GRN"])
+		self.assertEqual(frappe.db.count("Supplier Product", {"supplier": SUPPLIER}), products_before)
+		self.assertEqual(frappe.db.count("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "4101"}), 1)
+
+	def test_an_empty_gate_stops_its_step_and_the_run_says_so(self):
+		set_single("Sourcing Gates", {"max_bsr": None})
+		waiting = priced("4201", 300, 30)
+		with patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.gates.run"), patch("sales_engine.sourcing.match.run"), patch("sales_engine.sourcing.price.run"):
+			done = frappe.get_doc("Sourcing Run", nightly_run.start())
+		self.assertEqual(frappe.parse_json(done.summary)["demand"]["stopped"], "not set: max_bsr")
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", waiting.name, "status"), "Shown")
+
+	def test_not_enough_data_is_retried_next_run(self):
+		candidate = frappe.get_doc({
+			"doctype": "Sourcing Candidate",
+			"customer": CUSTOMER,
+			"offer_id": "4301",
+			"status": "Stopped",
+			"stopped_step": "demand",
+			"retry": 1,
+			"stop_reason": "4301-1: not enough data: BSR",
+			"variants": [{"variant_id": "4301-1", "asin": "B0RED", "passed": 0}],
+			"checks": [{"step": "demand", "check": "Demand", "variant_id": "4301-1", "result": "not enough data", "reason": "not enough data: BSR"}],
+		}).insert(ignore_permissions=True)
+		with patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.gates.run"), patch("sales_engine.sourcing.match.run"), patch("sales_engine.sourcing.demand.run"), patch("sales_engine.sourcing.price.run"):
+			nightly_run.start()
+		candidate.reload()
+		self.assertEqual((candidate.status, candidate.retry, candidate.variants[0].passed), ("Matched", 0, 1))
+		self.assertEqual([row for row in candidate.checks if row.step == "demand"], [])
+
+	def test_a_failed_run_emails_admin_and_system_manager(self):
+		admin, manager = make_user("Admin"), make_user("System Manager")
+		with patch("sales_engine.sourcing.pull.run", side_effect=RuntimeError("boom")), patch("frappe.sendmail") as sendmail:
+			nightly_run.start()
+		recipients = sendmail.call_args.kwargs["recipients"]
+		self.assertIn(admin, recipients)
+		self.assertIn(manager, recipients)
+		self.assertIn("Failed", sendmail.call_args.kwargs["subject"])
+
+	def test_nightly_waits_for_the_run_hour(self):
+		with patch("sales_engine.sourcing.run.start") as start, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 3)):
+			nightly_run.nightly()
+		start.assert_not_called()
+		with patch("sales_engine.sourcing.run.start") as start, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 1)):
+			nightly_run.nightly()
+		start.assert_called_once()
