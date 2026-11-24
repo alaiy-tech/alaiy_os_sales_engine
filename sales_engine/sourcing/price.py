@@ -1,0 +1,221 @@
+import math
+
+import frappe
+from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiError
+from alaiy_os_connector_amazon_sp_api.spapi.fees import estimate_fees
+
+from sales_engine.sourcing import nayaglobal
+from sales_engine.sourcing.common import check, count, required, retailer, stop
+from sales_engine.sourcing.gates import chargeable_kg
+
+NO_FEES = "not enough data: Amazon fees"
+FEE_BAND_TOP = 1000
+BELOW_FEE_BAND = 999
+
+
+class FeesMissing(Exception):
+	pass
+
+
+def down9(x):
+	return math.floor((x + 1) / 10) * 10 - 1
+
+
+def up9(x):
+	return math.ceil((x + 1) / 10) * 10 - 1
+
+
+def landed_cost(estimate, gates):
+	lines = {"product, freight and insurance": estimate["unit"]["total"]}
+	if gates.workstream == "Buy FOB":
+		duty = (estimate.get("duty") or {}).get("per_unit")
+		if duty is None:
+			return None, lines, "duty"
+		lines["duty"] = duty
+	if gates.workstream != "End to end":
+		lines["Globali charges"] = gates.globali_per_unit
+		lines["last mile"] = gates.last_mile_per_unit
+	return round(sum(lines.values()), 2), lines, None
+
+
+def amazon_fee(asin, price, kg, gates):
+	if kg is None:
+		return None
+	band = next((row for row in sorted(gates.weight_bands, key=lambda row: row.max_kg) if row.max_kg >= kg), None)
+	if band is None:
+		return None
+	store = frappe.get_single("Sales Engine Settings").store_connection
+	try:
+		quote = estimate_fees([{"asin": asin, "price": price, "currency": "INR", "fba": False}], connection=store).get(asin)
+	except (SpApiError, frappe.ValidationError):
+		return None
+	if not quote or "error" in quote:
+		return None
+	return quote["total_fee"] / (1 + gates.fee_gst_pct / 100) + band.fee
+
+
+def margins(price, fee, landed, gst_pct, gates):
+	net_sales = price / (1 + gst_pct / 100)
+	gross = net_sales - fee - landed
+	net = gross - gates.returns_pct / 100 * net_sales - gates.ads_pct / 100 * net_sales - gates.overhead_per_unit
+	return {
+		"net_sales": round(net_sales, 2),
+		"gross": round(gross, 2),
+		"gross_pct": round(gross / net_sales * 100, 2),
+		"net": round(net, 2),
+		"net_pct": round(net / net_sales * 100, 2),
+	}
+
+
+def passes(m, gates):
+	return m["gross_pct"] >= gates.gross_gate_pct and m["net_pct"] >= gates.net_gate_pct
+
+
+def floor_price(fee, landed, gst_pct, gates):
+	g = gst_pct / 100
+	gross_floor = (1 + g) * (fee + landed) / (1 - gates.gross_gate_pct / 100)
+	net_floor = (1 + g) * (fee + landed + gates.overhead_per_unit) / (1 - (gates.net_gate_pct + gates.returns_pct + gates.ads_pct) / 100)
+	return max(gross_floor, net_floor)
+
+
+def launch_price(competitor, fee_at, landed, gst_pct, gates):
+	def fee(at):
+		value = fee_at(at)
+		if value is None:
+			raise FeesMissing
+		return value
+
+	def at(price):
+		return margins(price, fee(price), landed, gst_pct, gates)
+
+	try:
+		floor = floor_price(fee(competitor or gates.price_cap), landed, gst_pct, gates)
+		for _ in range(5):
+			settled = floor_price(fee(up9(floor)), landed, gst_pct, gates)
+			if up9(settled) == up9(floor):
+				floor = settled
+				break
+			floor = settled
+		else:
+			return None, "price did not settle"
+
+		if competitor:
+			price = down9(competitor * (1 - gates.undercut_pct / 100))
+			reason = f"₹{price} undercuts ₹{competitor:g} by {gates.undercut_pct:g}%"
+			if price < floor:
+				price = up9(floor)
+				reason = f"₹{price} is the lowest price that passes both gates"
+			if price > competitor:
+				return None, "more expensive than Amazon"
+		else:
+			price = up9(floor)
+			reason = f"₹{price} is the lowest price that passes both gates; no competitor price"
+
+		from_ceiling = False
+		if price > FEE_BAND_TOP:
+			top = competitor or gates.price_cap
+			ceiling = dead_zone_ceiling(at, top)
+			if ceiling is None or price < ceiling:
+				if passes(at(BELOW_FEE_BAND), gates):
+					price, reason = BELOW_FEE_BAND, f"₹{BELOW_FEE_BAND}: above ₹{FEE_BAND_TOP} the referral fee takes more than the price adds"
+				elif ceiling is not None and passes(at(ceiling), gates):
+					price, reason, from_ceiling = ceiling, f"₹{ceiling}: the lowest price above ₹{FEE_BAND_TOP} that earns more than ₹{BELOW_FEE_BAND}", True
+				else:
+					return None, "price"
+
+		if price > gates.price_cap and not from_ceiling:
+			return None, "above the price cap"
+		return price, reason
+	except FeesMissing:
+		return None, NO_FEES
+
+
+def dead_zone_ceiling(at, top):
+	target = at(BELOW_FEE_BAND)["net"]
+	low, high = 0, (top - (FEE_BAND_TOP + 9)) // 10
+	if high < 0 or at(FEE_BAND_TOP + 9 + 10 * high)["net"] < target:
+		return None
+	while low < high:
+		middle = (low + high) // 2
+		if at(FEE_BAND_TOP + 9 + 10 * middle)["net"] >= target:
+			high = middle
+		else:
+			low = middle + 1
+	return FEE_BAND_TOP + 9 + 10 * low
+
+
+def run(run):
+	gates = frappe.get_single("Sourcing Gates")
+	required(gates, "workstream", "shipping_mode", "fee_gst_pct", "gross_gate_pct", "net_gate_pct", "returns_pct", "ads_pct", "overhead_per_unit", "undercut_pct", "price_cap", "volumetric_divisor")
+	if gates.workstream != "End to end":
+		required(gates, "globali_per_unit", "last_mile_per_unit")
+	rates = {row.category: row.rate for row in gates.gst_rates}
+	names = frappe.get_all(
+		"Sourcing Candidate",
+		filters={"customer": retailer(), "status": "Demand checked"},
+		order_by="creation asc",
+		pluck="name",
+	)
+	for name in names:
+		candidate = frappe.get_doc("Sourcing Candidate", name)
+		failures = []
+		for row in candidate.variants:
+			if not row.passed:
+				continue
+			result, reason = price_variant(candidate, row, gates, rates.get(candidate.category))
+			if result != "pass":
+				row.passed = 0
+				failures.append((result, f"{row.variant_id}: {reason}"))
+
+		if any(row.passed for row in candidate.variants):
+			candidate.status = "Priced"
+			count(run, "price", "priced")
+		else:
+			stop(candidate, "price", "; ".join(reason for _, reason in failures), retry=all(result == "not enough data" for result, _ in failures))
+			count(run, "price", "stopped")
+		candidate.last_run = run.name
+		candidate.save(ignore_permissions=True)
+		frappe.db.commit()
+
+
+def price_variant(candidate, row, gates, gst_pct):
+	def fail(result, reason, name="Price"):
+		check(candidate, "price", name, result, reason, row.variant_id)
+		return result, reason
+
+	try:
+		estimate = nayaglobal.cost_estimate(candidate.offer_id, row.variant_id, gates.shipping_mode)
+	except frappe.ValidationError as error:
+		return fail("not enough data", f"not enough data: cost estimate ({error})", "Margin")
+	landed, lines, missing = landed_cost(estimate, gates)
+	if missing:
+		return fail("not enough data", f"not enough data: {missing}", "Margin")
+	if gst_pct is None:
+		return fail("not enough data", "not enough data: GST", "Margin")
+
+	kg = chargeable_kg(frappe.get_doc("Supplier Product", row.supplier_product), gates)
+	competitor = row.buy_box or row.lowest_new
+
+	def fee_at(at):
+		return amazon_fee(row.asin, at, kg, gates)
+
+	launch, reason = launch_price(competitor, fee_at, landed, gst_pct, gates)
+	if launch is None:
+		return fail("not enough data" if reason.startswith("not enough data") else "fail", reason)
+
+	fee = fee_at(launch)
+	m = margins(launch, fee, landed, gst_pct, gates)
+	row.update({
+		"cost_lines": frappe.as_json(lines),
+		"landed_cost": landed,
+		"gst_rate": gst_pct,
+		"amazon_fees": round(fee, 2),
+		"launch_price": launch,
+		"gross_margin": m["gross"],
+		"gross_margin_pct": m["gross_pct"],
+		"net_margin": m["net"],
+		"net_margin_pct": m["net_pct"],
+	})
+	check(candidate, "price", "Price", "pass", reason, row.variant_id)
+	check(candidate, "price", "Margin", "pass", f"gross margin {m['gross_pct']}%; the net margin gate passes", row.variant_id)
+	return "pass", reason
