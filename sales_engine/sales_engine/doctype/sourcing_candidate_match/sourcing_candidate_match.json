@@ -20,13 +20,13 @@
   },
   {
    "fieldname": "title",
-   "fieldtype": "Data",
+   "fieldtype": "Small Text",
    "label": "Title",
    "in_list_view": 1
   },
   {
    "fieldname": "image_url",
-   "fieldtype": "Data",
+   "fieldtype": "Small Text",
    "label": "Image Url"
   },
   {

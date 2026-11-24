@@ -107,3 +107,29 @@ class TestSourcingMatch(IntegrationTestCase):
 		rows = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
 		self.assertIn("buy_box", frappe.parse_json(rows["61"].missing))
 		self.assertNotIn("buy_box", frappe.parse_json(rows["63"].missing or "[]"))
+
+	def test_a_long_amazon_title_is_kept(self):
+		long_title = "BLUETAILS Pet Vocal Dog Plush Toy for Chewing & Play | Bite Resistant Molar Pet Toy for Dogs & Cats | Footprint Chicken Legs Design - 0.03 kg"
+		long_results = [dict(RESULTS[0], title=long_title)]
+		with (
+			patch("sales_engine.sourcing.amazon.search_catalog", return_value=long_results),
+			patch("sales_engine.sourcing.amazon.family", return_value=FAMILY),
+			patch("sales_engine.sourcing.amazon.buy_box", return_value={"B0RED": 693.0, "B0GRN": 649.0}),
+			patch("sales_engine.sourcing.claude.ask", side_effect=[CHOSEN, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))]),
+		):
+			match.run(new_run())
+		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		self.assertEqual(candidate.status, "Matched")
+		self.assertEqual(candidate.matches[0].title, long_title)
+
+	def test_a_reply_cut_off_at_the_token_limit_says_so(self):
+		from types import SimpleNamespace
+
+		from sales_engine.sourcing import claude
+
+		cut = SimpleNamespace(stop_reason="max_tokens", content=[SimpleNamespace(type="text", text='{"pairs": [{"variant_id": "61"')])
+		with patch("sales_engine.sourcing.claude.anthropic.Anthropic") as client:
+			client.return_value.messages.create.return_value = cut
+			with self.assertRaises(ValueError) as caught:
+				claude.ask("system", "user")
+		self.assertIn("token limit", str(caught.exception))

@@ -18,6 +18,8 @@ def ask(system, user):
 		system=system,
 		messages=[{"role": "user", "content": user}],
 	)
+	if reply.stop_reason == "max_tokens":
+		raise ValueError("match reply rejected: cut off at the token limit (Settings match_max_tokens)")
 	text = "".join(block.text for block in reply.content if block.type == "text").strip()
 	if text.startswith("```"):
 		text = text.split("\n", 1)[1].rsplit("```", 1)[0]

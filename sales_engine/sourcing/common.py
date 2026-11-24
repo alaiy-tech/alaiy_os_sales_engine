@@ -65,6 +65,8 @@ def each(run, step, work):
 		candidate = frappe.get_doc("Sourcing Candidate", name)
 		try:
 			work(candidate)
+			candidate.last_run = run.name
+			candidate.save(ignore_permissions=True)
 		except NotSet:
 			frappe.db.rollback(save_point="sourcing_candidate")
 			raise
@@ -73,7 +75,7 @@ def each(run, step, work):
 			candidate = frappe.get_doc("Sourcing Candidate", name)
 			stop(candidate, step, str(error) or type(error).__name__, retry=True)
 			note_error(run, f"{step}: product {candidate.offer_id}: {frappe.get_traceback()}")
+			candidate.last_run = run.name
+			candidate.save(ignore_permissions=True)
 		count(run, step, candidate.status.lower())
-		candidate.last_run = run.name
-		candidate.save(ignore_permissions=True)
 		frappe.db.commit()

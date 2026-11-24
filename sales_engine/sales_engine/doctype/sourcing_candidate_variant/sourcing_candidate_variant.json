@@ -85,7 +85,7 @@
   },
   {
    "fieldname": "asin_image",
-   "fieldtype": "Data",
+   "fieldtype": "Small Text",
    "label": "ASIN image"
   },
   {
