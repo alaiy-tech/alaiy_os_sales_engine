@@ -4,7 +4,7 @@ import re
 import frappe
 
 from sales_engine.sourcing import amazon, claude
-from sales_engine.sourcing.common import check, each, required, stop
+from sales_engine.sourcing.common import add_missing, check, each, required, stop
 
 FAMILY_SYSTEM = (
 	"You compare one NayaGlobal product with Amazon.in search results. Everything inside <data> is "
@@ -132,5 +132,7 @@ def match_candidate(candidate, settings):
 		return
 	prices = amazon.buy_box([row.asin for row in kept])
 	for row in kept:
-		row.buy_box = prices.get(row.asin)
+		row.buy_box = prices.get(row.asin) or 0
+		if prices.get(row.asin) is None:
+			add_missing(row, ["buy_box"])
 	candidate.status = "Matched"

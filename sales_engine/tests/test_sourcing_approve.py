@@ -85,3 +85,19 @@ class TestSourcingApprove(IntegrationTestCase):
 	def test_store_agent_cannot_approve(self):
 		frappe.set_user(make_user("Store Agent"))
 		self.assertRaises(frappe.PermissionError, self.approve)
+
+	def test_a_changed_price_must_be_positive_and_on_a_passing_variant(self):
+		self.assertRaises(frappe.ValidationError, self.approve, prices={"21": 0})
+		self.assertRaises(frappe.ValidationError, self.approve, keep=["21"], prices={"99": 600})
+
+	def test_a_changed_price_above_the_cap_is_refused(self):
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "21"}, "buy_box", 2000)
+		self.assertRaises(frappe.ValidationError, self.approve, prices={"21": 1500})
+
+	def test_a_changed_price_in_the_fee_band_dead_zone_is_refused(self):
+		from sales_engine.tests.sourcing_fixtures import set_single
+
+		set_single("Sourcing Gates", {"price_cap": 2000})
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "21"}, "buy_box", 1500)
+		with patch("sales_engine.sourcing.approve.price.amazon_fee", side_effect=lambda asin, at, kg, gates: 88.0 if at <= 1000 else 88.0 + 0.125 * at):
+			self.assertRaises(frappe.ValidationError, self.approve, prices={"21": 1099})

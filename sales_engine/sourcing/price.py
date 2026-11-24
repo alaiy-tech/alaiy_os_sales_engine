@@ -5,7 +5,7 @@ from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiError
 from alaiy_os_connector_amazon_sp_api.spapi.fees import estimate_fees
 
 from sales_engine.sourcing import nayaglobal
-from sales_engine.sourcing.common import check, each, required, stop
+from sales_engine.sourcing.common import check, each, missing, required, stop
 from sales_engine.sourcing.gates import chargeable_kg
 
 NO_FEES = "not enough data: Amazon fees"
@@ -125,6 +125,8 @@ def launch_price(competitor, fee_at, landed, gst_pct, gates):
 
 		if price > gates.price_cap and not from_ceiling:
 			return None, "above the price cap"
+		if not passes(at(price), gates):
+			return None, f"the margin gates fail at ₹{price}"
 		return price, reason
 	except FeesMissing:
 		return None, NO_FEES
@@ -177,14 +179,17 @@ def price_variant(candidate, row, gates, gst_pct):
 		estimate = nayaglobal.cost_estimate(candidate.offer_id, row.variant_id, gates.shipping_mode)
 	except frappe.ValidationError as error:
 		return fail("not enough data", f"not enough data: cost estimate ({error})", "Margin")
-	landed, lines, missing = landed_cost(estimate, gates)
-	if missing:
-		return fail("not enough data", f"not enough data: {missing}", "Margin")
+	landed, lines, missing_line = landed_cost(estimate, gates)
+	if missing_line:
+		return fail("not enough data", f"not enough data: {missing_line}", "Margin")
 	if gst_pct is None:
 		return fail("not enough data", "not enough data: GST", "Margin")
 
 	kg = chargeable_kg(frappe.get_doc("Supplier Product", row.supplier_product), gates)
-	competitor = row.buy_box or row.lowest_new
+	absent = missing(row)
+	competitor = row.buy_box if "buy_box" not in absent else (row.lowest_new if "lowest_new" not in absent else None)
+	if competitor is None and ("offers" in absent or row.offers):
+		return fail("not enough data", "not enough data: competitor price")
 
 	def fee_at(at):
 		return amazon_fee(row.asin, at, kg, gates)

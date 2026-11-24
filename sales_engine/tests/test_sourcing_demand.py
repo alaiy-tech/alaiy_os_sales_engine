@@ -36,6 +36,7 @@ class TestSourcingDemand(IntegrationTestCase):
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
+		frappe.clear_document_cache("Keepa Connector Settings", "Keepa Connector Settings")
 
 	def test_keepa_minus_one_is_missing(self):
 		self.assertIsNone(demand.read(keepa_product(bsr=-1))["bsr"])
@@ -65,3 +66,13 @@ class TestSourcingDemand(IntegrationTestCase):
 			candidate.reload()
 			self.assertEqual(candidate.status, "Demand checked")
 			self.assertEqual((candidate.variants[0].monthly_sold, candidate.variants[0].lane), (300, "proven"))
+
+	def test_keepa_must_read_amazon_in(self):
+		from sales_engine.sourcing.common import NotSet
+		from sales_engine.tests.sourcing_fixtures import set_single
+
+		set_single("Keepa Connector Settings", {"keepa_default_domain": 1})
+		matched("6004", ["B0A"])
+		with patch("sales_engine.sourcing.demand.get_products") as keepa, self.assertRaises(NotSet):
+			demand.run(new_run())
+		keepa.assert_not_called()

@@ -95,3 +95,15 @@ class TestSourcingMatch(IntegrationTestCase):
 		candidate = self.matched([])
 		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 0))
 		self.assertIn("no match", candidate.stop_reason)
+
+	def test_a_missing_buy_box_is_named(self):
+		with (
+			patch("sales_engine.sourcing.amazon.search_catalog", return_value=RESULTS),
+			patch("sales_engine.sourcing.amazon.family", return_value=FAMILY),
+			patch("sales_engine.sourcing.amazon.buy_box", return_value={"B0RED": None, "B0GRN": 649.0}),
+			patch("sales_engine.sourcing.claude.ask", side_effect=[CHOSEN, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))]),
+		):
+			match.run(new_run())
+		rows = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
+		self.assertIn("buy_box", frappe.parse_json(rows["61"].missing))
+		self.assertNotIn("buy_box", frappe.parse_json(rows["63"].missing or "[]"))

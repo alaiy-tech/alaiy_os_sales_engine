@@ -30,6 +30,8 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	required(gates, "stock_buffer", "max_listed_qty", "fulfillment_channel")
 
 	for variant_id, new_price in prices.items():
+		if variant_id not in rows:
+			frappe.throw(f"Variant {variant_id} is not one of the product's passing variants.")
 		reprice(rows[variant_id], float(new_price), gates)
 
 	stock = {variant["id"]: variant.get("stock") for variant in nayaglobal.product_detail(candidate.offer_id)["variants"]}
@@ -62,16 +64,26 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 
 
 def reprice(row, new_price, gates):
+	if new_price <= 0:
+		frappe.throw("A price must be above ₹0.")
+	if new_price > gates.price_cap:
+		frappe.throw(f"₹{new_price:g} is above the price cap ₹{gates.price_cap:g}.")
 	competitor = row.buy_box or row.lowest_new
 	if competitor and new_price > competitor:
 		frappe.throw(f"₹{new_price:g} is above the Amazon price ₹{competitor:g} for {row.asin}.")
 	kg = chargeable_kg(frappe.get_doc("Supplier Product", row.supplier_product), gates)
-	fee = price.amazon_fee(row.asin, new_price, kg, gates)
-	if fee is None:
-		frappe.throw(f"No Amazon fee estimate for {row.asin} at ₹{new_price:g}; try again later.")
-	m = price.margins(new_price, fee, row.landed_cost, row.gst_rate, gates)
+
+	def at(value):
+		fee = price.amazon_fee(row.asin, value, kg, gates)
+		if fee is None:
+			frappe.throw(f"No Amazon fee estimate for {row.asin} at ₹{value:g}; try again later.")
+		return fee, price.margins(value, fee, row.landed_cost, row.gst_rate, gates)
+
+	fee, m = at(new_price)
 	if not price.passes(m, gates):
 		frappe.throw(f"₹{new_price:g} for {row.asin} fails the margin gates (gross {m['gross_pct']}%).")
+	if new_price > price.FEE_BAND_TOP and m["net"] < at(price.BELOW_FEE_BAND)[1]["net"]:
+		frappe.throw(f"₹{new_price:g} earns less than ₹{price.BELOW_FEE_BAND}: above ₹{price.FEE_BAND_TOP} the referral fee takes more than the price adds.")
 	row.update({
 		"launch_price": new_price,
 		"amazon_fees": round(fee, 2),

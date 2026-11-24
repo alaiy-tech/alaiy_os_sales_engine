@@ -1,9 +1,10 @@
 import frappe
 from alaiy_os_connector_keepa.keepa.product import get_products
 
-from sales_engine.sourcing.common import add_missing, check, each, required, retailer, stop
+from sales_engine.sourcing.common import NotSet, add_missing, check, each, required, retailer, stop
 
 NEW_PRICE, BSR, NEW_OFFERS, RATING, REVIEWS = 1, 3, 11, 16, 17
+AMAZON_IN = 10
 
 
 def figure(value, scale=1):
@@ -41,6 +42,8 @@ def lane(figures, gates):
 def run(run):
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "min_monthly_sold", "max_bsr", "proven_monthly_sold", "underserved_max_offers")
+	if frappe.utils.cint(frappe.get_single("Keepa Connector Settings").keepa_default_domain) != AMAZON_IN:
+		raise NotSet(f"not set: Keepa Connector Settings default marketplace must be Amazon.in ({AMAZON_IN})")
 	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": "Matched"}, pluck="name")
 	asins = list(dict.fromkeys(
 		row.asin for name in names for row in frappe.get_doc("Sourcing Candidate", name).variants if row.passed and row.asin
