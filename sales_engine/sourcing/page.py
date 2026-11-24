@@ -1,0 +1,75 @@
+import frappe
+
+from sales_engine.sourcing.common import retailer
+
+ROLES = ["Operations", "Admin", "System Manager"]
+SEES_NET = {"Admin", "System Manager"}
+
+
+def amazon_url(asin):
+	return f"https://www.amazon.in/dp/{asin}"
+
+
+def keepa_url(asin):
+	return f"https://keepa.com/#!product/10-{asin}"
+
+
+@frappe.whitelist()
+def cards():
+	frappe.only_for(ROLES)
+	chosen = {row.field for row in frappe.get_single("Sales Engine Settings").card_fields}
+	net_gate = frappe.get_single("Sourcing Gates").net_gate_pct
+	sees_net = bool(SEES_NET & set(frappe.get_roles()))
+	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": "Shown"}, order_by="rank asc", pluck="name")
+	return [card(frappe.get_doc("Sourcing Candidate", name), chosen, sees_net, net_gate) for name in names]
+
+
+def card(candidate, chosen, sees_net, net_gate):
+	passing = [row for row in candidate.variants if row.passed]
+	first = frappe.get_doc("Supplier Product", passing[0].supplier_product) if passing and passing[0].supplier_product else None
+	out = {"name": candidate.name, "offer_id": candidate.offer_id, "rank": candidate.rank, "score": candidate.score, "title": first.title if first else None}
+	if "ng_images" in chosen:
+		out["ng_images"] = [row.image_url for row in first.images] if first else []
+	if "ng_supplier_scores" in chosen:
+		out["ng_supplier_scores"] = {"rating": first.supplier_rating if first else None}
+	if "ng_monthly_sales" in chosen:
+		out["ng_monthly_sales"] = first.monthly_sales if first else None
+	if "amazon_family" in chosen:
+		out["amazon_family"] = {"parent_asin": candidate.parent_asin, "reason": candidate.family_reason, "url": amazon_url(candidate.parent_asin)}
+	if "checks" in chosen:
+		out["checks"] = [{"step": c.step, "check": c.check, "variant_id": c.variant_id, "result": c.result, "reason": c.reason} for c in candidate.checks]
+	out["variants"] = [variant(row, chosen, sees_net, net_gate) for row in passing]
+	return out
+
+
+def variant(row, chosen, sees_net, net_gate):
+	out = {"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}")}
+	if "variant_stock" in chosen:
+		out.update(stock=row.stock, stock_read_at=row.stock_read_at)
+	if "variant_amazon" in chosen:
+		out.update(
+			asin=row.asin,
+			asin_attributes=frappe.parse_json(row.asin_attributes or "{}"),
+			asin_image=row.asin_image,
+			buy_box=row.buy_box,
+			lowest_new=row.lowest_new,
+			offers=row.offers,
+			pair_reason=row.pair_reason,
+			amazon_url=amazon_url(row.asin),
+			keepa_url=keepa_url(row.asin),
+		)
+	if "variant_demand" in chosen:
+		out.update(bsr=row.bsr, monthly_sold=row.monthly_sold, rating=row.rating, reviews=row.reviews, lane=row.lane)
+	if "variant_money" in chosen:
+		out.update(
+			launch_price=row.launch_price,
+			cost_lines=frappe.parse_json(row.cost_lines or "{}"),
+			landed_cost=row.landed_cost,
+			amazon_fees=row.amazon_fees,
+			gross_margin=row.gross_margin,
+			gross_margin_pct=row.gross_margin_pct,
+			net_gate="pass" if row.net_margin_pct is not None and net_gate is not None and row.net_margin_pct >= net_gate else "fail",
+		)
+		if sees_net:
+			out.update(net_margin=row.net_margin, net_margin_pct=row.net_margin_pct)
+	return out

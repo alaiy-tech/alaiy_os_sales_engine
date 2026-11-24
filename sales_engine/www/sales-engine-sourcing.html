@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sales Engine sourcing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+	--ink: #17202b; --soft: #5b6673; --faint: #636d79; --paper: #f4f5f2; --card: #ffffff;
+	--line: #dfe3dc; --accent: #1f5fbf; --accent-soft: #e8eefa; --good: #1f7a4d; --warn: #b3741a; --bad: #b42318;
+	--body: "Figtree", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 15px/1.5 var(--body); }
+button, input, textarea { font: inherit; color: inherit; }
+header { display: flex; align-items: baseline; gap: 16px; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
+header h1 { margin: 0; font-size: 18px; font-weight: 700; }
+header .meta { color: var(--soft); font-size: 13px; }
+header a { color: var(--accent); font-size: 13px; text-decoration: none; }
+header .right { margin-left: auto; display: flex; gap: 16px; align-items: baseline; }
+main { padding: 16px 24px 40px; display: grid; gap: 16px; max-width: 1200px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 12px; }
+.card h2 { margin: 0; font-size: 16px; font-weight: 600; display: flex; gap: 10px; align-items: baseline; }
+.card h2 .rank { color: var(--faint); font-weight: 500; font-variant-numeric: tabular-nums; }
+.row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+.imgs img { width: 72px; height: 72px; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; }
+.facts { color: var(--soft); font-size: 13.5px; }
+.facts a { color: var(--accent); }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+th { color: var(--faint); font-weight: 600; font-size: 12px; }
+td img { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; }
+td input[type=number] { width: 90px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; }
+details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
+.pass { color: var(--good); } .fail { color: var(--bad); } .nodata { color: var(--warn); }
+.decide { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); padding-top: 12px; font-size: 14px; }
+.decide input[type=text] { flex: 1; min-width: 220px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 6px; padding: 5px 14px; cursor: pointer; font-weight: 600; }
+.btn.ghost { background: var(--card); color: var(--bad); border-color: var(--bad); }
+.msg { font-size: 13px; }
+.empty { color: var(--soft); padding: 24px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+	<h1>Sourcing</h1>
+	<div class="meta">Tonight's ranked NayaGlobal products for Eshwar's Amazon store. Approving makes the Items and prepares the Amazon offer; nothing is published.</div>
+	<div class="right">
+		<a href="/sales-engine">← Chat with the merchant agent</a>
+		<span class="meta">{{ user_name }}</span>
+	</div>
+</header>
+<main id="cards"><div class="empty">Loading…</div></main>
+<script>
+const CSRF = "{{ page_csrf }}";
+const $ = (id) => document.getElementById(id);
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+function money(v) { return v == null ? "—" : "₹" + Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 }); }
+function num(v) { return v == null ? "—" : Number(v).toLocaleString("en-IN"); }
+function link(href, text) { const a = el("a", null, text); a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; }
+
+async function call(method, args, post) {
+	const url = "/api/method/sales_engine.sourcing." + method;
+	const res = await fetch(post ? url : url + "?" + new URLSearchParams(args || {}), post
+		? { method: "POST", headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": CSRF }, body: JSON.stringify(args || {}) }
+		: { headers: { "X-Frappe-CSRF-Token": CSRF } });
+	const body = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		let msg = body.exception || res.statusText;
+		try { msg = JSON.parse(JSON.parse(body._server_messages)[0]).message; } catch (e) {}
+		throw new Error(msg);
+	}
+	return body.message;
+}
+
+function variantTable(card) {
+	const t = el("table");
+	const head = el("tr");
+	const cols = ["Keep", "Variant"];
+	const v0 = card.variants[0] || {};
+	if ("stock" in v0) cols.push("Stock");
+	if ("asin" in v0) cols.push("Amazon variant", "Buy Box", "Offers");
+	if ("monthly_sold" in v0) cols.push("Sold / month", "BSR", "Rating", "Lane");
+	if ("launch_price" in v0) cols.push("Launch price", "Landed", "Fees", "Gross margin", "Net gate");
+	if ("net_margin" in v0) cols.push("Net margin");
+	cols.forEach((c) => head.appendChild(el("th", null, c)));
+	t.appendChild(head);
+	for (const v of card.variants) {
+		const tr = el("tr");
+		tr.dataset.variant = v.variant_id;
+		const keep = el("input"); keep.type = "checkbox"; keep.checked = true; keep.className = "keep";
+		const k = el("td"); k.appendChild(keep); tr.appendChild(k);
+		tr.appendChild(el("td", null, Object.values(v.options || {}).join(" / ") || v.variant_id));
+		if ("stock" in v) tr.appendChild(el("td", null, num(v.stock)));
+		if ("asin" in v) {
+			const a = el("td");
+			if (v.asin_image) { const img = el("img"); img.src = v.asin_image; a.appendChild(img); a.appendChild(el("br")); }
+			a.appendChild(link(v.amazon_url, v.asin)); a.appendChild(document.createTextNode(" · ")); a.appendChild(link(v.keepa_url, "Keepa"));
+			a.appendChild(el("div", "facts", Object.values(v.asin_attributes || {}).join(" / ") + (v.pair_reason ? " — " + v.pair_reason : "")));
+			tr.appendChild(a);
+			tr.appendChild(el("td", null, money(v.buy_box)));
+			tr.appendChild(el("td", null, num(v.offers)));
+		}
+		if ("monthly_sold" in v) {
+			tr.appendChild(el("td", null, num(v.monthly_sold)));
+			tr.appendChild(el("td", null, num(v.bsr)));
+			tr.appendChild(el("td", null, v.rating == null ? "—" : v.rating + " (" + num(v.reviews) + ")"));
+			tr.appendChild(el("td", null, v.lane || "—"));
+		}
+		if ("launch_price" in v) {
+			const p = el("td"); const input = el("input"); input.type = "number"; input.value = v.launch_price; input.className = "price"; input.dataset.launch = v.launch_price; p.appendChild(input); tr.appendChild(p);
+			tr.appendChild(el("td", null, money(v.landed_cost)));
+			tr.appendChild(el("td", null, money(v.amazon_fees)));
+			tr.appendChild(el("td", null, money(v.gross_margin) + " (" + v.gross_margin_pct + "%)"));
+			tr.appendChild(el("td", v.net_gate, v.net_gate));
+		}
+		if ("net_margin" in v) tr.appendChild(el("td", null, money(v.net_margin) + " (" + v.net_margin_pct + "%)"));
+		t.appendChild(tr);
+	}
+	return t;
+}
+
+function render(card) {
+	const box = el("section", "card");
+	const h = el("h2"); h.appendChild(el("span", "rank", "#" + card.rank)); h.appendChild(el("span", null, card.title || card.offer_id)); box.appendChild(h);
+	const top = el("div", "row");
+	if (card.ng_images) { const imgs = el("div", "imgs row"); card.ng_images.slice(0, 5).forEach((src) => { const i = el("img"); i.src = src; imgs.appendChild(i); }); top.appendChild(imgs); }
+	const facts = el("div", "facts");
+	facts.appendChild(el("div", null, "NayaGlobal product " + card.offer_id));
+	if ("ng_monthly_sales" in card) facts.appendChild(el("div", null, "Sold a month at NayaGlobal: " + num(card.ng_monthly_sales)));
+	if (card.ng_supplier_scores) facts.appendChild(el("div", null, "Supplier rating: " + (card.ng_supplier_scores.rating ?? "—")));
+	if (card.amazon_family) { const f = el("div", null, "Amazon family: "); f.appendChild(link(card.amazon_family.url, card.amazon_family.parent_asin)); f.appendChild(document.createTextNode(" — " + (card.amazon_family.reason || ""))); facts.appendChild(f); }
+	top.appendChild(facts);
+	box.appendChild(top);
+	box.appendChild(variantTable(card));
+	if (card.checks) {
+		const d = el("details"); d.appendChild(el("summary", null, "Every check (" + card.checks.length + ")"));
+		const t = el("table");
+		for (const c of card.checks) {
+			const tr = el("tr");
+			[c.step, c.check, c.variant_id || "product"].forEach((x) => tr.appendChild(el("td", null, x)));
+			tr.appendChild(el("td", c.result === "pass" ? "pass" : c.result === "fail" ? "fail" : "nodata", c.result));
+			tr.appendChild(el("td", null, c.reason || ""));
+			t.appendChild(tr);
+		}
+		d.appendChild(t); box.appendChild(d);
+	}
+	const decide = el("div", "decide");
+	const tick = (text) => { const l = el("label"); const c = el("input"); c.type = "checkbox"; l.appendChild(c); l.appendChild(document.createTextNode(" " + text)); decide.appendChild(l); return c; };
+	const paired = tick("Each variant is paired with the right Amazon variant");
+	const noApproval = tick("This product needs no Amazon approval");
+	const approve = el("button", "btn", "Approve");
+	const reason = el("input"); reason.type = "text"; reason.placeholder = "Reason, to reject";
+	const reject = el("button", "btn ghost", "Reject");
+	const msg = el("span", "msg");
+	[approve, reason, reject, msg].forEach((n) => decide.appendChild(n));
+	box.appendChild(decide);
+
+	approve.onclick = async () => {
+		const rows = [...box.querySelectorAll("tr[data-variant]")];
+		const keep = rows.filter((r) => r.querySelector(".keep").checked).map((r) => r.dataset.variant);
+		const prices = {};
+		rows.forEach((r) => { const p = r.querySelector(".price"); if (p && Number(p.value) !== Number(p.dataset.launch)) prices[r.dataset.variant] = Number(p.value); });
+		try {
+			const done = await call("approve.approve", { candidate: card.name, keep, prices, paired_ok: paired.checked ? 1 : 0, no_approval_needed: noApproval.checked ? 1 : 0 }, true);
+			box.replaceChildren(el("div", "pass", "Approved: Items " + done.items.join(", ") + ". The Amazon offers are prepared, not published."));
+		} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
+	};
+	reject.onclick = async () => {
+		try {
+			await call("approve.reject", { candidate: card.name, reason: reason.value }, true);
+			box.replaceChildren(el("div", "facts", "Rejected: " + reason.value));
+		} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
+	};
+	return box;
+}
+
+async function load() {
+	const cards = await call("page.cards");
+	const main = $("cards");
+	main.replaceChildren();
+	if (!cards.length) { main.appendChild(el("div", "empty", "Nothing to decide. Tonight's run will add products here.")); return; }
+	cards.forEach((c) => main.appendChild(render(c)));
+}
+load().catch((e) => { $("cards").replaceChildren(el("div", "empty fail", e.message)); });
+</script>
+</body>
+</html>
