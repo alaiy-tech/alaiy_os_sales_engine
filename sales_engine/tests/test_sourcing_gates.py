@@ -1,29 +1,7 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from sales_engine.sourcing import gates, pull
-from sales_engine.tests.sourcing_fixtures import (
-	CUSTOMER,
-	FakeBuyerApi,
-	new_run,
-	no_commit,
-	patched_api,
-	product,
-	set_up_store,
-	variant,
-)
-
-
-def pulled(item):
-	with patched_api(FakeBuyerApi([item])):
-		pull.run(new_run())
-	return frappe.get_doc("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": item["id"]})
-
-
-def gated(item):
-	name = pulled(item).name
-	gates.run(new_run())
-	return frappe.get_doc("Sourcing Candidate", name)
+from sales_engine.tests.sourcing_fixtures import gated, no_commit, product, set_up_store, variant
 
 
 def results(candidate, check_name):

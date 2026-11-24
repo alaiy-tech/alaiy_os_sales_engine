@@ -1,0 +1,71 @@
+import frappe
+from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiClient
+from alaiy_os_connector_amazon_sp_api.spapi.constants import (
+	CATALOG_ITEMS_PATH,
+	CATALOG_MAX_IDENTIFIERS,
+	CATALOG_VARIATION_RELATIONSHIP,
+)
+from alaiy_os_connector_amazon_sp_api.spapi.listings import search_catalog
+from alaiy_os_connector_amazon_sp_api.spapi.pricing import competitive_summary
+
+__all__ = ["already_sold", "buy_box", "family", "search_catalog"]
+
+
+def store():
+	return frappe.get_single("Sales Engine Settings").store_connection
+
+
+def read_items(asins):
+	connection = frappe.get_doc("Amazon Connection", store())
+	marketplace_id = frappe.get_cached_doc("Amazon Marketplace", connection.primary_marketplace).marketplace_id
+	client = SpApiClient(connection.name)
+	items = []
+	for start in range(0, len(asins), CATALOG_MAX_IDENTIFIERS):
+		reply = client.get(CATALOG_ITEMS_PATH, params={
+			"marketplaceIds": marketplace_id,
+			"identifiers": ",".join(asins[start:start + CATALOG_MAX_IDENTIFIERS]),
+			"identifiersType": "ASIN",
+			"includedData": "summaries,images,productTypes,relationships",
+		}, context="listing")
+		items += reply.get("items") or []
+	return items
+
+
+def describe(item):
+	summary = (item.get("summaries") or [{}])[0]
+	images = (item.get("images") or [{}])[0].get("images") or []
+	product_types = item.get("productTypes") or []
+	return {
+		"asin": item["asin"],
+		"title": summary.get("itemName"),
+		"image_url": images[0].get("link") if images else None,
+		"product_type": product_types[0].get("productType") if product_types else None,
+		"attributes": {key: summary.get(key) for key in ("color", "size", "style") if summary.get(key)},
+	}
+
+
+def variation(item, key):
+	for block in item.get("relationships") or []:
+		for relation in block.get("relationships") or []:
+			if (relation.get("type") or "").upper() == CATALOG_VARIATION_RELATIONSHIP:
+				return relation.get(key) or []
+	return []
+
+
+def family(asin):
+	item = read_items([asin])[0]
+	parents = variation(item, "parentAsins")
+	if not parents:
+		return {"parent_asin": None, "children": [describe(item)]}
+	parent = read_items([parents[0]])[0]
+	children = variation(parent, "childAsins")
+	return {"parent_asin": parents[0], "children": [describe(child) for child in read_items(children)]}
+
+
+def buy_box(asins):
+	summary = competitive_summary(asins, connection=store())
+	return {asin: (summary.get(asin) or {}).get("buy_box_price") for asin in asins}
+
+
+def already_sold(asin):
+	return bool(frappe.db.exists("Amazon Product Listing", {"connection": store(), "asin": asin}))

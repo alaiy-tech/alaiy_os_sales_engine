@@ -1,0 +1,87 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from sales_engine.sourcing import match
+from sales_engine.tests.sourcing_fixtures import STORE, gated, new_run, no_commit, product, set_up_store, variant
+
+BALL = product("7001", [variant("61", "Red"), variant("62", "Blue"), variant("63", "Green")])
+RESULTS = [{"asin": "B0RED", "title": "Cat ball red", "image_url": "https://x/r.jpg", "product_type": "PET_TOY", "brand": None}]
+FAMILY = {
+	"parent_asin": "B0PARENT",
+	"children": [
+		{"asin": "B0RED", "title": "Cat ball red", "image_url": "https://x/r.jpg", "product_type": "PET_TOY", "attributes": {"color": "Red"}},
+		{"asin": "B0GRN", "title": "Cat ball green", "image_url": "https://x/g.jpg", "product_type": "PET_TOY", "attributes": {"color": "Green"}},
+		{"asin": "B0BLK", "title": "Cat ball black", "image_url": "https://x/b.jpg", "product_type": "PET_TOY", "attributes": {"color": "Black"}},
+	],
+}
+CHOSEN = {"results": [{"asin": "B0RED", "same_product": True, "reason": "same ribbed shell"}], "chosen": "B0RED"}
+
+
+def pairs(*rows):
+	return {"pairs": [{"variant_id": v, "asin": a, "reason": "colour"} for v, a in rows]}
+
+
+class TestSourcingMatch(IntegrationTestCase):
+	def setUp(self):
+		frappe.db.savepoint("before_test")
+		self.no_commit = no_commit()
+		self.no_commit.start()
+		set_up_store()
+		self.candidate = gated(BALL)
+
+	def tearDown(self):
+		self.no_commit.stop()
+		frappe.db.rollback(save_point="before_test")
+		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
+
+	def matched(self, replies, family=FAMILY):
+		with (
+			patch("sales_engine.sourcing.amazon.search_catalog", return_value=RESULTS),
+			patch("sales_engine.sourcing.amazon.family", return_value=family),
+			patch("sales_engine.sourcing.amazon.buy_box", return_value={"B0RED": 693.0, "B0GRN": 649.0}),
+			patch("sales_engine.sourcing.claude.ask", side_effect=replies),
+		):
+			match.run(new_run())
+		return frappe.get_doc("Sourcing Candidate", self.candidate.name)
+
+	def test_no_family_stops_with_new_listing_needed(self):
+		candidate = self.matched([{"results": [{"asin": "B0RED", "same_product": False, "reason": "a dog toy"}], "chosen": None}])
+		self.assertEqual(candidate.status, "Stopped")
+		self.assertEqual(candidate.stop_reason, "no match: new listing needed")
+		self.assertEqual(candidate.retry, 0)
+
+	def test_variants_pair_with_their_child_asins(self):
+		candidate = self.matched([CHOSEN, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))])
+		self.assertEqual(candidate.status, "Matched")
+		self.assertEqual(candidate.parent_asin, "B0PARENT")
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual((rows["61"].asin, rows["61"].buy_box), ("B0RED", 693.0))
+		self.assertEqual(rows["63"].asin, "B0GRN")
+		self.assertEqual(rows["62"].passed, 0)
+		self.assertIn("no matching Amazon variant", [row.reason for row in candidate.checks if row.variant_id == "62"])
+
+	def test_an_already_sold_child_is_dropped(self):
+		frappe.get_doc({"doctype": "Amazon Product Listing", "name": "_T-SOLD", "sku": "_T-SOLD", "connection": STORE, "asin": "B0RED", "title": "Mine"}).db_insert()
+		candidate = self.matched([CHOSEN, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))])
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual(rows["61"].passed, 0)
+		self.assertIn("already sold", [row.reason for row in candidate.checks if row.variant_id == "61"])
+		self.assertEqual(rows["63"].passed, 1)
+
+	def test_a_reply_pairing_one_asin_twice_is_rejected(self):
+		candidate = self.matched([CHOSEN, pairs(("61", "B0RED"), ("62", "B0RED"), ("63", "B0GRN"))])
+		self.assertEqual(candidate.status, "Stopped")
+		self.assertTrue(candidate.stop_reason.startswith("match reply rejected"))
+		self.assertEqual(candidate.retry, 1)
+
+	def test_a_reply_naming_an_unknown_asin_is_rejected(self):
+		candidate = self.matched([{"results": [{"asin": "B0RED", "same_product": True, "reason": "x"}], "chosen": "B0NOPE"}])
+		self.assertTrue(candidate.stop_reason.startswith("match reply rejected"))
+
+	def test_match_spends_no_keepa(self):
+		with patch("alaiy_os_connector_keepa.keepa.product.get_products") as keepa:
+			self.matched([CHOSEN, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))])
+		keepa.assert_not_called()

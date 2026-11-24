@@ -158,3 +158,19 @@ def patched_api(api):
 
 def new_run():
 	return frappe.get_doc({"doctype": "Sourcing Run", "status": "Running", "started": frappe.utils.now_datetime(), "summary": json.dumps({})}).insert(ignore_permissions=True)
+
+
+def pulled(item):
+	from sales_engine.sourcing import pull
+
+	with patched_api(FakeBuyerApi([item])):
+		pull.run(new_run())
+	return frappe.get_doc("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": item["id"]})
+
+
+def gated(item):
+	from sales_engine.sourcing import gates
+
+	name = pulled(item).name
+	gates.run(new_run())
+	return frappe.get_doc("Sourcing Candidate", name)
