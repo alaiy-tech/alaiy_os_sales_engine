@@ -36,7 +36,7 @@ def start():
 
 	for step, module in [("retry", None), *STEPS]:
 		try:
-			retry_stopped() if module is None else module.run(run)
+			retry_stopped(run) if module is None else module.run(run)
 		except NotSet as error:
 			summary = frappe.parse_json(run.summary or "{}")
 			summary.setdefault(step, {})["stopped"] = str(error)
@@ -56,11 +56,19 @@ def start():
 	return run.name
 
 
-def retry_stopped():
+def retry_stopped(run):
 	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": "Stopped", "retry": 1}, pluck="name")
 	for name in names:
 		candidate = frappe.get_doc("Sourcing Candidate", name)
 		step = candidate.stopped_step
+		if step == "gates":
+			frappe.db.savepoint("sourcing_candidate")
+			try:
+				pull.refresh(candidate)
+			except Exception:
+				frappe.db.rollback(save_point="sourcing_candidate")
+				note_error(run, f"retry: product {candidate.offer_id}: {frappe.get_traceback()}")
+				continue
 		dropped = {row.variant_id for row in candidate.checks if row.step == step and row.result != "pass" and row.variant_id}
 		for row in candidate.variants:
 			if row.variant_id in dropped:

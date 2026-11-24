@@ -161,3 +161,16 @@ class TestSourcingRun(IntegrationTestCase):
 		sendmail.assert_called_once()
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", good.name, "status"), "Shown")
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", bad.name, ["status", "retry"]), ("Stopped", 1))
+
+	def test_a_gates_retry_reads_nayaglobal_again(self):
+		from sales_engine.tests.sourcing_fixtures import gated
+
+		stale = gated(product("4501", [variant("46", "Red", weight=None)]))
+		self.assertEqual((stale.status, stale.stopped_step, stale.retry), ("Stopped", "gates", 1))
+		frappe.db.set_value("Sourcing Run", {"status": "Running"}, "status", "Done")
+		fixed = product("4501", [variant("46", "Red", weight=0.3)])
+		with patched_api(FakeBuyerApi([fixed])), patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.match.run"), patch("sales_engine.sourcing.demand.run"), patch("sales_engine.sourcing.price.run"):
+			nightly_run.start()
+		stale.reload()
+		self.assertEqual(stale.status, "Shortlisted")
+		self.assertEqual(frappe.db.get_value("Supplier Product", f"{SUPPLIER}-46", "weight"), 0.3)

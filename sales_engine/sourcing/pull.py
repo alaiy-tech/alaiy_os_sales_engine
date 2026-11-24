@@ -61,7 +61,7 @@ def wanted(customer, offer_id, reshow_days):
 	)
 
 
-def add(customer, category, product, supplier, run):
+def supplier_rows(product):
 	rows = []
 	for variant in product["variants"]:
 		dimensions = variant.get("dimensions") or {}
@@ -87,10 +87,34 @@ def add(customer, category, product, supplier, run):
 			"supplier_rating": (product.get("supplier") or {}).get("rating"),
 			"fulfilment": "Drop Ship" if product.get("dropship") else None,
 		})
-	result = upsert_supplier_products(supplier, rows)
+	return rows
+
+
+def write_supplier_products(supplier, product):
+	result = upsert_supplier_products(supplier, supplier_rows(product))
 	if result["errors"]:
-		note_error(run, f"pull: product {product['id']} not written: {result['errors']}")
-		return
+		frappe.throw(f"product {product['id']} not written: {result['errors']}")
+
+
+def variant_stock(variant):
+	return {
+		"stock": variant.get("stock") or 0,
+		"stock_read_at": now_datetime(),
+		"missing": frappe.as_json(["stock"] if variant.get("stock") is None else []),
+	}
+
+
+def refresh(candidate):
+	product = nayaglobal.product_detail(candidate.offer_id)
+	write_supplier_products(frappe.get_single("Sales Engine Settings").supplier_connection, product)
+	variants = {str(variant["id"]): variant for variant in product["variants"]}
+	for row in candidate.variants:
+		if row.variant_id in variants:
+			row.update(variant_stock(variants[row.variant_id]))
+
+
+def add(customer, category, product, supplier, run):
+	write_supplier_products(supplier, product)
 
 	frappe.get_doc({
 		"doctype": "Sourcing Candidate",
@@ -104,9 +128,7 @@ def add(customer, category, product, supplier, run):
 				"supplier_product": f"{supplier}-{variant['id']}",
 				"variant_id": variant["id"],
 				"options": frappe.as_json(variant.get("options") or {}),
-				"stock": variant.get("stock") or 0,
-				"stock_read_at": now_datetime(),
-				"missing": frappe.as_json(["stock"] if variant.get("stock") is None else []),
+				**variant_stock(variant),
 			}
 			for variant in product["variants"]
 		],
