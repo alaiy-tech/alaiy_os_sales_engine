@@ -1,0 +1,87 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from sales_engine.sourcing import approve
+from sales_engine.tests.sourcing_fixtures import SUPPLIER, gated, no_commit, product, set_up_store, variant
+from sales_engine.tests.test_sourcing_records import make_user
+
+BALL = product("2001", [variant("21", "Red", stock=50), variant("22", "Green", stock=12)])
+DETAIL = {"id": "2001", "variants": [{"id": "21", "stock": 50}, {"id": "22", "stock": 12}]}
+
+
+def shown():
+	candidate = gated(BALL)
+	candidate.status = "Shown"
+	for row, asin in zip(candidate.variants, ("B0RED", "B0GRN")):
+		row.update({"passed": 1, "asin": asin, "product_type": "PET_TOY", "buy_box": 693, "launch_price": 649, "landed_cost": 270.3, "gst_rate": 18})
+	candidate.save(ignore_permissions=True)
+	return candidate
+
+
+class TestSourcingApprove(IntegrationTestCase):
+	def setUp(self):
+		frappe.db.savepoint("before_test")
+		self.no_commit = no_commit()
+		self.no_commit.start()
+		set_up_store()
+		self.candidate = shown()
+		self.patches = [
+			patch("sales_engine.sourcing.approve.nayaglobal.product_detail", return_value=DETAIL),
+			patch("sales_engine.sourcing.approve.price.amazon_fee", return_value=88.0),
+			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_listing", side_effect=AssertionError("published")),
+		]
+		for p in self.patches:
+			p.start()
+
+	def tearDown(self):
+		for p in self.patches:
+			p.stop()
+		frappe.set_user("Administrator")
+		self.no_commit.stop()
+		frappe.db.rollback(save_point="before_test")
+		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
+
+	def approve(self, **overrides):
+		args = {"candidate": self.candidate.name, "keep": ["21", "22"], "prices": {}, "paired_ok": 1, "no_approval_needed": 1}
+		args.update(overrides)
+		return approve.approve(**args)
+
+	def test_approval_makes_items_and_saves_the_offer(self):
+		result = self.approve()
+		self.assertEqual(len(result["items"]), 2)
+		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		self.assertEqual(candidate.status, "Approved")
+		rows = {row.variant_id: row for row in candidate.variants}
+		red = frappe.parse_json(rows["21"].offer)
+		self.assertEqual((red["asin"], red["price"], red["quantity"], red["sku"]), ("B0RED", 649, 30, result["items"][0]))
+		self.assertEqual(frappe.parse_json(rows["22"].offer)["quantity"], 7)
+		self.assertEqual(frappe.db.get_value("Supplier Product", f"{SUPPLIER}-21", "item"), result["items"][0])
+
+	def test_approval_needs_both_ticks(self):
+		self.assertRaises(frappe.ValidationError, self.approve, no_approval_needed=0)
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Shown")
+
+	def test_a_changed_price_that_fails_a_gate_is_refused(self):
+		items_before = frappe.db.count("Item")
+		self.assertRaises(frappe.ValidationError, self.approve, prices={"21": 399})
+		self.assertEqual(frappe.db.count("Item"), items_before)
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Shown")
+
+	def test_approving_twice_is_refused(self):
+		self.approve()
+		items_after = frappe.db.count("Item")
+		self.assertRaises(frappe.ValidationError, self.approve)
+		self.assertEqual(frappe.db.count("Item"), items_after)
+
+	def test_reject_needs_a_reason(self):
+		self.assertRaises(frappe.ValidationError, approve.reject, self.candidate.name, "  ")
+		approve.reject(self.candidate.name, "Too close to what I sell")
+		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		self.assertEqual((candidate.status, candidate.reject_reason), ("Rejected", "Too close to what I sell"))
+
+	def test_store_agent_cannot_approve(self):
+		frappe.set_user(make_user("Store Agent"))
+		self.assertRaises(frappe.PermissionError, self.approve)
