@@ -37,7 +37,7 @@ class TestSourcingRecords(IntegrationTestCase):
 		meta = frappe.get_meta(GATES)
 		gates = frappe.get_single(GATES)
 		for df in meta.fields:
-			if df.fieldtype in ("Section Break", "Column Break", "Tab Break", "Table"):
+			if df.fieldtype in ("Section Break", "Column Break", "Tab Break", "Table", "Check"):
 				continue
 			self.assertIn(gates.get(df.fieldname), (None, ""), df.fieldname)
 

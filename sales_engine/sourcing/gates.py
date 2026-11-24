@@ -4,6 +4,8 @@ import frappe
 
 from sales_engine.sourcing.common import check, each, missing, required, stop
 
+OK = ("pass", "not checked")
+
 
 def chargeable_kg(supplier_product, gates):
 	sizes = (supplier_product.weight, supplier_product.length, supplier_product.width, supplier_product.height)
@@ -15,6 +17,7 @@ def chargeable_kg(supplier_product, gates):
 
 def variant_results(row, supplier_product, gates):
 	no_stock = "stock" in missing(row)
+	skip_stock = no_stock and not gates.require_stock
 	absent = [
 		name
 		for name, value in (
@@ -26,11 +29,13 @@ def variant_results(row, supplier_product, gates):
 		)
 		if not value
 	]
-	if no_stock:
+	if no_stock and not skip_stock:
 		absent.append("stock")
 	results = [("Data", "not enough data", "not enough data: " + ", ".join(absent)) if absent else ("Data", "pass", "")]
 
-	if no_stock:
+	if skip_stock:
+		results.append(("Stock", "not checked", "not checked: NayaGlobal gives no stock"))
+	elif no_stock:
 		results.append(("Stock", "not enough data", "not enough data: stock"))
 	elif row.stock < gates.min_stock:
 		results.append(("Stock", "fail", f"stock {row.stock} is below {gates.min_stock}"))
@@ -112,8 +117,8 @@ def gate(candidate, gates):
 		results = variant_results(row, supplier_products[row.supplier_product], gates)
 		for check_name, result, reason in results:
 			check(candidate, "gates", check_name, result, reason, row.variant_id)
-		row.passed = 1 if all(result == "pass" for _, result, _ in results) else 0
-		variant_failures += [(result, f"{row.variant_id}: {reason}") for _, result, reason in results if result != "pass"]
+		row.passed = 1 if all(result in OK for _, result, _ in results) else 0
+		variant_failures += [(result, f"{row.variant_id}: {reason}") for _, result, reason in results if result not in OK]
 
 	if not any(row.passed for row in candidate.variants):
 		failures += variant_failures

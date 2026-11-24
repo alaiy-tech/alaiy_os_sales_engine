@@ -1,6 +1,6 @@
 import frappe
 
-from sales_engine.sourcing.common import retailer
+from sales_engine.sourcing.common import missing, retailer
 
 ROLES = ["Operations", "Admin", "System Manager"]
 SEES_NET = {"Admin", "System Manager"}
@@ -45,7 +45,7 @@ def card(candidate, chosen, sees_net, net_gate):
 def variant(row, chosen, sees_net, net_gate):
 	out = {"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}")}
 	if "variant_stock" in chosen:
-		out.update(stock=row.stock, stock_read_at=row.stock_read_at)
+		out.update(stock=None if "stock" in missing(row) else row.stock, stock_read_at=row.stock_read_at)
 	if "variant_amazon" in chosen:
 		out.update(
 			asin=row.asin,

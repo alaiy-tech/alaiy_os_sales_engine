@@ -61,3 +61,12 @@ class TestSourcingGates(IntegrationTestCase):
 		self.assertIn("stock", frappe.parse_json(candidate.variants[0].missing))
 		self.assertEqual(results(candidate, "Stock")[0].result, "not enough data")
 		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 1))
+
+	def test_stock_is_not_checked_when_the_admin_turns_it_off(self):
+		from sales_engine.tests.sourcing_fixtures import set_single
+
+		set_single("Sourcing Gates", {"require_stock": 0})
+		candidate = gated(product("8009", [variant("79", "Red", stock=None)]))
+		stock = results(candidate, "Stock")[0]
+		self.assertEqual((stock.result, stock.reason), ("not checked", "not checked: NayaGlobal gives no stock"))
+		self.assertEqual((candidate.status, candidate.variants[0].passed), ("Shortlisted", 1))

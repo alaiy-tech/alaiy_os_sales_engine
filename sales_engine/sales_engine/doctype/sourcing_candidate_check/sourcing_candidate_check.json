@@ -33,7 +33,7 @@
    "fieldname": "result",
    "fieldtype": "Select",
    "label": "Result",
-   "options": "pass\nfail\nnot enough data",
+   "options": "pass\nfail\nnot enough data\nnot checked",
    "in_list_view": 1
   },
   {

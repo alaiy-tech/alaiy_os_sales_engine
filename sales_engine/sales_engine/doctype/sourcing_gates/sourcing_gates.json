@@ -6,6 +6,7 @@
  "field_order": [
   "section_supplier",
   "min_stock",
+  "require_stock",
   "max_moq",
   "min_supplier_rating",
   "min_ng_price",
@@ -56,6 +57,12 @@
    "fieldname": "min_stock",
    "fieldtype": "Int",
    "label": "Min Stock"
+  },
+  {
+   "fieldname": "require_stock",
+   "fieldtype": "Check",
+   "label": "Require NayaGlobal stock",
+   "description": "On: a variant with no NayaGlobal stock stops with \"not enough data\". Off: the Stock check shows \"not checked\" and the offer quantity is the maximum listed quantity."
   },
   {
    "fieldname": "max_moq",

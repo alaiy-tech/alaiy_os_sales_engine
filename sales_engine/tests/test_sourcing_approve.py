@@ -101,3 +101,13 @@ class TestSourcingApprove(IntegrationTestCase):
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "21"}, "buy_box", 1500)
 		with patch("sales_engine.sourcing.approve.price.amazon_fee", side_effect=lambda asin, at, kg, gates: 88.0 if at <= 1000 else 88.0 + 0.125 * at):
 			self.assertRaises(frappe.ValidationError, self.approve, prices={"21": 1099})
+
+	def test_without_required_stock_the_offer_uses_the_maximum_quantity(self):
+		from sales_engine.tests.sourcing_fixtures import set_single
+
+		set_single("Sourcing Gates", {"require_stock": 0})
+		no_stock = {"id": "2001", "variants": [{"id": "21", "stock": None}, {"id": "22", "stock": None}]}
+		with patch("sales_engine.sourcing.approve.nayaglobal.product_detail", return_value=no_stock):
+			self.approve(keep=["21"])
+		row = next(r for r in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants if r.variant_id == "21")
+		self.assertEqual(frappe.parse_json(row.offer)["quantity"], 30)

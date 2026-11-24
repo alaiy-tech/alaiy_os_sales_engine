@@ -79,3 +79,9 @@ class TestSourcingPage(IntegrationTestCase):
 	def test_store_agent_cannot_read_cards(self):
 		frappe.set_user(make_user("Store Agent"))
 		self.assertRaises(frappe.PermissionError, page.cards)
+
+	def test_a_missing_stock_shows_as_empty_not_zero(self):
+		candidate = shown("3005", 1)
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": candidate.name}, {"stock": 0, "missing": '["stock"]'})
+		show_fields("variant_stock")
+		self.assertIsNone(page.cards()[0]["variants"][0]["stock"])

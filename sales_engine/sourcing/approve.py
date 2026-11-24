@@ -38,19 +38,20 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	items = []
 	for variant_id in keep:
 		row = rows[variant_id]
-		if stock.get(variant_id) is None:
+		if stock.get(variant_id) is None and gates.require_stock:
 			frappe.throw(f"NayaGlobal gives no stock for variant {variant_id}; approve again once it does.")
 		item = frappe.get_doc("Supplier Product", row.supplier_product).make_item()
 		frappe.db.set_value("Item", item, "valuation_rate", row.landed_cost)
-		row.stock = stock[variant_id]
+		row.stock = stock[variant_id] or 0
 		row.stock_read_at = now_datetime()
+		quantity = gates.max_listed_qty if stock[variant_id] is None else max(0, min(row.stock - gates.stock_buffer, gates.max_listed_qty))
 		row.kept = 1
 		row.offer = frappe.as_json({
 			"sku": item,
 			"asin": row.asin,
 			"product_type": row.product_type,
 			"price": row.launch_price,
-			"quantity": max(0, min(row.stock - gates.stock_buffer, gates.max_listed_qty)),
+			"quantity": quantity,
 			"condition": "new_new",
 			"fulfillment_channel": gates.fulfillment_channel,
 		})
