@@ -46,6 +46,8 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 		row.stock_read_at = now_datetime()
 		quantity = gates.max_listed_qty if stock[variant_id] is None else max(0, min(row.stock - gates.stock_buffer, gates.max_listed_qty))
 		row.kept = 1
+		row.item = item
+		row.listed_qty = quantity
 		if candidate.new_listing:
 			items.append(item)
 			continue
@@ -63,7 +65,11 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	candidate.status = "Approved"
 	candidate.decided_by = frappe.session.user
 	candidate.decided_on = now_datetime()
+	if candidate.new_listing:
+		candidate.listing_status = "Drafting"
 	candidate.save(ignore_permissions=True)
+	if candidate.new_listing:
+		frappe.enqueue("sales_engine.listing.draft.run", queue="long", candidate=candidate.name, enqueue_after_commit=True)
 	return {"items": items}
 
 

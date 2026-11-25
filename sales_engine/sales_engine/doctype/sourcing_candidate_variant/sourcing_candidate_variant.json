@@ -35,6 +35,8 @@
   "net_margin_pct",
   "passed",
   "kept",
+  "item",
+  "listed_qty",
   "offer"
  ],
  "fields": [
@@ -213,6 +215,18 @@
    "label": "Kept"
   },
   {
+   "fieldname": "item",
+   "fieldtype": "Link",
+   "options": "Item",
+   "label": "Item"
+  },
+  {
+   "fieldname": "listed_qty",
+   "fieldtype": "Int",
+   "label": "Listed quantity",
+   "description": "Stock less the buffer, capped, at approval."
+  },
+  {
    "fieldname": "offer",
    "fieldtype": "JSON",
    "label": "Prepared Amazon offer",
@@ -221,7 +235,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-24 12:00:00.000000",
+ "modified": "2026-11-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Candidate Variant",

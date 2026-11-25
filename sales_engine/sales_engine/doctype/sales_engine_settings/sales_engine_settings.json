@@ -123,7 +123,15 @@
   "match_model",
   "match_max_tokens",
   "match_max_images",
-  "card_fields"
+  "card_fields",
+  "section_listing",
+  "gemini_api_key",
+  "image_model",
+  "listing_brand",
+  "column_listing",
+  "listing_model",
+  "listing_max_tokens",
+  "listing_max_images"
  ],
  "fields": [
   {
@@ -844,10 +852,52 @@
    "fieldtype": "Table",
    "label": "Evidence shown on a card",
    "options": "Sourcing Card Field"
+  },
+  {
+   "fieldname": "section_listing",
+   "fieldtype": "Section Break",
+   "label": "Listing"
+  },
+  {
+   "fieldname": "gemini_api_key",
+   "fieldtype": "Password",
+   "label": "Gemini API key",
+   "length": 300
+  },
+  {
+   "fieldname": "image_model",
+   "fieldtype": "Data",
+   "label": "Gemini model for photo edits"
+  },
+  {
+   "fieldname": "listing_brand",
+   "fieldtype": "Data",
+   "label": "Listing brand",
+   "description": "Empty until the brand is decided. Draft again adds it to titles."
+  },
+  {
+   "fieldname": "column_listing",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "listing_model",
+   "fieldtype": "Data",
+   "label": "Claude model for listings"
+  },
+  {
+   "fieldname": "listing_max_tokens",
+   "fieldtype": "Int",
+   "label": "Listing max tokens"
+  },
+  {
+   "fieldname": "listing_max_images",
+   "fieldtype": "Int",
+   "label": "Listing max photos",
+   "description": "Photos sent to Claude per product, each variant's own photo first."
   }
  ],
  "links": [],
- "modified": "2026-11-24 11:11:47.577042",
+ "modified": "2026-11-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Settings",

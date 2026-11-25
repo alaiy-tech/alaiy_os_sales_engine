@@ -21,6 +21,8 @@
   "decided_by",
   "decided_on",
   "reject_reason",
+  "listing_status",
+  "listing_error",
   "section_rows",
   "variants",
   "matches",
@@ -124,6 +126,22 @@
    "label": "Reject Reason"
   },
   {
+   "fieldname": "listing_status",
+   "fieldtype": "Select",
+   "label": "Listing status",
+   "options": "\nDrafting\nDrafted\nFailed",
+   "in_list_view": 1,
+   "read_only": 1,
+   "description": "The Amazon listing draft for a new listing."
+  },
+  {
+   "fieldname": "listing_error",
+   "fieldtype": "Small Text",
+   "label": "Listing error",
+   "read_only": 1,
+   "depends_on": "eval:doc.listing_status=='Failed'"
+  },
+  {
    "fieldname": "section_rows",
    "fieldtype": "Section Break",
    "label": "Section Rows"
@@ -149,7 +167,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-24 12:00:00.000000",
+ "modified": "2026-11-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Candidate",

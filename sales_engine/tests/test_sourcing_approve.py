@@ -34,10 +34,13 @@ class TestSourcingApprove(IntegrationTestCase):
 		]
 		for p in self.patches:
 			p.start()
+		self.enqueue = patch("sales_engine.sourcing.approve.frappe.enqueue")
+		self.enqueued = self.enqueue.start()
 
 	def tearDown(self):
 		for p in self.patches:
 			p.stop()
+		self.enqueue.stop()
 		frappe.set_user("Administrator")
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
@@ -59,6 +62,22 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.assertEqual((red["asin"], red["price"], red["quantity"], red["sku"]), ("B0RED", 649, 30, result["items"][0]))
 		self.assertEqual(frappe.parse_json(rows["22"].offer)["quantity"], 7)
 		self.assertEqual(frappe.db.get_value("Supplier Product", f"{SUPPLIER}-21", "item"), result["items"][0])
+		self.enqueued.assert_not_called()
+
+	def test_approval_saves_listed_qty_and_item(self):
+		result = self.approve()
+		rows = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
+		self.assertEqual((rows["21"].listed_qty, rows["22"].listed_qty), (30, 7))
+		self.assertEqual((rows["21"].item, rows["22"].item), tuple(result["items"]))
+
+	def test_approving_a_new_listing_queues_the_draft(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
+		self.approve(keep=["21"])
+		self.enqueued.assert_called_once()
+		args, kwargs = self.enqueued.call_args
+		self.assertEqual(args[0], "sales_engine.listing.draft.run")
+		self.assertEqual((kwargs["candidate"], kwargs["queue"], kwargs["enqueue_after_commit"]), (self.candidate.name, "long", True))
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafting")
 
 	def test_approval_needs_both_ticks(self):
 		self.assertRaises(frappe.ValidationError, self.approve, no_approval_needed=0)
