@@ -55,11 +55,12 @@ def write(product, photos):
 	for attempt in range(2):
 		message = user if not attempt else user + "\n\nYour last reply had these problems; fix them:\n- " + "\n- ".join(found)
 		try:
-			reply = claude.ask(system, message, photos, model_field="listing_model", tokens_field="listing_max_tokens")
+			answer = claude.ask(system, message, photos, model_field="listing_model", tokens_field="listing_max_tokens")
 		except ValueError as e:
-			reply, found = {}, [str(e)]
+			found = found + [str(e)] if reply else [str(e)]
 			continue
-		found = problems(reply, variant_ids, len(photos))
+		reply = answer if isinstance(answer, dict) else {}
+		found = problems(reply, variant_ids, len(photos)) if reply else ["The reply was not a JSON object."]
 		if not found:
 			break
 	return reply, found

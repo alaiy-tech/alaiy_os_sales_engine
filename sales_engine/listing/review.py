@@ -5,6 +5,10 @@ from alaiy_os_commerce.api.retailer_connect import channel_of
 from alaiy_os_commerce.utils import as_administrator
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 
+from sales_engine.listing import draft
+
+NO_MAIN = "This draft has no main photo. Draft again, or ask for the variant's photo to be fixed."
+
 
 def own_draft(sku):
 	channel = channel_of(resolve_customer(None), "Amazon")
@@ -14,7 +18,12 @@ def own_draft(sku):
 	return frappe.get_doc("Amazon Product Listing", sku)
 
 
+def candidate_of(row):
+	return frappe.db.get_value("Sourcing Candidate Variant", {"item": row.product, "parenttype": "Sourcing Candidate"}, "parent")
+
+
 def shown(row):
+	status = frappe.db.get_value("Sourcing Candidate", candidate_of(row), ["listing_status", "listing_error"], as_dict=True) or {}
 	return {
 		"sku": row.name,
 		"title": row.title or "",
@@ -35,6 +44,8 @@ def shown(row):
 		"quantity": row.quantity,
 		"product_type": row.product_type,
 		"brand": row.brand,
+		"listing_status": status.get("listing_status") or None,
+		"listing_error": status.get("listing_error") or None,
 	}
 
 
@@ -60,19 +71,22 @@ def save_draft(sku, title, bullets, description, keywords):
 @frappe.whitelist(methods=["POST"])
 def redraft(sku):
 	row = own_draft(sku)
-	candidate = frappe.db.get_value("Sourcing Candidate Variant", {"item": row.product, "parenttype": "Sourcing Candidate"}, "parent")
+	candidate = candidate_of(row)
 	if not candidate:
 		frappe.throw("This draft did not come from Sourcing, so it can't be drafted again.")
-	frappe.db.set_value("Sourcing Candidate", candidate, "listing_status", "Drafting")
-	frappe.enqueue("sales_engine.listing.draft.run", queue="long", candidate=candidate, enqueue_after_commit=True)
+	draft.queue(candidate)
 	return {"queued": True}
 
 
 @frappe.whitelist()
 def preview_create(sku):
-	own_draft(sku)
+	row = own_draft(sku)
 	with as_administrator():
-		return listings.preview_asin_creation(sku)
+		preview = listings.preview_asin_creation(sku)
+	if not any(image.is_main for image in row.images):
+		preview["blockers"] = [NO_MAIN, *preview["blockers"]]
+		preview["ready"] = False
+	return preview
 
 
 @frappe.whitelist(methods=["POST"])
@@ -81,7 +95,7 @@ def create(sku):
 	if not frappe.db.get_single_value("Sales Engine Settings", "live_writes"):
 		frappe.throw("Live writes are off on this site.")
 	if not any(image.is_main for image in row.images):
-		frappe.throw("This draft has no main photo. Draft again, or ask for the variant's photo to be fixed.")
+		frappe.throw(NO_MAIN)
 	preview = preview_create(sku)
 	if not preview["ready"]:
 		frappe.throw("Cannot create the ASIN yet: " + "; ".join(preview["blockers"]))

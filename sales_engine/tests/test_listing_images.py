@@ -31,7 +31,7 @@ class TestListingImages(IntegrationTestCase):
 	def test_edit_sends_instruction_and_saves_the_image(self):
 		reply = gemini([{"text": "here"}, {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(b"img").decode()}}])
 		with patch("sales_engine.listing.images.requests.post", return_value=reply) as post, patch("alaiy_os.image_store.save", return_value="/files/out.png") as save:
-			url = images.edit("https://img.example.test/1.jpg", images.WHITE, "1-main.png")
+			url = images.edit("https://img.example.test/1.jpg", images.WHITE, "1-main")
 		self.assertEqual(url, "/files/out.png")
 		self.assertIn("gemini-test-image:generateContent", post.call_args.args[0])
 		self.assertEqual(post.call_args.kwargs["headers"]["x-goog-api-key"], "gemini-test-key")
@@ -66,3 +66,9 @@ class TestListingImages(IntegrationTestCase):
 			self.assertEqual(images.check("https://a/1.jpg", "/files/e1.png", "Remove: the watermark"), (False, "handle colour changed"))
 		self.assertEqual(ask.call_args.kwargs["model_field"], "listing_model")
 		self.assertEqual([label for label, _ in ask.call_args.args[2]], ["Original", "Edited"])
+
+	def test_saved_file_is_named_by_the_reply_type(self):
+		reply = gemini([{"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(b"img").decode()}}])
+		with patch("sales_engine.listing.images.requests.post", return_value=reply), patch("alaiy_os.image_store.save", return_value="/files/out.jpg") as save:
+			images.edit("https://img.example.test/1.jpg", images.WHITE, "1-main")
+		self.assertEqual(save.call_args.args[0], "1-main.jpg")

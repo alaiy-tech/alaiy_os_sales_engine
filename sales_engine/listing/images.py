@@ -1,4 +1,5 @@
 import base64
+import mimetypes
 
 import frappe
 import requests
@@ -47,7 +48,7 @@ def edit(url, instruction, file_name):
 			inline = part.get("inlineData") or part.get("inline_data")
 			if inline and inline.get("data"):
 				mime = inline.get("mimeType") or inline.get("mime_type")
-				return image_store.save(file_name, base64.b64decode(inline["data"]), mime, category="listing")
+				return image_store.save(file_name + (mimetypes.guess_extension(mime) or ""), base64.b64decode(inline["data"]), mime, category="listing")
 	raise ValueError("image edit failed: Gemini sent no image back")
 
 

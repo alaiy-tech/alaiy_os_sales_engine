@@ -68,10 +68,11 @@ class TestListingDraft(IntegrationTestCase):
 		self.read = patch("sales_engine.sourcing.amazon.read_items", return_value=[{"asin": "B0SIM", "productTypes": [{"productType": "PET_TOY"}]}])
 		self.suggest = patch("alaiy_os_connector_amazon_sp_api.spapi.product_types.suggest_product_types", return_value=[{"product_type": "TOY_BALL"}])
 		self.live = patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_asin", side_effect=AssertionError("live"))
-		self.mocks = {name: p.start() for name, p in [("write", self.write), ("edit", self.edit), ("check", self.check), ("read", self.read), ("suggest", self.suggest), ("live", self.live)]}
+		self.load = patch("sales_engine.sourcing.claude.image_bytes", return_value=(b"jpeg", "image/jpeg"))
+		self.mocks = {name: p.start() for name, p in [("write", self.write), ("edit", self.edit), ("check", self.check), ("read", self.read), ("suggest", self.suggest), ("live", self.live), ("load", self.load)]}
 
 	def tearDown(self):
-		for p in (self.write, self.edit, self.check, self.read, self.suggest, self.live):
+		for p in (self.write, self.edit, self.check, self.read, self.suggest, self.live, self.load):
 			p.stop()
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
@@ -216,3 +217,40 @@ class TestListingDraft(IntegrationTestCase):
 	def test_missing_setting_stops_the_draft(self):
 		set_single("Sales Engine Settings", {"image_model": None})
 		self.assertRaisesRegex(NotSet, "image_model", draft.draft, self.candidate)
+
+	def test_variants_sharing_their_first_photo_share_the_main(self):
+		blue = next(row.supplier_product for row in self.candidate.variants if row.variant_id == "32")
+		frappe.db.set_value("Supplier Product Image", {"parent": blue, "idx": 1}, "image_url", RED)
+		self.mocks["write"].return_value = (reply(photos=[
+			{"photo": 1, "use": "variant_main", "action": "keep", "remove": ""},
+			{"photo": 2, "use": "gallery", "action": "keep", "remove": ""},
+		]), [])
+		draft.draft(self.candidate)
+		self.assertEqual(self.mocks["write"].call_args.args[1][0][0], "Photo 1 (variants 31, 32)")
+		for row in self.rows().values():
+			self.assertEqual((row.images[0].original_url, row.images[0].is_main), (RED, 1))
+			self.assertNotIn("has no main photo", row.review_notes)
+		self.assertEqual([call.args[0] for call in self.mocks["edit"].call_args_list], [RED])
+
+	def test_photo_that_cannot_be_loaded_is_left_out(self):
+		self.mocks["load"].side_effect = lambda url, timeout: None if url == SHARED else (b"jpeg", "image/jpeg")
+		self.mocks["write"].return_value = (reply(photos=[
+			{"photo": 1, "use": "variant_main", "action": "keep", "remove": ""},
+			{"photo": 2, "use": "variant_main", "action": "keep", "remove": ""},
+		]), [])
+		draft.draft(self.candidate)
+		self.assertNotIn(SHARED, [url for _, url in self.mocks["write"].call_args.args[1]])
+		row = self.rows()["31"]
+		self.assertEqual(len(row.images), 1)
+		self.assertIn(f"A photo could not be loaded and was left out: {SHARED}", row.review_notes)
+
+	def test_any_error_in_an_edit_drops_only_that_photo(self):
+		self.mocks["check"].side_effect = lambda original, edited, asked: (_ for _ in ()).throw(RuntimeError("overloaded")) if original == BLUE else (True, "")
+		draft.draft(self.candidate)
+		rows = self.rows()
+		self.assertIn("Photo 2 dropped: overloaded", rows["32"].review_notes)
+		self.assertEqual(rows["31"].images[0].original_url, RED)
+
+	def test_a_missing_setting_during_an_edit_still_stops_the_draft(self):
+		self.mocks["edit"].side_effect = NotSet("not set: gemini_api_key")
+		self.assertRaises(NotSet, draft.draft, self.candidate)

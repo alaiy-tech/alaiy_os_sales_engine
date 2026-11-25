@@ -65,11 +65,11 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	candidate.status = "Approved"
 	candidate.decided_by = frappe.session.user
 	candidate.decided_on = now_datetime()
-	if candidate.new_listing:
-		candidate.listing_status = "Drafting"
 	candidate.save(ignore_permissions=True)
 	if candidate.new_listing:
-		frappe.enqueue("sales_engine.listing.draft.run", queue="long", candidate=candidate.name, enqueue_after_commit=True)
+		from sales_engine.listing import draft
+
+		draft.queue(candidate.name)
 	return {"items": items}
 
 

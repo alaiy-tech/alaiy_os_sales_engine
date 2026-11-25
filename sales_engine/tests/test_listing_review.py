@@ -49,6 +49,7 @@ class TestListingReview(IntegrationTestCase):
 		self.assertEqual((draft["title"], draft["bullets"], draft["keywords"]), ("Cat Ball Red", ["ONE - a"], ["kitten toy"]))
 		self.assertEqual(draft["review_notes"], ["Material not given", "Product type from similar ASIN B0SIM"])
 		self.assertEqual([image["is_main"] for image in draft["images"]], [1, 0])
+		self.assertEqual((draft["listing_status"], draft["listing_error"]), ("Drafting", None))
 
 	def test_save_draft_writes_back(self):
 		draft = review.save_draft(self.sku, "Round Cat Ball", ["A - 1", "B - 2", "C - 3", "D - 4", "E - 5"], "New text.", ["kitten ball"])
@@ -110,4 +111,12 @@ class TestListingReview(IntegrationTestCase):
 			self.assertEqual(review.redraft(self.sku), {"queued": True})
 		self.assertEqual(enqueue.call_args.args[0], "sales_engine.listing.draft.run")
 		self.assertEqual(enqueue.call_args.kwargs["candidate"], self.candidate.name)
+		self.assertEqual((enqueue.call_args.kwargs["job_id"], enqueue.call_args.kwargs["deduplicate"]), (f"listing-draft-{self.candidate.name}", True))
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafting")
+
+	def test_preview_reports_a_missing_main_photo(self):
+		frappe.db.set_value("Amazon Listing Image", {"parent": self.sku}, "is_main", 0)
+		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=dict(READY, blockers=[])):
+			preview = review.preview_create(self.sku)
+		self.assertFalse(preview["ready"])
+		self.assertIn("no main photo", preview["blockers"][0])

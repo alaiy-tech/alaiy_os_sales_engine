@@ -94,3 +94,12 @@ class TestListingCopy(UnitTestCase):
 		with patch("sales_engine.sourcing.claude.ask", return_value=good()) as ask:
 			reply, problems = copy.write(PRODUCT, PHOTOS)
 		self.assertEqual((ask.call_count, problems), (1, []))
+
+	def test_write_keeps_a_parsed_reply_when_the_retry_fails(self):
+		bad = good()
+		bad["bullets"] = []
+		with patch("sales_engine.sourcing.claude.ask", side_effect=[bad, ValueError("listing reply rejected: not JSON")]):
+			reply, problems = copy.write(PRODUCT, PHOTOS)
+		self.assertEqual(reply, bad)
+		self.assertIn("There must be exactly 5 bullets.", problems)
+		self.assertIn("listing reply rejected: not JSON", problems)

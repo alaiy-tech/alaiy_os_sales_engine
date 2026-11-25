@@ -3,8 +3,26 @@ from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings, product_types
 
 from sales_engine.listing import copy, images
-from sales_engine.sourcing import amazon
-from sales_engine.sourcing.common import required
+from sales_engine.sourcing import amazon, claude
+from sales_engine.sourcing.common import NotSet, required
+
+
+def label(n, variants):
+	if not variants:
+		return f"Photo {n}"
+	return f"Photo {n} (variant{'s' if len(variants) > 1 else ''} {', '.join(variants)})"
+
+
+def queue(candidate):
+	frappe.db.set_value("Sourcing Candidate", candidate, "listing_status", "Drafting")
+	frappe.enqueue(
+		"sales_engine.listing.draft.run",
+		queue="long",
+		candidate=candidate,
+		job_id=f"listing-draft-{candidate}",
+		deduplicate=True,
+		enqueue_after_commit=True,
+	)
 
 
 def run(candidate):
@@ -22,7 +40,7 @@ def run(candidate):
 
 def draft(candidate):
 	settings = frappe.get_single("Sales Engine Settings")
-	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection")
+	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s")
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "fulfillment_channel")
 	rows = [row for row in candidate.variants if row.kept and row.item]
@@ -30,18 +48,23 @@ def draft(candidate):
 		raise ValueError(f"{candidate.name} has no kept variants with an Item")
 	sources = {row.variant_id: frappe.get_doc("Supplier Product", row.supplier_product) for row in rows}
 
-	photos, seen = [], set()
+	photos, by_url = [], {}
 	for row in rows:
 		own = sources[row.variant_id].images[:1]
-		if own and own[0].image_url not in seen:
-			seen.add(own[0].image_url)
-			photos.append({"url": own[0].image_url, "variant": row.variant_id})
+		if not own:
+			continue
+		if own[0].image_url in by_url:
+			by_url[own[0].image_url]["variants"].append(row.variant_id)
+		else:
+			by_url[own[0].image_url] = {"url": own[0].image_url, "variants": [row.variant_id]}
+			photos.append(by_url[own[0].image_url])
 	for row in rows:
 		for image in sources[row.variant_id].images[1:]:
-			if image.image_url not in seen:
-				seen.add(image.image_url)
-				photos.append({"url": image.image_url, "variant": None})
-	photos = photos[: settings.listing_max_images]
+			if image.image_url not in by_url:
+				by_url[image.image_url] = {"url": image.image_url, "variants": []}
+				photos.append(by_url[image.image_url])
+	unloaded = [p["url"] for p in photos if not claude.image_bytes(p["url"], settings.request_timeout_s)]
+	photos = [p for p in photos if p["url"] not in unloaded][: settings.listing_max_images]
 
 	first = sources[rows[0].variant_id]
 	product = {
@@ -52,13 +75,14 @@ def draft(candidate):
 		"brand": settings.listing_brand or None,
 		"variants": [{"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}")} for row in rows],
 	}
-	labels = [f"Photo {n} (variant {p['variant']})" if p["variant"] else f"Photo {n}" for n, p in enumerate(photos, 1)]
+	labels = [label(n, p["variants"]) for n, p in enumerate(photos, 1)]
 	reply, problems = copy.write(product, list(zip(labels, [p["url"] for p in photos])))
 	if not reply:
 		raise ValueError("listing copy failed: " + "; ".join(problems))
 
 	plan = {p.get("photo"): p for p in reply.get("photos") or [] if isinstance(p, dict)}
-	mains, gallery, photo_notes, not_listable = {}, [], [], None
+	mains, gallery, not_listable = {}, [], None
+	photo_notes = [f"A photo could not be loaded and was left out: {url}" for url in unloaded]
 	for n, photo in enumerate(photos, 1):
 		entry = plan.get(n) or {}
 		use, action = entry.get("use"), entry.get("action")
@@ -66,7 +90,7 @@ def draft(candidate):
 			not_listable = f"Not listable: another brand on the product (photo {n})"
 		if use not in ("variant_main", "gallery"):
 			continue
-		main = use == "variant_main" and photo["variant"]
+		main = use == "variant_main" and photo["variants"]
 		asked = [images.WHITE] if main else []
 		if action == "clean":
 			asked.append("Remove: " + (entry.get("remove") or ""))
@@ -74,16 +98,20 @@ def draft(candidate):
 		if asked:
 			instruction = " ".join(asked)
 			try:
-				edited = images.edit(photo["url"], instruction, f"{candidate.name}-photo-{n}.png")
+				edited = images.edit(photo["url"], instruction, f"{candidate.name}-photo-{n}")
 				ok, reason = images.check(photo["url"], edited, instruction)
-			except ValueError as e:
+			except NotSet:
+				raise
+			except Exception as e:
+				frappe.log_error(f"Listing photo {n} failed for {candidate.name}")
 				ok, reason = False, str(e)
 			if not ok:
 				photo_notes.append(f"Photo {n} dropped: {reason}")
 				continue
 			image = {"url": edited, "original_url": photo["url"]}
 		if main:
-			mains[photo["variant"]] = image
+			for variant_id in photo["variants"]:
+				mains[variant_id] = image
 		else:
 			gallery.append(image)
 
@@ -122,7 +150,7 @@ def draft(candidate):
 		}
 		if not frappe.db.exists("Amazon Product Listing", row.item):
 			listings.draft_listing(row.item, **values, connection=settings.store_connection, ignore_permissions=True)
-		listing = frappe.get_doc("Amazon Product Listing", row.item)
+		listing = frappe.get_doc("Amazon Product Listing", row.item, for_update=True)
 		if listing.asin or listing.listing_status != "incomplete":
 			raise ValueError(f"{row.item} is already on Amazon; it was not drafted again")
 		listing.update(values)

@@ -77,6 +77,7 @@ class TestSourcingApprove(IntegrationTestCase):
 		args, kwargs = self.enqueued.call_args
 		self.assertEqual(args[0], "sales_engine.listing.draft.run")
 		self.assertEqual((kwargs["candidate"], kwargs["queue"], kwargs["enqueue_after_commit"]), (self.candidate.name, "long", True))
+		self.assertEqual((kwargs["job_id"], kwargs["deduplicate"]), (f"listing-draft-{self.candidate.name}", True))
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafting")
 
 	def test_approval_needs_both_ticks(self):
