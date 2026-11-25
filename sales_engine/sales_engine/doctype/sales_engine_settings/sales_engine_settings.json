@@ -867,7 +867,8 @@
   {
    "fieldname": "image_model",
    "fieldtype": "Data",
-   "label": "Gemini model for photo edits"
+   "label": "Gemini model for photo edits",
+   "default": "gemini-3-pro-image"
   },
   {
    "fieldname": "listing_brand",
@@ -882,22 +883,25 @@
   {
    "fieldname": "listing_model",
    "fieldtype": "Data",
-   "label": "Claude model for listings"
+   "label": "Claude model for listings",
+   "default": "claude-sonnet-5-5"
   },
   {
    "fieldname": "listing_max_tokens",
    "fieldtype": "Int",
-   "label": "Listing max tokens"
+   "label": "Listing max tokens",
+   "default": "16000"
   },
   {
    "fieldname": "listing_max_images",
    "fieldtype": "Int",
    "label": "Listing max photos",
-   "description": "Photos sent to Claude per product, each variant's own photo first."
+   "description": "Photos sent to Claude per product, each variant's own photo first.",
+   "default": "9"
   }
  ],
  "links": [],
- "modified": "2026-11-25 12:00:00.000000",
+ "modified": "2026-11-25 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Settings",
