@@ -1,10 +1,11 @@
+import copy
 from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from sales_engine.sourcing import match
-from sales_engine.tests.sourcing_fixtures import STORE, gated, new_run, no_commit, product, set_up_store, variant
+from sales_engine.sourcing import amazon, match
+from sales_engine.tests.sourcing_fixtures import STORE, gated, new_run, no_commit, product, set_single, set_up_store, variant
 
 BALL = product("7001", [variant("61", "Red"), variant("62", "Blue"), variant("63", "Green")])
 RESULTS = [{"asin": "B0RED", "title": "Cat ball red", "image_url": "https://x/r.jpg", "product_type": "PET_TOY", "brand": None}]
@@ -17,6 +18,13 @@ FAMILY = {
 	],
 }
 CHOSEN = {"results": [{"asin": "B0RED", "same_product": True, "reason": "same ribbed shell"}], "chosen": "B0RED"}
+
+
+def branded(brands):
+	family = copy.deepcopy(FAMILY)
+	for child in family["children"]:
+		child["brand"] = brands.get(child["asin"])
+	return family
 
 
 def pairs(*rows):
@@ -174,3 +182,30 @@ class TestSourcingMatch(IntegrationTestCase):
 		self.assertEqual([block["type"] for block in content], ["text", "text", "image", "text"])
 		self.assertEqual(content[2]["source"]["media_type"], "image/jpeg")
 		self.assertIn("B0GRN could not be loaded", content[3]["text"])
+
+	def test_a_listing_with_another_brand_fails_the_variant(self):
+		family = branded({"B0RED": "Petco", "B0GRN": "Generic"})
+		candidate = self.matched([CHOSEN, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))], family)
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual((rows["61"].passed, rows["63"].passed), (0, 1))
+		fail = [c for c in candidate.checks if c.check == "Brand on Amazon" and c.variant_id == "61"][0]
+		self.assertEqual(fail.result, "fail")
+		self.assertIn("Petco", fail.reason)
+
+	def test_generic_in_any_case_and_our_own_brand_pass(self):
+		set_single("Sales Engine Settings", {"listing_brand": "Naya Pets"})
+		family = branded({"B0RED": " GENERIC ", "B0GRN": "naya pets"})
+		candidate = self.matched([CHOSEN, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))], family)
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual((rows["61"].passed, rows["63"].passed), (1, 1))
+
+	def test_no_listing_brand_setting_allows_only_unbranded_or_generic(self):
+		set_single("Sales Engine Settings", {"listing_brand": None})
+		family = branded({"B0RED": None, "B0GRN": "Acme"})
+		candidate = self.matched([CHOSEN, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))], family)
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual((rows["61"].passed, rows["63"].passed), (1, 0))
+
+	def test_describe_reads_the_brand(self):
+		item = {"asin": "B0X", "summaries": [{"itemName": "Ball", "brand": "Acme"}]}
+		self.assertEqual(amazon.describe(item)["brand"], "Acme")

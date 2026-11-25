@@ -38,6 +38,7 @@ def describe(item):
 	return {
 		"asin": item["asin"],
 		"title": summary.get("itemName"),
+		"brand": summary.get("brand"),
 		"image_url": images[0].get("link") if images else None,
 		"product_type": product_types[0].get("productType") if product_types else None,
 		"attributes": {key: summary.get(key) for key in ("color", "size", "style") if summary.get(key)},

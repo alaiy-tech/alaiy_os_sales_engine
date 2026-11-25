@@ -118,6 +118,7 @@ def match_candidate(candidate, settings):
 	children = {child["asin"]: child for child in family["children"]}
 	variants = [{"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}"), "image_url": (images(row.supplier_product) or [None])[0]} for row in passing]
 	paired = pair_variants(variants, family["children"], settings.match_max_images)
+	allowed_brands = {"", "generic"} | ({settings.listing_brand.strip().lower()} if settings.listing_brand else set())
 
 	for row in passing:
 		asin, reason = paired[row.variant_id]
@@ -130,6 +131,12 @@ def match_candidate(candidate, settings):
 			check(candidate, "match", "Pairing", "fail", "already sold", row.variant_id)
 			continue
 		child = children[asin]
+		brand = (child.get("brand") or "").strip()
+		if brand.lower() not in allowed_brands:
+			row.passed = 0
+			check(candidate, "match", "Brand on Amazon", "fail", f"the Amazon listing's brand is {brand}; we only sell on listings with no brand or Generic", row.variant_id)
+			continue
+		check(candidate, "match", "Brand on Amazon", "pass", brand or "no brand", row.variant_id)
 		row.asin = asin
 		row.asin_attributes = frappe.as_json(child.get("attributes") or {})
 		row.asin_image = child.get("image_url")
