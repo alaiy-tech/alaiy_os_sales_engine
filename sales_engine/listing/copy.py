@@ -1,0 +1,65 @@
+import frappe
+
+from sales_engine.sourcing import claude
+
+USES = {"variant_main", "gallery", "skip"}
+ACTIONS = {"keep", "clean", "brand_on_product"}
+
+
+def problems(reply, variant_ids, photo_count):
+	found = []
+	titles = reply.get("title_per_variant")
+	titles = titles if isinstance(titles, dict) else {}
+	for variant_id in variant_ids:
+		title = titles.get(variant_id)
+		if not isinstance(title, str) or not title.strip():
+			found.append(f"Variant {variant_id} has no title.")
+		elif len(title) > 150:
+			found.append(f"The title for variant {variant_id} is {len(title)} characters; the limit is 150.")
+	bullets = reply.get("bullets")
+	if not isinstance(bullets, list) or len(bullets) != 5:
+		found.append("There must be exactly 5 bullets.")
+	else:
+		for n, bullet in enumerate(bullets, 1):
+			if not isinstance(bullet, str) or not bullet.strip():
+				found.append(f"Bullet {n} is empty.")
+			elif len(bullet) > 500:
+				found.append(f"Bullet {n} is {len(bullet)} characters; the limit is 500.")
+	if not isinstance(reply.get("description"), str) or not reply["description"].strip():
+		found.append("The description is empty.")
+	keywords = reply.get("keywords")
+	if not isinstance(keywords, str):
+		found.append("The keywords must be one string.")
+	elif len(keywords.encode()) > 250:
+		found.append(f"The keywords are {len(keywords.encode())} bytes; the limit is 250.")
+	photos = reply.get("photos")
+	photos = photos if isinstance(photos, list) else []
+	numbers = sorted(p.get("photo") for p in photos if isinstance(p, dict) and isinstance(p.get("photo"), int))
+	if numbers != list(range(1, photo_count + 1)):
+		found.append(f"`photos` must have one entry for each photo, numbered 1 to {photo_count}.")
+	for p in photos:
+		if not isinstance(p, dict):
+			continue
+		if p.get("use") not in USES or p.get("action") not in ACTIONS:
+			found.append(f"Photo {p.get('photo')} needs a `use` from {sorted(USES)} and an `action` from {sorted(ACTIONS)}.")
+		elif p["action"] == "clean" and not (p.get("remove") or "").strip():
+			found.append(f"Photo {p.get('photo')} is marked clean but `remove` does not say what to remove.")
+	return found
+
+
+def write(product, photos):
+	system = open(frappe.get_app_path("sales_engine", "listing", "prompt.md")).read()
+	user = frappe.as_json(product)
+	variant_ids = [v["variant_id"] for v in product["variants"]]
+	reply, found = {}, []
+	for attempt in range(2):
+		message = user if not attempt else user + "\n\nYour last reply had these problems; fix them:\n- " + "\n- ".join(found)
+		try:
+			reply = claude.ask(system, message, photos, model_field="listing_model", tokens_field="listing_max_tokens")
+		except ValueError as e:
+			reply, found = {}, [str(e)]
+			continue
+		found = problems(reply, variant_ids, len(photos))
+		if not found:
+			break
+	return reply, found
