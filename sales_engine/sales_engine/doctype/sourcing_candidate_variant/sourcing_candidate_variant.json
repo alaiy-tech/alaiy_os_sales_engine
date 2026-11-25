@@ -25,6 +25,7 @@
   "reviews",
   "lane",
   "cost_lines",
+  "manual_landed_cost",
   "landed_cost",
   "gst_rate",
   "amazon_fees",
@@ -154,6 +155,14 @@
    "fieldname": "cost_lines",
    "fieldtype": "JSON",
    "label": "Cost Lines"
+  },
+  {
+   "fieldname": "manual_landed_cost",
+   "fieldtype": "Currency",
+   "label": "Landed cost (manual)",
+   "options": "INR",
+   "read_only": 1,
+   "description": "Set by an Admin with Set landed cost. Replaces NayaGlobal's estimate."
   },
   {
    "fieldname": "landed_cost",

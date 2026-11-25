@@ -94,6 +94,25 @@ class TestSourcingPrice(IntegrationTestCase):
 		margin_reasons = " ".join(r.reason for r in candidate.checks if r.check == "Margin")
 		self.assertNotIn("23.6", margin_reasons)
 
+	def test_a_manual_landed_cost_replaces_the_estimate(self):
+		gates = frappe.get_single("Sourcing Gates")
+		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
+		gates.save(ignore_permissions=True)
+		candidate = gated(product("5002", [variant("52", "Red")]))
+		candidate.status = "Demand checked"
+		candidate.variants[0].update({"asin": "B0RED", "buy_box": 649, "manual_landed_cost": LANDED})
+		candidate.save(ignore_permissions=True)
+		with (
+			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate") as estimate,
+			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
+		):
+			price.run(new_run())
+		estimate.assert_not_called()
+		candidate.reload()
+		row = candidate.variants[0]
+		self.assertEqual((row.landed_cost, row.launch_price, row.gross_margin_pct), (LANDED, 609, 30.58))
+		self.assertEqual(frappe.parse_json(row.cost_lines), {"manual entry": LANDED})
+
 	def test_a_launch_price_that_fails_the_gates_is_refused(self):
 		def stepped_fee(at):
 			return 200.0 if 500 < at < 600 else 40.0

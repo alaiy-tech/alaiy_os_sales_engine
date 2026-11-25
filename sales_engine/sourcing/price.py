@@ -169,13 +169,16 @@ def price_variant(candidate, row, gates, gst_pct):
 		check(candidate, "price", name, result, reason, row.variant_id)
 		return result, reason
 
-	try:
-		estimate = nayaglobal.cost_estimate(candidate.offer_id, row.variant_id, gates.shipping_mode)
-	except frappe.ValidationError as error:
-		return fail("not enough data", f"not enough data: cost estimate ({error})", "Margin")
-	landed, lines, missing_line = landed_cost(estimate, gates)
-	if missing_line:
-		return fail("not enough data", f"not enough data: {missing_line}", "Margin")
+	if row.manual_landed_cost:
+		landed, lines = row.manual_landed_cost, {"manual entry": row.manual_landed_cost}
+	else:
+		try:
+			estimate = nayaglobal.cost_estimate(candidate.offer_id, row.variant_id, gates.shipping_mode)
+		except frappe.ValidationError as error:
+			return fail("not enough data", f"not enough data: cost estimate ({error})", "Margin")
+		landed, lines, missing_line = landed_cost(estimate, gates)
+		if missing_line:
+			return fail("not enough data", f"not enough data: {missing_line}", "Margin")
 	if gst_pct is None:
 		return fail("not enough data", "not enough data: GST", "Margin")
 
