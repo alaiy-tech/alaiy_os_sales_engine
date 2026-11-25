@@ -9,6 +9,7 @@ SUPPLIER = "_Test NayaGlobal"
 CUSTOMER = "_Test Sourcing Retailer"
 STORE = "_test-se-store"
 CATEGORY = "pet-supplies"
+VERTEX_KEY = {"type": "service_account", "project_id": "vertex-test-project", "client_email": "test@vertex-test-project.iam.gserviceaccount.com"}
 
 SETTINGS = {
 	"store_connection": STORE,
@@ -84,7 +85,7 @@ def set_up_store():
 	set_single("Sales Engine Settings", SETTINGS)
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "ng_live_test", "buyer_api_key")
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "sk-ant-test", "anthropic_api_key")
-	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "gemini-test-key", "gemini_api_key")
+	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", json.dumps(VERTEX_KEY), "vertex_service_account_key")
 	set_single("Sourcing Gates", GATES)
 
 

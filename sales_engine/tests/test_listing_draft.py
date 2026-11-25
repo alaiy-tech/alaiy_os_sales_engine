@@ -252,7 +252,7 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertEqual(rows["31"].images[0].original_url, RED)
 
 	def test_a_missing_setting_during_an_edit_still_stops_the_draft(self):
-		self.mocks["edit"].side_effect = NotSet("not set: gemini_api_key")
+		self.mocks["edit"].side_effect = NotSet("not set: vertex_service_account_key")
 		self.assertRaises(NotSet, draft.draft, self.candidate)
 
 	def test_long_keywords_are_split_into_rows_at_spaces(self):

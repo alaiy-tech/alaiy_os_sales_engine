@@ -125,7 +125,7 @@
   "match_max_images",
   "card_fields",
   "section_listing",
-  "gemini_api_key",
+  "vertex_service_account_key",
   "image_model",
   "listing_brand",
   "column_listing",
@@ -859,10 +859,11 @@
    "label": "Listing"
   },
   {
-   "fieldname": "gemini_api_key",
+   "fieldname": "vertex_service_account_key",
    "fieldtype": "Password",
-   "label": "Gemini API key",
-   "length": 300
+   "label": "Vertex AI service account key",
+   "description": "The JSON key of the Google Cloud service account that edits listing photos through Vertex AI.",
+   "length": 5000
   },
   {
    "fieldname": "image_model",
