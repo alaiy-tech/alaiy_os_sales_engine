@@ -1,0 +1,218 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from sales_engine.listing import draft, images
+from sales_engine.sourcing import approve
+from sales_engine.sourcing.common import NotSet
+from sales_engine.tests.sourcing_fixtures import STORE, gated, no_commit, product, set_single, set_up_store, variant
+
+CAT = product("3001", [variant("31", "Red"), variant("32", "Blue")])
+DETAIL = {"id": "3001", "variants": [{"id": "31", "stock": 50}, {"id": "32", "stock": 12}]}
+RED, BLUE, SHARED = "https://img.example.test/31.jpg", "https://img.example.test/32.jpg", "https://img.example.test/3001.jpg"
+
+
+def reply(**changes):
+	value = {
+		"title_per_variant": {"31": "Cat Ball Red", "32": "Cat Ball Blue"},
+		"bullets": [f"POINT {n} - text" for n in range(1, 6)],
+		"description": "A ball that rolls.",
+		"keywords": "kitten toy rolling",
+		"photos": [
+			{"photo": 1, "use": "variant_main", "action": "keep", "remove": ""},
+			{"photo": 2, "use": "variant_main", "action": "clean", "remove": "the Chinese text"},
+			{"photo": 3, "use": "gallery", "action": "keep", "remove": ""},
+		],
+		"needs_review": ["Material not given by the supplier"],
+		"notes": [],
+	}
+	value.update(changes)
+	return value
+
+
+def store_connection():
+	from alaiy_os_connector_amazon_sp_api import connections
+
+	connections.create(STORE, region="EU")
+	frappe.db.set_value("Amazon Connection", STORE, "primary_marketplace", "A21TJRUUN4KGV")
+
+
+def approved_gap():
+	candidate = gated(CAT)
+	candidate.status = "Shown"
+	candidate.new_listing = 1
+	for row in candidate.variants:
+		row.update({"passed": 1, "similar_asin": "B0SIM", "launch_price": 649, "landed_cost": 270.3, "gst_rate": 18})
+	candidate.save(ignore_permissions=True)
+	with (
+		patch("sales_engine.sourcing.approve.nayaglobal.product_detail", return_value=DETAIL),
+		patch("sales_engine.sourcing.approve.price.amazon_fee", return_value=88.0),
+		patch("sales_engine.sourcing.approve.frappe.enqueue"),
+	):
+		approve.approve(candidate.name, ["31", "32"], {}, 1, 1)
+	return frappe.get_doc("Sourcing Candidate", candidate.name)
+
+
+class TestListingDraft(IntegrationTestCase):
+	def setUp(self):
+		frappe.db.savepoint("before_test")
+		self.no_commit = no_commit()
+		self.no_commit.start()
+		set_up_store()
+		store_connection()
+		self.candidate = approved_gap()
+		self.write = patch("sales_engine.listing.copy.write", return_value=(reply(), []))
+		self.edit = patch("sales_engine.listing.images.edit", side_effect=lambda url, instruction, name: f"/files/e-{name}")
+		self.check = patch("sales_engine.listing.images.check", return_value=(True, ""))
+		self.read = patch("sales_engine.sourcing.amazon.read_items", return_value=[{"asin": "B0SIM", "productTypes": [{"productType": "PET_TOY"}]}])
+		self.suggest = patch("alaiy_os_connector_amazon_sp_api.spapi.product_types.suggest_product_types", return_value=[{"product_type": "TOY_BALL"}])
+		self.live = patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_asin", side_effect=AssertionError("live"))
+		self.mocks = {name: p.start() for name, p in [("write", self.write), ("edit", self.edit), ("check", self.check), ("read", self.read), ("suggest", self.suggest), ("live", self.live)]}
+
+	def tearDown(self):
+		for p in (self.write, self.edit, self.check, self.read, self.suggest, self.live):
+			p.stop()
+		self.no_commit.stop()
+		frappe.db.rollback(save_point="before_test")
+		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
+
+	def rows(self):
+		return {row.variant_id: frappe.get_doc("Amazon Product Listing", row.item) for row in self.candidate.variants if row.kept}
+
+	def test_one_incomplete_row_per_kept_variant(self):
+		skus = draft.draft(self.candidate)
+		self.assertEqual(len(skus), 2)
+		variants = {row.variant_id: row for row in self.candidate.variants}
+		for variant_id, row in self.rows().items():
+			self.assertEqual((row.listing_status, row.connection), ("incomplete", STORE))
+			self.assertEqual((row.price, row.quantity), (variants[variant_id].launch_price, variants[variant_id].listed_qty))
+			self.assertEqual(row.product, variants[variant_id].item)
+			self.assertEqual(len(row.bullet_points), 5)
+			self.assertEqual([k.keyword for k in row.keywords], ["kitten toy rolling"])
+		self.assertEqual(self.rows()["31"].title, "Cat Ball Red")
+		self.assertEqual(self.rows()["32"].quantity, 7)
+		self.assertIn("Material not given by the supplier", self.rows()["31"].review_notes)
+
+	def test_each_variant_leads_with_its_own_photo(self):
+		draft.draft(self.candidate)
+		rows = self.rows()
+		self.assertEqual((rows["31"].images[0].original_url, rows["31"].images[0].is_main), (RED, 1))
+		self.assertEqual(rows["32"].images[0].original_url, BLUE)
+		edits = {call.args[0]: call.args[1] for call in self.mocks["edit"].call_args_list}
+		self.assertIn(images.WHITE, edits[RED])
+		self.assertIn(images.WHITE, edits[BLUE])
+		self.assertIn("Remove: the Chinese text", edits[BLUE])
+		self.assertNotIn("Remove", edits[RED])
+
+	def test_keep_gallery_photo_is_not_edited(self):
+		draft.draft(self.candidate)
+		self.assertNotIn(SHARED, [call.args[0] for call in self.mocks["edit"].call_args_list])
+		gallery = self.rows()["31"].images[1]
+		self.assertEqual((gallery.image_url, gallery.is_main), (SHARED, 0))
+		self.assertFalse(gallery.original_url)
+
+	def test_failed_edit_drops_photo_and_notes_it(self):
+		self.mocks["write"].return_value = (reply(photos=[
+			{"photo": 1, "use": "variant_main", "action": "keep", "remove": ""},
+			{"photo": 2, "use": "variant_main", "action": "keep", "remove": ""},
+			{"photo": 3, "use": "gallery", "action": "clean", "remove": "the watermark"},
+		]), [])
+
+		def edit(url, instruction, name):
+			if url == SHARED:
+				raise ValueError("image edit failed: no image")
+			return f"/files/e-{name}"
+
+		self.mocks["edit"].side_effect = edit
+		draft.draft(self.candidate)
+		for row in self.rows().values():
+			self.assertEqual(len(row.images), 1)
+			self.assertIn("Photo 3 dropped: image edit failed: no image", row.review_notes)
+
+	def test_failed_check_drops_photo(self):
+		self.mocks["check"].side_effect = lambda original, edited, asked: (False, "handle colour changed") if original == BLUE else (True, "")
+		draft.draft(self.candidate)
+		rows = self.rows()
+		self.assertEqual([im.original_url for im in rows["32"].images], [None])
+		self.assertEqual((rows["32"].images[0].image_url, rows["32"].images[0].is_main), (SHARED, 0))
+		self.assertIn("Photo 2 dropped: handle colour changed", rows["32"].review_notes)
+		self.assertIn("Variant 32 has no main photo", rows["32"].review_notes)
+
+	def test_brand_on_product_marks_every_row_not_listable(self):
+		self.mocks["write"].return_value = (reply(photos=[
+			{"photo": 1, "use": "variant_main", "action": "keep", "remove": ""},
+			{"photo": 2, "use": "variant_main", "action": "keep", "remove": ""},
+			{"photo": 3, "use": "gallery", "action": "brand_on_product", "remove": ""},
+		]), [])
+		draft.draft(self.candidate)
+		for row in self.rows().values():
+			self.assertEqual(row.not_listable, 1)
+			self.assertEqual(row.review_notes.splitlines()[0], "Not listable: another brand on the product (photo 3)")
+		self.assertNotIn(SHARED, [call.args[0] for call in self.mocks["edit"].call_args_list])
+
+	def test_product_type_from_similar_asin(self):
+		draft.draft(self.candidate)
+		row = self.rows()["31"]
+		self.assertEqual(row.product_type, "PET_TOY")
+		self.assertIn("Product type from similar ASIN B0SIM", row.review_notes)
+		self.mocks["suggest"].assert_not_called()
+
+	def test_product_type_suggested_without_a_similar_asin(self):
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name}, "similar_asin", None)
+		self.candidate.reload()
+		draft.draft(self.candidate)
+		row = self.rows()["31"]
+		self.assertEqual(row.product_type, "TOY_BALL")
+		self.assertIn("Product type suggested by Amazon from the title", row.review_notes)
+
+	def test_copy_problems_go_into_review_notes(self):
+		self.mocks["write"].return_value = (reply(bullets=["ONE - x"] * 4), ["There must be exactly 5 bullets."])
+		draft.draft(self.candidate)
+		row = self.rows()["31"]
+		self.assertIn("There must be exactly 5 bullets.", row.review_notes)
+		self.assertEqual(len(row.bullet_points), 4)
+
+	def test_redraft_updates_rows_in_place(self):
+		draft.draft(self.candidate)
+		self.mocks["write"].return_value = (reply(title_per_variant={"31": "Round Cat Ball Red", "32": "Round Cat Ball Blue"}), [])
+		draft.draft(self.candidate)
+		self.assertEqual(frappe.db.count("Amazon Product Listing", {"connection": STORE, "listing_status": "incomplete"}), 2)
+		row = self.rows()["31"]
+		self.assertEqual(row.title, "Round Cat Ball Red")
+		self.assertEqual(len(row.images), 2)
+		self.assertEqual(len(row.bullet_points), 5)
+
+	def test_redraft_picks_up_the_brand(self):
+		draft.draft(self.candidate)
+		set_single("Sales Engine Settings", {"listing_brand": "Naya"})
+		draft.draft(self.candidate)
+		self.assertEqual(self.rows()["31"].brand, "Naya")
+		self.assertEqual(self.mocks["write"].call_args.args[0]["brand"], "Naya")
+
+	def test_single_photo_product(self):
+		frappe.db.delete("Supplier Product Image", {"parent": ("in", [row.supplier_product for row in self.candidate.variants]), "idx": (">", 1)})
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, "kept", 0)
+		self.candidate.reload()
+		self.mocks["write"].return_value = (reply(title_per_variant={"31": "Cat Ball Red"}, photos=[{"photo": 1, "use": "variant_main", "action": "clean", "remove": "the logo"}]), [])
+		skus = draft.draft(self.candidate)
+		self.assertEqual(len(skus), 1)
+		self.assertEqual(len(self.mocks["write"].call_args.args[1]), 1)
+		row = frappe.get_doc("Amazon Product Listing", skus[0])
+		self.assertEqual([(im.original_url, im.is_main) for im in row.images], [(RED, 1)])
+
+	def test_run_marks_failed_with_the_error(self):
+		self.mocks["write"].side_effect = NotSet("not set: listing_model")
+		draft.run(self.candidate.name)
+		status, error = frappe.db.get_value("Sourcing Candidate", self.candidate.name, ["listing_status", "listing_error"])
+		self.assertEqual(status, "Failed")
+		self.assertIn("listing_model", error)
+
+	def test_run_marks_drafted(self):
+		draft.run(self.candidate.name)
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafted")
+
+	def test_missing_setting_stops_the_draft(self):
+		set_single("Sales Engine Settings", {"image_model": None})
+		self.assertRaisesRegex(NotSet, "image_model", draft.draft, self.candidate)
