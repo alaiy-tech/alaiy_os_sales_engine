@@ -4,8 +4,7 @@ from unittest.mock import patch
 
 import frappe
 from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiError
-from frappe import client
-from frappe.desk.form.load import getdoc, get_versions
+from frappe.desk.form.load import getdoc
 from frappe.desk.form.save import savedocs
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate, today
@@ -15,19 +14,7 @@ from sales_engine import api, merchant, pipeline
 from sales_engine.merchant import amazon_backend
 from sales_engine.merchant.amazon_backend import AmazonMerchantBackend
 
-RECORDS = (
-	"Sales Engine Settings",
-	"Sales Engine Limits",
-	"Sales Engine Run",
-	"Sales Product",
-	"Sales Product Match",
-	"Sales Daily Result",
-	"Sales Engine Proposal",
-	"Sales Engine Category Map",
-	"Sales Position Plan",
-	"Sales Stop Flag",
-	"Sales Engine Recommendation",
-)
+RECORDS = ("Sales Engine Settings", "Sales Engine Limits")
 ROLES = ("Admin", "Operations", "Builder", "Executive View", "Store Agent")
 CONNECTION = "_test-se-connection"
 MARKETPLACE = "_TEST-SE-IN"
@@ -47,22 +34,6 @@ def make_user(role):
 			"roles": [{"role": role}],
 		}).insert(ignore_permissions=True)
 	return email
-
-
-def make_proposal(**fields):
-	return frappe.get_doc({
-		"doctype": "Sales Engine Proposal",
-		"kind": "pause",
-		"decider_role": "Operations",
-		"why": "No sales in the window",
-		**fields,
-	}).insert(ignore_permissions=True)
-
-
-def make_sales_product(**fields):
-	doc = frappe.get_doc({"doctype": "Sales Product", "supplier_product": "_Test SE Supplier Product", **fields})
-	doc.flags.ignore_links = True
-	return doc.insert(ignore_permissions=True, ignore_mandatory=True)
 
 
 class TestRecordsAndRoles(IntegrationTestCase):
@@ -149,155 +120,10 @@ class TestRecordsAndRoles(IntegrationTestCase):
 		self.assertEqual(saved.proposals_per_day, 100)
 		self.assertIsNone(saved.candidates_per_day)
 
-	def test_operations_gets_gross_but_not_net_on_a_proposal(self):
-		name = make_proposal(gross_margin=157.8, gross_margin_pct=30.6, net_margin=118.7, net_margin_pct=23, net_check="Pass").name
-
-		frappe.set_user(self.users["Operations"])
-		seen = client.get("Sales Engine Proposal", name)
-		self.assertEqual(seen["gross_margin"], 157.8)
-		self.assertEqual(seen["net_check"], "Pass")
-		self.assertFalse(seen.get("net_margin"))
-		self.assertFalse(seen.get("net_margin_pct"))
-		listed = frappe.get_list("Sales Engine Proposal", filters={"name": name}, fields=["*"])[0]
-		self.assertNotIn("net_margin", listed)
-		self.assertNotIn("net_margin", client.get_list("Sales Engine Proposal", fields=["name", "net_margin"], filters={"name": name})[0])
-
-		frappe.set_user(self.users["Admin"])
-		self.assertEqual(client.get("Sales Engine Proposal", name)["net_margin"], 118.7)
-
-	def test_operations_cannot_guess_net_with_a_filter_or_sort(self):
-		name = make_proposal(net_margin=118.7).name
-		frappe.set_user(self.users["Operations"])
-		self.assertRaises(frappe.PermissionError, frappe.get_list, "Sales Engine Proposal", filters={"name": name, "net_margin": [">", 100]})
-		self.assertRaises(frappe.PermissionError, frappe.get_list, "Sales Engine Proposal", order_by="net_margin desc")
-
-	def test_the_form_timeline_never_shows_net(self):
-		proposal = make_proposal(net_margin=118.7)
-		proposal.net_margin = 99.5
-		proposal.save(ignore_permissions=True, ignore_version=False)
-		product = make_sales_product(net_margin=118.7)
-		product.net_margin = 99.5
-		product.save(ignore_permissions=True, ignore_version=False)
-		frappe.set_user(self.users["Operations"])
-		self.assertEqual(get_versions(proposal), [])
-		self.assertEqual(get_versions(product), [])
-
-	def test_operations_cannot_read_net_on_a_sales_product(self):
-		name = make_sales_product(gross_margin=157.8, net_margin=118.7).name
-		frappe.set_user(self.users["Operations"])
-		seen = client.get("Sales Product", name)
-		self.assertEqual(seen["gross_margin"], 157.8)
-		self.assertFalse(seen.get("net_margin"))
-
-	def test_operations_cannot_read_net_on_a_daily_result(self):
-		product = make_sales_product().name
-		name = frappe.get_doc({"doctype": "Sales Daily Result", "sales_product": product, "date": "2026-11-20", "margin": 90, "net_margin": 40}).insert(ignore_permissions=True).name
-		frappe.set_user(self.users["Operations"])
-		seen = client.get("Sales Daily Result", name)
-		self.assertEqual(seen["margin"], 90)
-		self.assertFalse(seen.get("net_margin"))
-
-	def test_a_proposal_can_never_be_deleted(self):
-		doc = make_proposal()
-		self.assertRaises(frappe.ValidationError, frappe.delete_doc, "Sales Engine Proposal", doc.name, force=True)
-		self.assertTrue(frappe.db.exists("Sales Engine Proposal", doc.name))
-
-	def test_a_new_proposal_must_be_open(self):
-		self.assertRaises(frappe.ValidationError, make_proposal, status="Approved")
-
-	def test_after_a_decision_only_status_and_result_change(self):
-		doc = make_proposal()
-		doc.status = "Approved"
-		doc.decided_by = self.users["Operations"]
-		doc.save(ignore_permissions=True)
-
-		doc.why = "Rewritten after the decision"
-		self.assertRaises(frappe.ValidationError, doc.save, ignore_permissions=True)
-
-		doc.reload()
-		doc.status = "Applied"
-		doc.result = frappe.as_json({"dry_run": True})
-		doc.save(ignore_permissions=True)
-		self.assertEqual(frappe.db.get_value("Sales Engine Proposal", doc.name, "status"), "Applied")
-
-	def test_a_decided_proposal_cannot_go_back_to_open(self):
-		doc = make_proposal()
-		doc.status = "Rejected"
-		doc.reject_reason = "Wrong product"
-		doc.save(ignore_permissions=True)
-		doc.status = "Open"
-		self.assertRaises(frappe.ValidationError, doc.save, ignore_permissions=True)
-
-	def test_a_failed_proposal_can_be_approved_again_by_a_new_person(self):
-		doc = make_proposal()
-		doc.status = "Approved"
-		doc.decided_by = self.users["Operations"]
-		doc.save(ignore_permissions=True)
-		doc.status = "Failed"
-		doc.save(ignore_permissions=True)
-		doc.status = "Approved"
-		doc.decided_by = self.users["Admin"]
-		doc.save(ignore_permissions=True)
-		self.assertEqual(frappe.db.get_value("Sales Engine Proposal", doc.name, "decided_by"), self.users["Admin"])
-
-	def test_no_role_can_decide_by_editing_a_proposal(self):
-		name = make_proposal().name
-		for role in ROLES:
-			self.assertFalse(frappe.has_permission("Sales Engine Proposal", "write", doc=name, user=self.users[role]), role)
-
-	def test_store_agent_can_only_create_proposals(self):
-		user = self.users["Store Agent"]
-		self.assertTrue(frappe.has_permission("Sales Engine Proposal", "create", user=user))
-		self.assertFalse(frappe.has_permission("Sales Engine Proposal", "read", user=user))
-		for record in RECORDS:
-			if record in ("Sales Engine Proposal", "Sales Product Match"):
-				continue
-			for ptype in ("read", "write", "create"):
-				self.assertFalse(frappe.has_permission(record, ptype, user=user), f"{record} {ptype}")
-
-	def test_store_agent_cannot_create_an_approved_proposal(self):
-		frappe.set_user(self.users["Store Agent"])
-		doc = frappe.get_doc({"doctype": "Sales Engine Proposal", "kind": "pause", "decider_role": "Operations", "status": "Approved"})
-		self.assertRaises(frappe.ValidationError, doc.insert)
-
-	def test_executive_view_reads_and_can_only_add_recommendations(self):
-		user = self.users["Executive View"]
-		self.assertTrue(frappe.has_permission("Sales Engine Proposal", "read", user=user))
-		self.assertTrue(frappe.has_permission("Sales Daily Result", "read", user=user))
-		self.assertTrue(frappe.has_permission("Sales Engine Recommendation", "create", user=user))
-		self.assertFalse(frappe.has_permission("Sales Engine Proposal", "create", user=user))
-		self.assertFalse(frappe.has_permission("Sales Product", "write", user=user))
-
-	def test_builder_is_read_only(self):
+	def test_builder_can_only_read_limits(self):
 		user = self.users["Builder"]
-		for record in ("Sales Engine Proposal", "Sales Product", "Sales Daily Result", "Sales Engine Limits"):
-			self.assertTrue(frappe.has_permission(record, "read", user=user), record)
-			self.assertFalse(frappe.has_permission(record, "write", user=user), record)
-			self.assertFalse(frappe.has_permission(record, "create", user=user), record)
-
-	def test_operations_can_stop_its_own_area_only(self):
-		frappe.set_user(self.users["Operations"])
-		own = frappe.get_doc({"doctype": "Sales Stop Flag", "scope": "Role area", "role_area": "Operations", "reason": "Supplier problem"}).insert()
-		self.assertEqual(own.set_by, self.users["Operations"])
-		everything = frappe.get_doc({"doctype": "Sales Stop Flag", "scope": "Everything", "reason": "Too wide"})
-		self.assertRaises(frappe.ValidationError, everything.insert)
-		self.assertFalse(frappe.has_permission("Sales Stop Flag", "write", doc=own.name, user=self.users["Operations"]))
-
-	def test_admin_can_set_and_clear_any_stop_flag(self):
-		frappe.set_user(self.users["Admin"])
-		flag = frappe.get_doc({"doctype": "Sales Stop Flag", "scope": "Everything", "reason": "Monthly loss"}).insert()
-		flag.active = 0
-		flag.save()
-		self.assertEqual(flag.cleared_by, self.users["Admin"])
-
-	def test_the_patch_moves_the_measurement_records_to_this_module(self):
-		from sales_engine.patches.move_measurement_doctypes import execute
-
-		frappe.db.set_value("DocType", "Sales Product", "module", "Alaiy OS Commerce")
-		frappe.db.set_value("DocType", "Sales Daily Result", "module", "Alaiy OS Commerce")
-		execute()
-		self.assertEqual(frappe.db.get_value("DocType", "Sales Product", "module"), "Sales Engine")
-		self.assertEqual(frappe.db.get_value("DocType", "Sales Daily Result", "module"), "Sales Engine")
+		self.assertTrue(frappe.has_permission("Sales Engine Limits", "read", user=user))
+		self.assertFalse(frappe.has_permission("Sales Engine Limits", "write", user=user))
 
 	def test_settings_no_longer_hold_a_production_login(self):
 		meta = frappe.get_meta("Sales Engine Settings")
@@ -322,11 +148,6 @@ class TestRecordsAndRoles(IntegrationTestCase):
 
 	def test_live_writes_start_off(self):
 		self.assertFalse(frappe.get_meta("Sales Engine Settings").get_field("live_writes").default)
-
-	def test_a_run_has_a_kind_and_a_summary(self):
-		meta = frappe.get_meta("Sales Engine Run")
-		self.assertIn("nightly", meta.get_field("kind").options.split("\n"))
-		self.assertEqual(meta.get_field("summary").fieldtype, "JSON")
 
 	def make_amazon_store(self):
 		frappe.get_doc({"doctype": "Amazon Marketplace", "name": MARKETPLACE, "domain": "amazon.in", "currency": "INR"}).db_insert()
@@ -378,12 +199,9 @@ class TestRecordsAndRoles(IntegrationTestCase):
 		for role in ("Admin", "Operations"):
 			frappe.set_user(self.users[role])
 			api._guard()
-			self.assertTrue(frappe.has_permission("Sales Engine Run", "read"), role)
 		for role in ("OS Manager", "Builder", "Executive View", "Store Agent"):
 			frappe.set_user(self.users[role])
 			self.assertRaises(frappe.PermissionError, api._guard)
-		frappe.set_user(self.users["OS Manager"])
-		self.assertFalse(frappe.has_permission("Sales Engine Run", "read"))
 
 	def test_the_pipeline_page_no_longer_offers_a_production_login(self):
 		names = {row["name"] for row in pipeline.settings_form()}

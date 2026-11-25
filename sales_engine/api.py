@@ -57,7 +57,6 @@ def _run(message: str, session_id: str | None, skill: str | None) -> dict[str, A
 		)
 	)
 	merchant.save_session(sid, history, state)
-	_log_run(sid, skill, message, agent.config.model, result)
 	return {
 		"session_id": sid,
 		"skill": skill,
@@ -68,30 +67,6 @@ def _run(message: str, session_id: str | None, skill: str | None) -> dict[str, A
 		"stop_reason": result.stop_reason,
 		"elapsed_ms": result.elapsed_ms,
 	}
-
-
-def _log_run(session_id: str, skill: str | None, message: str, model: str, result: Any) -> None:
-	"""One Sales Engine Run row per turn, for the pipeline page."""
-	frappe.get_doc({
-		"doctype": "Sales Engine Run",
-		"kind": "chat",
-		"skill": skill,
-		"operator": frappe.session.user,
-		"session_id": session_id,
-		"model": model,
-		"message": message,
-		"reply": result.reply,
-		"tool_calls": frappe.as_json([
-			{"tool": e["data"]["tool"], "status": e["data"]["status"], "reason": e["data"].get("reason")}
-			for e in result.events if e["type"] == "tool_result"
-		]),
-		"components": frappe.as_json([e["data"]["component"] for e in result.events if e["type"] == "ui"]),
-		"stop_reason": result.stop_reason,
-		"input_tokens": result.usage.get("input_tokens"),
-		"cache_read_tokens": result.usage.get("cache_read_input_tokens"),
-		"output_tokens": result.usage.get("output_tokens"),
-		"elapsed_ms": result.elapsed_ms,
-	}).insert(ignore_permissions=True)
 
 
 # -- one endpoint per skill ----------------------------------------------------------
