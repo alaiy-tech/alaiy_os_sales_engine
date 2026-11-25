@@ -74,9 +74,9 @@ class AmazonMerchantBackend(MerchantBackend):
 		self._config = config
 		self._today = frappe.utils.getdate()
 		doc = frappe.get_cached_doc("Sales Engine Settings")
-		if not doc.amazon_connection:
-			frappe.throw("not set: amazon_connection")
-		self._conn = doc.amazon_connection
+		if not doc.store_connection:
+			frappe.throw("not set: store_connection")
+		self._conn = doc.store_connection
 		# SP-API: GET /sellers/v1/marketplaceParticipations (Sellers API) returns the
 		# connection's marketplaces with countryCode, domainName and defaultCurrencyCode.
 		marketplace = frappe.get_doc("Amazon Marketplace", frappe.get_doc("Amazon Connection", self._conn).primary_marketplace)

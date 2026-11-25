@@ -75,7 +75,7 @@ DOC_FIELDS = {
 	"anthropic_api_key": {"node": "agent", "type": "secret", "label": "Anthropic API key"},
 	"refusal_fallback": {"node": "agent", "type": "boolean", "label": "Retry a safety refusal on another model"},
 	"reply_instructions": {"node": "presentation", "type": "text", "label": "Reply instructions"},
-	"amazon_connection": {"node": "data", "type": "string", "label": "Amazon connection"},
+	"store_connection": {"node": "data", "type": "string", "label": "Store connection"},
 }
 
 AGENT_FIELD_NODES = {
@@ -111,7 +111,7 @@ HELP = {
 	"stage_shows_preview": "Staging a change shows its preview card on its own.",
 	"reply_instructions": "How the agent writes replies: length, Markdown, tables, links. Replaces the reference rules (a sentence or two of plain prose, no tables). Empty keeps those.",
 	"refusal_fallback": "Anthropic's server-side fallback (beta) when the model declines a request.",
-	"amazon_connection": "The Amazon Connection on this site to read, e.g. retailer-my-store.",
+	"store_connection": "The Amazon Connection on this site to read, e.g. retailer-my-store.",
 }
 
 
@@ -158,7 +158,6 @@ def settings_form() -> list[dict[str, Any]]:
 
 def save_settings(values: dict[str, Any]) -> None:
 	doc = frappe.get_single("Sales Engine Settings")
-	saved = frappe.parse_json(doc.agent_config or "{}")
 	agent_names = {n for names in AGENT_FIELD_NODES.values() for n in names}
 	for name, value in values.items():
 		if name in DOC_FIELDS:
@@ -170,14 +169,17 @@ def save_settings(values: dict[str, Any]) -> None:
 			else:
 				doc.set(name, (value or "").strip() or None)
 		elif name in agent_names:
-			saved[name] = value
+			if isinstance(value, list):
+				value = "\n".join(value)
+			elif isinstance(value, bool):
+				value = 1 if value else 0
+			doc.set(name, value)
 		else:
 			frappe.throw(f"Unknown setting {name!r}")
 	try:
-		MerchantAgentConfig(**{**saved, **merchant.UNSUPPORTED})
+		merchant.build_config(doc)
 	except Exception as error:
 		frappe.throw(str(error), title="Those settings don't validate")
-	doc.agent_config = frappe.as_json(saved, indent=1)
 	doc.save()
 	frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
 
@@ -199,13 +201,7 @@ def tool_node(tool: str) -> str:
 
 def snapshot(limit: int = 200) -> dict[str, Any]:
 	"""The graph, each node's numbers over the last ``limit`` turns, and the latest runs."""
-	runs = frappe.get_all(
-		"Sales Engine Run",
-		fields=["name", "creation", "operator", "skill", "message", "model", "tool_calls", "components",
-				"input_tokens", "cache_read_tokens", "output_tokens", "elapsed_ms", "stop_reason"],
-		order_by="creation desc",
-		limit=limit,
-	)
+	runs = []
 	calls: Counter[str] = Counter()
 	blocked: Counter[str] = Counter()
 	errors: Counter[str] = Counter()

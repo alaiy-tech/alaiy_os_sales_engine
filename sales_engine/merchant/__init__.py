@@ -17,16 +17,28 @@ UNSUPPORTED = {"enable_memory": False, "enable_analysis": False, "enable_web_sea
 # What Amazon has no system for; switched off so its tools disappear. Campaigns live in
 # the Amazon Ads API, not SP-API.
 AMAZON_UNSUPPORTED = {"enable_campaigns": False}
+# Left empty, these mean no thinking, the main model for analysis, and facts kept forever.
+# Any other empty field keeps the vendor default.
+NULLABLE = {"thinking_effort", "analysis_model", "memory_retention_days"}
 
 
 def settings():
 	return frappe.get_cached_doc(SETTINGS)
 
 
-def build_config() -> MerchantAgentConfig:
-	"""The agent's config, exactly as saved on the pipeline page."""
-	saved = frappe.parse_json(settings().agent_config or "{}")
-	return MerchantAgentConfig(**{**saved, **UNSUPPORTED, **AMAZON_UNSUPPORTED})
+def build_config(doc=None) -> MerchantAgentConfig:
+	doc = doc or settings()
+	values = {}
+	for name, field in MerchantAgentConfig.model_fields.items():
+		value = doc.get(name)
+		if isinstance(field.default, tuple) and value:
+			value = tuple(line.strip() for line in value.splitlines() if line.strip())
+		if value in (None, "", ()):
+			if name in NULLABLE:
+				values[name] = None
+			continue
+		values[name] = value
+	return MerchantAgentConfig(**{**values, **UNSUPPORTED, **AMAZON_UNSUPPORTED})
 
 
 def build_backend(config: MerchantAgentConfig):
@@ -116,3 +128,7 @@ def take_app_events(session_id: str) -> list[str]:
 	events = frappe.cache.get_value(_key(session_id) + ":events") or []
 	frappe.cache.delete_value(_key(session_id) + ":events")
 	return events
+
+
+if __name__ == "__main__":
+	print(settings())

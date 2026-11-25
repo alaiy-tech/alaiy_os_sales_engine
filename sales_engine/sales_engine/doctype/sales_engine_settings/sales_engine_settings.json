@@ -10,11 +10,89 @@
   "agent_section",
   "reply_instructions",
   "agent_config",
-  "amazon_section",
-  "amazon_connection",
-  "nayaglobal_supplier",
+  "brand_name",
+  "assistant_name",
+  "column_break_agent_config",
+  "brand_voice",
+  "agent_models_section",
+  "model",
+  "thinking_effort",
+  "column_break_agent_models",
+  "memory_model",
+  "agent_budgets_section",
+  "max_tokens",
+  "max_tool_iterations",
+  "column_break_agent_budgets",
+  "request_timeout_s",
+  "agent_latency_section",
+  "eager_tool_dispatch",
+  "rolling_conversation_cache",
+  "column_break_agent_latency",
+  "eager_partial_frames",
+  "close_on_presentation",
+  "agent_capabilities_section",
+  "enable_listing_edits",
+  "enable_inventory",
+  "enable_pricing",
+  "column_break_agent_capabilities",
+  "enable_campaigns",
+  "enable_memory",
+  "enable_analysis",
+  "enable_web_search",
+  "agent_memory_section",
+  "memory_tier_one_cap",
+  "memory_retention_days",
+  "column_break_agent_memory",
+  "memory_blocked_patterns",
+  "agent_caps_section",
+  "max_context_chars",
+  "max_search_results",
+  "column_break_agent_caps",
+  "max_fenced_chars",
+  "compact_history_above_tokens",
+  "agent_analysis_section",
+  "analysis_model",
+  "analysis_use_code_execution",
+  "analysis_sql_only",
+  "max_analysis_iterations",
+  "analysis_max_tokens",
+  "column_break_agent_analysis",
+  "analysis_timeout_s",
+  "analysis_query_timeout_s",
+  "max_delegate_calls_per_turn",
+  "max_analysis_rows",
+  "max_analysis_table_chars",
+  "agent_guardrails_section",
+  "max_items_per_change",
+  "max_price_delta_pct",
+  "max_promotion_discount_pct",
+  "max_restock_quantity",
+  "max_campaign_budget",
+  "max_listing_field_chars",
+  "column_break_agent_guardrails",
+  "protected_fields",
+  "price_bearing_fields",
+  "listing_update_blocked_fields",
+  "agent_approval_section",
+  "require_host_approval",
+  "stage_shows_preview",
+  "column_break_agent_approval",
+  "approval_surface",
+  "agent_gates_section",
+  "metrics_grounding_gate",
+  "metrics_intent_terms",
+  "metrics_intent_cues",
+  "queue_grounding_gate",
+  "apply_intent_phrases",
+  "column_break_agent_gates",
+  "staging_followthrough_gate",
+  "change_intent_terms",
+  "change_intent_cues",
+  "store_section",
+  "store_connection",
+  "supplier_connection",
   "column_break_store",
-  "globali_warehouse",
+  "warehouse_connection",
   "run_section",
   "enabled",
   "nightly_run",
@@ -31,7 +109,21 @@
   "stock_threshold",
   "column_break_commerce",
   "min_margin_amount",
-  "min_margin_percent"
+  "min_margin_percent",
+  "section_sourcing",
+  "buyer_api_url",
+  "buyer_api_key",
+  "destination_country",
+  "run_hour",
+  "run_timeout_s",
+  "products_per_category",
+  "shown_per_night",
+  "column_sourcing",
+  "match_results",
+  "match_model",
+  "match_max_tokens",
+  "match_max_images",
+  "card_fields"
  ],
  "fields": [
   {
@@ -64,25 +156,523 @@
   },
   {
    "fieldname": "agent_config",
-   "fieldtype": "JSON",
-   "label": "Agent config",
-   "description": "Every MerchantAgentConfig value. Edit it on /sales-engine-pipeline."
+   "fieldtype": "Section Break",
+   "label": "Agent config"
   },
   {
-   "fieldname": "amazon_section",
+   "fieldname": "brand_name",
+   "fieldtype": "Data",
+   "label": "Brand name",
+   "default": "the store",
+   "description": "The store's name in the agent's prompt."
+  },
+  {
+   "fieldname": "assistant_name",
+   "fieldtype": "Data",
+   "label": "Assistant name",
+   "default": "the merchant assistant",
+   "description": "What the agent calls itself."
+  },
+  {
+   "fieldname": "column_break_agent_config",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "brand_voice",
+   "fieldtype": "Small Text",
+   "label": "Brand voice",
+   "default": "plain and specific, numbers first",
+   "description": "Always in the system prompt, whatever skill is loaded."
+  },
+  {
+   "fieldname": "agent_models_section",
+   "fieldtype": "Section Break",
+   "label": "Agent: models"
+  },
+  {
+   "fieldname": "model",
+   "fieldtype": "Data",
+   "label": "Model",
+   "default": "claude-opus-5",
+   "description": "Anthropic model id for the turn loop."
+  },
+  {
+   "fieldname": "thinking_effort",
+   "fieldtype": "Select",
+   "label": "Thinking effort",
+   "options": "\nlow\nmedium\nhigh\nxhigh\nmax",
+   "default": "low",
+   "description": "Empty turns thinking off."
+  },
+  {
+   "fieldname": "column_break_agent_models",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "memory_model",
+   "fieldtype": "Data",
+   "label": "Memory model",
+   "default": "claude-haiku-4-5-20251001",
+   "description": "Model for post-turn memory extraction."
+  },
+  {
+   "fieldname": "agent_budgets_section",
+   "fieldtype": "Section Break",
+   "label": "Agent: budgets"
+  },
+  {
+   "fieldname": "max_tokens",
+   "fieldtype": "Int",
+   "label": "Max tokens",
+   "default": "2048",
+   "description": "Cap on each model reply, thinking included."
+  },
+  {
+   "fieldname": "max_tool_iterations",
+   "fieldtype": "Int",
+   "label": "Max tool iterations",
+   "default": "8",
+   "description": "Model calls per turn before it must answer in text."
+  },
+  {
+   "fieldname": "column_break_agent_budgets",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "request_timeout_s",
+   "fieldtype": "Float",
+   "label": "Request timeout (seconds)",
+   "default": "120.0",
+   "description": "Timeout for each model request."
+  },
+  {
+   "fieldname": "agent_latency_section",
+   "fieldtype": "Section Break",
+   "label": "Agent: latency"
+  },
+  {
+   "fieldname": "eager_tool_dispatch",
+   "fieldtype": "Check",
+   "label": "Eager tool dispatch",
+   "default": "1",
+   "description": "Start a tool as soon as its call is complete, while the model is still writing."
+  },
+  {
+   "fieldname": "rolling_conversation_cache",
+   "fieldtype": "Check",
+   "label": "Rolling conversation cache",
+   "default": "1",
+   "description": "Read earlier rounds of the conversation from the prompt cache."
+  },
+  {
+   "fieldname": "column_break_agent_latency",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "eager_partial_frames",
+   "fieldtype": "Check",
+   "label": "Eager partial frames",
+   "default": "0",
+   "description": "Send a UI update on every visible payload change."
+  },
+  {
+   "fieldname": "close_on_presentation",
+   "fieldtype": "Check",
+   "label": "Close on presentation",
+   "default": "1",
+   "description": "End the turn when the suggestion buttons are shown, without another model call."
+  },
+  {
+   "fieldname": "agent_capabilities_section",
+   "fieldtype": "Section Break",
+   "label": "Agent: capabilities",
+   "description": "Turning a system off removes its tools."
+  },
+  {
+   "fieldname": "enable_listing_edits",
+   "fieldtype": "Check",
+   "label": "Listing edits",
+   "default": "1",
+   "description": "Off removes the listing stage tool."
+  },
+  {
+   "fieldname": "enable_inventory",
+   "fieldtype": "Check",
+   "label": "Inventory",
+   "default": "1",
+   "description": "Off removes the inventory, order issue and restock tools."
+  },
+  {
+   "fieldname": "enable_pricing",
+   "fieldtype": "Check",
+   "label": "Pricing",
+   "default": "1",
+   "description": "Off removes the pricing and promotion tools."
+  },
+  {
+   "fieldname": "column_break_agent_capabilities",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_campaigns",
+   "fieldtype": "Check",
+   "label": "Campaigns",
+   "default": "0",
+   "read_only": 1,
+   "description": "Always off: campaigns live in the Amazon Ads API, not SP-API."
+  },
+  {
+   "fieldname": "enable_memory",
+   "fieldtype": "Check",
+   "label": "Memory",
+   "default": "0",
+   "read_only": 1,
+   "description": "Always off: the LangChain runtime has no memory store."
+  },
+  {
+   "fieldname": "enable_analysis",
+   "fieldtype": "Check",
+   "label": "Analysis",
+   "default": "0",
+   "read_only": 1,
+   "description": "Always off: the LangChain runtime has no analysis delegate."
+  },
+  {
+   "fieldname": "enable_web_search",
+   "fieldtype": "Check",
+   "label": "Web search",
+   "default": "0",
+   "read_only": 1,
+   "description": "Always off: the LangChain runtime doesn't handle this server tool."
+  },
+  {
+   "fieldname": "agent_memory_section",
+   "fieldtype": "Section Break",
+   "label": "Agent: memory",
+   "description": "No effect while Memory is off."
+  },
+  {
+   "fieldname": "memory_tier_one_cap",
+   "fieldtype": "Int",
+   "label": "Facts injected per request",
+   "default": "8",
+   "description": "Minimum 0."
+  },
+  {
+   "fieldname": "memory_retention_days",
+   "fieldtype": "Int",
+   "label": "Retention (days)",
+   "description": "Empty keeps facts forever. Minimum 1."
+  },
+  {
+   "fieldname": "column_break_agent_memory",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "memory_blocked_patterns",
+   "fieldtype": "Small Text",
+   "label": "Blocked patterns",
+   "description": "Extra regexes memory writes must not match. One per line."
+  },
+  {
+   "fieldname": "agent_caps_section",
+   "fieldtype": "Section Break",
+   "label": "Agent: caps"
+  },
+  {
+   "fieldname": "max_context_chars",
+   "fieldtype": "Int",
+   "label": "Max context characters",
+   "default": "2000",
+   "description": "Backend context per request; replaced by a note when over. Minimum 0."
+  },
+  {
+   "fieldname": "max_search_results",
+   "fieldtype": "Int",
+   "label": "Max search results",
+   "default": "8",
+   "description": "Results per search call. From 1 to 25."
+  },
+  {
+   "fieldname": "column_break_agent_caps",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "max_fenced_chars",
+   "fieldtype": "Int",
+   "label": "Max fenced characters",
+   "default": "12000",
+   "description": "Characters per fenced tool result."
+  },
+  {
+   "fieldname": "compact_history_above_tokens",
+   "fieldtype": "Int",
+   "label": "Compact history above (tokens)",
+   "default": "100000",
+   "description": "Clear the oldest tool results past this prompt size. 0 never clears."
+  },
+  {
+   "fieldname": "agent_analysis_section",
+   "fieldtype": "Section Break",
+   "label": "Agent: analysis",
+   "description": "No effect while Analysis is off."
+  },
+  {
+   "fieldname": "analysis_model",
+   "fieldtype": "Data",
+   "label": "Analysis model",
+   "description": "Empty uses the main model."
+  },
+  {
+   "fieldname": "analysis_use_code_execution",
+   "fieldtype": "Check",
+   "label": "Use code execution",
+   "default": "1",
+   "description": "Hosted code execution; needs the first-party API."
+  },
+  {
+   "fieldname": "analysis_sql_only",
+   "fieldtype": "Check",
+   "label": "SQL only",
+   "default": "1",
+   "description": "Leave per-series read tools off when the backend supports queries."
+  },
+  {
+   "fieldname": "max_analysis_iterations",
+   "fieldtype": "Int",
+   "label": "Max analysis iterations",
+   "default": "8",
+   "description": "Minimum 1."
+  },
+  {
+   "fieldname": "analysis_max_tokens",
+   "fieldtype": "Int",
+   "label": "Analysis max tokens",
+   "default": "4096",
+   "description": "Minimum 256."
+  },
+  {
+   "fieldname": "column_break_agent_analysis",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "analysis_timeout_s",
+   "fieldtype": "Float",
+   "label": "Analysis timeout (seconds)",
+   "default": "120.0",
+   "description": "Must be above 0."
+  },
+  {
+   "fieldname": "analysis_query_timeout_s",
+   "fieldtype": "Float",
+   "label": "Query timeout (seconds)",
+   "default": "10.0",
+   "description": "Must be above 0."
+  },
+  {
+   "fieldname": "max_delegate_calls_per_turn",
+   "fieldtype": "Int",
+   "label": "Max delegate calls per turn",
+   "default": "2",
+   "description": "Minimum 1."
+  },
+  {
+   "fieldname": "max_analysis_rows",
+   "fieldtype": "Int",
+   "label": "Max analysis rows",
+   "default": "200",
+   "description": "Applied to every query result. Minimum 1."
+  },
+  {
+   "fieldname": "max_analysis_table_chars",
+   "fieldtype": "Int",
+   "label": "Max analysis table characters",
+   "default": "8000",
+   "description": "Minimum 500."
+  },
+  {
+   "fieldname": "agent_guardrails_section",
+   "fieldtype": "Section Break",
+   "label": "Agent: guardrails",
+   "description": "Checked when a change is staged and again before it is applied."
+  },
+  {
+   "fieldname": "max_items_per_change",
+   "fieldtype": "Int",
+   "label": "Max items per change",
+   "default": "25",
+   "description": "Lines the operator approves; a family promotion counts each variant. Minimum 1."
+  },
+  {
+   "fieldname": "max_price_delta_pct",
+   "fieldtype": "Float",
+   "label": "Max price change %",
+   "default": "20.0",
+   "description": "Largest permanent price move in one change. Must be above 0."
+  },
+  {
+   "fieldname": "max_promotion_discount_pct",
+   "fieldtype": "Float",
+   "label": "Max promotion discount %",
+   "default": "50.0",
+   "description": "Deepest promotion. Above 0, up to 90."
+  },
+  {
+   "fieldname": "max_restock_quantity",
+   "fieldtype": "Int",
+   "label": "Max restock quantity",
+   "default": "500",
+   "description": "Minimum 1."
+  },
+  {
+   "fieldname": "max_campaign_budget",
+   "fieldtype": "Float",
+   "label": "Max campaign budget",
+   "default": "10000.0",
+   "description": "Must be above 0."
+  },
+  {
+   "fieldname": "max_listing_field_chars",
+   "fieldtype": "Int",
+   "label": "Max listing field characters",
+   "default": "2000",
+   "description": "Minimum 200."
+  },
+  {
+   "fieldname": "column_break_agent_guardrails",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "protected_fields",
+   "fieldtype": "Small Text",
+   "label": "Protected fields",
+   "default": "listing_id\ncurrency\ntax_category\ncompliance_notes",
+   "description": "Fields the agent can never change. One per line."
+  },
+  {
+   "fieldname": "price_bearing_fields",
+   "fieldtype": "Small Text",
+   "label": "Price-bearing fields",
+   "default": "price",
+   "description": "Fields treated as prices. One per line."
+  },
+  {
+   "fieldname": "listing_update_blocked_fields",
+   "fieldtype": "Small Text",
+   "label": "Listing update blocked fields",
+   "default": "price\nstock",
+   "description": "Fields a listing update can't change. One per line."
+  },
+  {
+   "fieldname": "agent_approval_section",
+   "fieldtype": "Section Break",
+   "label": "Agent: approval"
+  },
+  {
+   "fieldname": "require_host_approval",
+   "fieldtype": "Check",
+   "label": "Require host approval",
+   "default": "1",
+   "description": "Only the Approve button can apply a change. Off lets an approval typed in chat count."
+  },
+  {
+   "fieldname": "stage_shows_preview",
+   "fieldtype": "Check",
+   "label": "Stage shows preview",
+   "default": "1",
+   "description": "Staging a change shows its preview card on its own."
+  },
+  {
+   "fieldname": "column_break_agent_approval",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "approval_surface",
+   "fieldtype": "Data",
+   "label": "Approval surface",
+   "default": "the host application's approval control",
+   "description": "What the agent calls the approval button."
+  },
+  {
+   "fieldname": "agent_gates_section",
+   "fieldtype": "Section Break",
+   "label": "Agent: grounding gates"
+  },
+  {
+   "fieldname": "metrics_grounding_gate",
+   "fieldtype": "Check",
+   "label": "Metrics gate",
+   "default": "1",
+   "description": "A performance term plus a question cue forces get_business_snapshot."
+  },
+  {
+   "fieldname": "metrics_intent_terms",
+   "fieldtype": "Small Text",
+   "label": "Metrics terms",
+   "default": "sales\nrevenue\norders\ntraffic\nconversion\naov\naverage order value\nperformance\nperforming\ntrend\ntrending\ngrowth\ndrop\ndropped\nspike\nreturns rate\nreturn rate\nmargin\nmargins\nprofit\nbest seller\nbest sellers\nslow mover\nslow movers\nsell-through\ncampaign performance\nad spend\nreturn on ad spend\nroas",
+   "description": "One per line."
+  },
+  {
+   "fieldname": "metrics_intent_cues",
+   "fieldtype": "Small Text",
+   "label": "Metrics question cues",
+   "default": "?\nhow\nwhat\nwhy\nshow me\ncompare\nsummarize\nsummary\nreport\nthis week\nlast week\nthis month\nlast month\nyesterday\ntoday\nvs\nversus",
+   "description": "One per line."
+  },
+  {
+   "fieldname": "queue_grounding_gate",
+   "fieldtype": "Check",
+   "label": "Queue gate",
+   "default": "1",
+   "description": "A change request with an apply phrase and nothing staged forces get_pending_changes."
+  },
+  {
+   "fieldname": "apply_intent_phrases",
+   "fieldtype": "Small Text",
+   "label": "Apply phrases",
+   "default": "apply\nput it through\nput through\npush it through\npush through",
+   "description": "One per line."
+  },
+  {
+   "fieldname": "column_break_agent_gates",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "staging_followthrough_gate",
+   "fieldtype": "Check",
+   "label": "Staging follow-through gate",
+   "default": "1",
+   "description": "Remind the agent once when a change request ends with nothing staged."
+  },
+  {
+   "fieldname": "change_intent_terms",
+   "fieldtype": "Small Text",
+   "label": "Change terms",
+   "default": "price\nprices\npricing\nreprice\nmarkdown\nmark down\ndiscount\npromotion\npromo\nrate\nnightly rate\nrestock\nlisting\nlistings\ntitle\ntitles\ndescription\ndescriptions\ncategory\ncopy",
+   "description": "One per line."
+  },
+  {
+   "fieldname": "change_intent_cues",
+   "fieldtype": "Small Text",
+   "label": "Change cues",
+   "default": "take\ndrop\ncut\nset\nlower\nraise\nreduce\nincrease\nbump\nchange\nupdate\nmove\nstage\nbring down\nknock\nappend\nrewrite\nrevise\nadd\nfix",
+   "description": "Leave out approval verbs. One per line."
+  },
+  {
+   "fieldname": "store_section",
    "fieldtype": "Section Break",
    "label": "Store"
   },
   {
-   "fieldname": "amazon_connection",
+   "fieldname": "store_connection",
    "fieldtype": "Data",
-   "label": "Amazon connection",
-   "description": "Name of the Amazon Connection on this site."
+   "label": "Store connection",
+   "description": "Name of the Store Connection on this site."
   },
   {
-   "fieldname": "nayaglobal_supplier",
+   "fieldname": "supplier_connection",
    "fieldtype": "Link",
-   "label": "NayaGlobal supplier",
+   "label": "Supplier Connection",
    "options": "Supplier"
   },
   {
@@ -90,9 +680,9 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "globali_warehouse",
+   "fieldname": "warehouse_connection",
    "fieldtype": "Link",
-   "label": "Globali warehouse",
+   "label": "Warehouse Connection",
    "options": "Warehouse"
   },
   {
@@ -179,10 +769,85 @@
    "fieldname": "min_margin_percent",
    "fieldtype": "Percent",
    "label": "Minimum margin %"
+  },
+  {
+   "fieldname": "section_sourcing",
+   "fieldtype": "Section Break",
+   "label": "Sourcing"
+  },
+  {
+   "fieldname": "buyer_api_url",
+   "fieldtype": "Data",
+   "label": "NayaGlobal Buyer API URL"
+  },
+  {
+   "fieldname": "buyer_api_key",
+   "fieldtype": "Password",
+   "label": "NayaGlobal Buyer API key",
+   "description": "An ng_live_ key with the catalogue:read scope."
+  },
+  {
+   "fieldname": "destination_country",
+   "fieldtype": "Data",
+   "label": "Destination country",
+   "description": "ISO country code NayaGlobal prices for, for example IN."
+  },
+  {
+   "fieldname": "run_hour",
+   "fieldtype": "Int",
+   "label": "Nightly run hour",
+   "description": "Hour of the day, 0 to 23, in the site's time zone."
+  },
+  {
+   "fieldname": "run_timeout_s",
+   "fieldtype": "Int",
+   "label": "Nightly run time limit (seconds)",
+   "description": "The background job is stopped after this long. A run is many slow API calls, so allow hours."
+  },
+  {
+   "fieldname": "products_per_category",
+   "fieldtype": "Int",
+   "label": "Products pulled per category per night"
+  },
+  {
+   "fieldname": "shown_per_night",
+   "fieldtype": "Int",
+   "label": "Products shown per night"
+  },
+  {
+   "fieldname": "column_sourcing",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "match_results",
+   "fieldtype": "Int",
+   "label": "Amazon search results considered per product"
+  },
+  {
+   "fieldname": "match_model",
+   "fieldtype": "Data",
+   "label": "Claude model for matching"
+  },
+  {
+   "fieldname": "match_max_tokens",
+   "fieldtype": "Int",
+   "label": "Matching reply token limit"
+  },
+  {
+   "fieldname": "match_max_images",
+   "fieldtype": "Int",
+   "label": "Images per matching call (most)",
+   "description": "The variant-pairing call sends variant and Amazon images only when there are no more than this many; otherwise it matches on text."
+  },
+  {
+   "fieldname": "card_fields",
+   "fieldtype": "Table",
+   "label": "Evidence shown on a card",
+   "options": "Sourcing Card Field"
   }
  ],
  "links": [],
- "modified": "2026-11-23 18:00:00.000000",
+ "modified": "2026-11-24 11:11:47.577042",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Settings",
