@@ -1,6 +1,7 @@
 import math
 
 import frappe
+from frappe.utils import flt
 
 from sales_engine.sourcing import amazon, nayaglobal
 from sales_engine.sourcing.common import check, each, missing, required, stop
@@ -140,13 +141,47 @@ def dead_zone_ceiling(at, top):
 	return FEE_BAND_TOP + 9 + 10 * low
 
 
-def run(run):
+def price_gates():
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "workstream", "shipping_mode", "fee_gst_pct", "gross_gate_pct", "net_gate_pct", "returns_pct", "ads_pct", "overhead_per_unit", "undercut_pct", "price_cap", "volumetric_divisor")
 	if gates.workstream != "End to end":
 		required(gates, "globali_per_unit", "last_mile_per_unit")
-	rates = {row.category: row.rate for row in gates.gst_rates}
+	return gates, {row.category: row.rate for row in gates.gst_rates}
+
+
+def run(run):
+	gates, rates = price_gates()
 	each(run, "price", lambda candidate: price_candidate(candidate, gates, rates.get(candidate.category)))
+
+
+@frappe.whitelist(methods=["POST"])
+def set_landed_cost(candidate, variant_id, amount=None):
+	frappe.only_for(["Admin", "System Manager"])
+	candidate = frappe.get_doc("Sourcing Candidate", candidate)
+	if not (candidate.status in ("Priced", "Shown") or (candidate.status == "Stopped" and candidate.stopped_step == "price")):
+		frappe.throw(f"Only a product at pricing can take a landed cost; this one is {candidate.status}.")
+	row = next((row for row in candidate.variants if row.variant_id == variant_id), None)
+	if not row:
+		frappe.throw(f"{candidate.name} has no variant {variant_id}.")
+	if amount not in (None, "") and flt(amount) <= 0:
+		frappe.throw("The landed cost must be more than zero. Leave it empty to go back to NayaGlobal's estimate.")
+	row.manual_landed_cost = flt(amount) if amount not in (None, "") else 0
+
+	failed_at_price = {c.variant_id for c in candidate.checks if c.step == "price" and c.result != "pass"}
+	for variant in candidate.variants:
+		if variant.variant_id in failed_at_price:
+			variant.passed = 1
+	candidate.checks = [c for c in candidate.checks if c.step != "price"]
+	was_shown = candidate.status == "Shown"
+	if candidate.status == "Stopped":
+		candidate.update({"status": "Demand checked", "stop_reason": None, "stopped_step": None, "retry": 0})
+
+	gates, rates = price_gates()
+	price_candidate(candidate, gates, rates.get(candidate.category))
+	if was_shown and candidate.status == "Priced":
+		candidate.status = "Shown"
+	candidate.save(ignore_permissions=True)
+	return {"status": candidate.status}
 
 
 def price_candidate(candidate, gates, gst_pct):

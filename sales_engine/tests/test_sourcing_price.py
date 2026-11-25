@@ -5,6 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from sales_engine.sourcing import price
 from sales_engine.tests.sourcing_fixtures import gated, new_run, no_commit, product, set_single, set_up_store, variant
+from sales_engine.tests.test_sourcing_records import make_user
 
 LANDED = 270.30
 
@@ -181,3 +182,84 @@ class TestSourcingPrice(IntegrationTestCase):
 		with patch("sales_engine.sourcing.amazon.SpApiClient") as client:
 			client.return_value.post.return_value = refused
 			self.assertIsNone(price.amazon_fee("B0BAD", 529, 0.3, gates))
+
+	def priced(self, status, rank=0, failed_variant=None, manual=0):
+		gates = frappe.get_single("Sourcing Gates")
+		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
+		gates.save(ignore_permissions=True)
+		set_single("Sourcing Gates", {"globali_per_unit": 40.30})
+		candidate = gated(product("5002", [variant("52", "Red")]))
+		candidate.status = "Demand checked"
+		candidate.variants[0].update({"asin": "B0RED", "buy_box": 649})
+		candidate.save(ignore_permissions=True)
+		with (
+			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
+			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
+		):
+			price.run(new_run())
+		candidate.reload()
+		candidate.status = status
+		candidate.rank = rank
+		candidate.variants[0].manual_landed_cost = manual
+		if failed_variant:
+			candidate.variants[0].passed = 0
+			candidate.append("checks", {"step": "price", "check": "Price", "result": "fail", "reason": "more expensive than Amazon", "variant_id": failed_variant})
+			candidate.stopped_step = "price"
+			candidate.stop_reason = "52: more expensive than Amazon"
+		candidate.save(ignore_permissions=True)
+		return candidate
+
+	def test_setting_a_landed_cost_reprices_a_shown_product_and_keeps_its_rank(self):
+		candidate = self.priced("Shown", rank=3)
+		with patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0):
+			price.set_landed_cost(candidate.name, "52", 200)
+		candidate.reload()
+		self.assertEqual((candidate.status, candidate.rank, candidate.variants[0].landed_cost), ("Shown", 3, 200))
+		self.assertEqual(frappe.parse_json(candidate.variants[0].cost_lines), {"manual entry": 200})
+
+	def test_a_product_stopped_at_price_can_pass_again(self):
+		candidate = self.priced("Stopped", failed_variant="52")
+		with patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0):
+			price.set_landed_cost(candidate.name, "52", 200)
+		candidate.reload()
+		self.assertEqual((candidate.status, candidate.variants[0].passed, candidate.stopped_step or None), ("Priced", 1, None))
+		self.assertNotIn("fail", [c.result for c in candidate.checks if c.step == "price"])
+
+	def test_a_shown_product_that_now_fails_is_stopped(self):
+		candidate = self.priced("Shown", rank=1)
+		with patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0):
+			price.set_landed_cost(candidate.name, "52", 900)
+		candidate.reload()
+		self.assertEqual((candidate.status, candidate.stopped_step), ("Stopped", "price"))
+
+	def test_clearing_goes_back_to_the_estimate(self):
+		candidate = self.priced("Priced", manual=200)
+		with (
+			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}) as estimate,
+			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
+		):
+			price.set_landed_cost(candidate.name, "52", "")
+		estimate.assert_called_once()
+		candidate.reload()
+		self.assertEqual((candidate.variants[0].manual_landed_cost, candidate.variants[0].landed_cost), (0, LANDED))
+
+	def test_only_admin_may_set_it(self):
+		candidate = self.priced("Shown", rank=1)
+		frappe.set_user(make_user("Operations"))
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				price.set_landed_cost(candidate.name, "52", 200)
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_refused_before_pricing_or_after_a_decision(self):
+		for status in ("Matched", "Approved"):
+			candidate = self.priced(status)
+			with self.assertRaisesRegex(frappe.ValidationError, status):
+				price.set_landed_cost(candidate.name, "52", 200)
+
+	def test_a_zero_or_negative_amount_is_refused(self):
+		candidate = self.priced("Priced")
+		for amount in (0, -1):
+			with self.assertRaises(frappe.ValidationError):
+				price.set_landed_cost(candidate.name, "52", amount)
