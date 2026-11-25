@@ -209,3 +209,28 @@ class TestSourcingMatch(IntegrationTestCase):
 	def test_describe_reads_the_brand(self):
 		item = {"asin": "B0X", "summaries": [{"itemName": "Ball", "brand": "Acme"}]}
 		self.assertEqual(amazon.describe(item)["brand"], "Acme")
+
+	def test_another_brand_on_the_product_stops_it(self):
+		reply = {**CHOSEN, "other_brand": "Disney logo on the ball"}
+		with patch("sales_engine.sourcing.amazon.search_catalog", return_value=RESULTS), patch("sales_engine.sourcing.claude.ask", side_effect=[reply]):
+			match.run(new_run())
+		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		self.assertEqual((candidate.status, candidate.retry, candidate.stopped_step), ("Stopped", 0, "match"))
+		self.assertIn("Disney", candidate.stop_reason)
+		self.assertEqual([c.result for c in candidate.checks if c.check == "Brand on product"], ["fail"])
+
+	def test_a_new_listing_with_another_brand_is_stopped_too(self):
+		reply = {"results": [{"asin": "B0RED", "same_product": False, "reason": "a dog toy"}], "chosen": None, "other_brand": "Nike"}
+		candidate = self.matched([reply])
+		self.assertEqual(candidate.status, "Stopped")
+
+	def test_a_blank_other_brand_is_no_brand(self):
+		candidate = self.matched([{**CHOSEN, "other_brand": "  "}, pairs(("61", "B0RED"), ("62", None), ("63", "B0GRN"))])
+		self.assertEqual(candidate.status, "Matched")
+		self.assertEqual([c.result for c in candidate.checks if c.check == "Brand on product"], ["pass"])
+
+	def test_an_other_brand_that_is_not_text_is_rejected(self):
+		with patch("sales_engine.sourcing.amazon.search_catalog", return_value=RESULTS), patch("sales_engine.sourcing.claude.ask", return_value={**CHOSEN, "other_brand": True}):
+			match.run(new_run())
+		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		self.assertIn("match reply rejected", candidate.stop_reason)
