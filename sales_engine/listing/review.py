@@ -62,7 +62,7 @@ def save_draft(sku, title, bullets, description, keywords):
 	row.title = (title or "").strip()
 	row.description = (description or "").strip()
 	row.set("bullet_points", [{"bullet": b.strip()} for b in bullets or [] if b and b.strip()])
-	row.set("keywords", [{"keyword": k.strip()} for k in keywords or [] if k and k.strip()])
+	row.set("keywords", [{"keyword": k} for k in draft.keyword_rows(" ".join(keywords or []))])
 	with as_administrator():
 		row.save()
 	return shown(row)

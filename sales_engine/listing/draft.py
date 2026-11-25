@@ -13,6 +13,16 @@ def label(n, variants):
 	return f"Photo {n} (variant{'s' if len(variants) > 1 else ''} {', '.join(variants)})"
 
 
+def keyword_rows(text, limit=140):
+	rows = []
+	for word in (text or "").split():
+		if rows and len(rows[-1]) + 1 + len(word) <= limit:
+			rows[-1] += " " + word
+		else:
+			rows.append(word[:limit])
+	return rows
+
+
 def queue(candidate):
 	frappe.db.set_value("Sourcing Candidate", candidate, "listing_status", "Drafting")
 	frappe.enqueue(
@@ -157,7 +167,7 @@ def draft(candidate):
 		listing.review_notes = "\n".join(notes)
 		listing.not_listable = 1 if not_listable else 0
 		listing.set("bullet_points", [{"bullet": b} for b in reply.get("bullets") or [] if b])
-		listing.set("keywords", [{"keyword": reply["keywords"]}] if reply.get("keywords") else [])
+		listing.set("keywords", [{"keyword": k} for k in keyword_rows(reply.get("keywords") if isinstance(reply.get("keywords"), str) else "")])
 		main = [{**mains[row.variant_id], "is_main": 1}] if row.variant_id in mains else []
 		listing.set("images", [
 			{"image_url": image["url"], "original_url": image["original_url"], "is_main": image.get("is_main", 0)}

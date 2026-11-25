@@ -254,3 +254,12 @@ class TestListingDraft(IntegrationTestCase):
 	def test_a_missing_setting_during_an_edit_still_stops_the_draft(self):
 		self.mocks["edit"].side_effect = NotSet("not set: gemini_api_key")
 		self.assertRaises(NotSet, draft.draft, self.candidate)
+
+	def test_long_keywords_are_split_into_rows_at_spaces(self):
+		words = "kitty pussycat feline rodent rat fluffy furry fur teaser chaser hunting stalking simulation simulated mini small stuffed pet supplies animal accessories"
+		self.mocks["write"].return_value = (reply(keywords=words), [])
+		draft.draft(self.candidate)
+		rows = [k.keyword for k in self.rows()["31"].keywords]
+		self.assertEqual(len(rows), 2)
+		self.assertTrue(all(len(row) <= 140 for row in rows))
+		self.assertEqual(" ".join(rows), words)

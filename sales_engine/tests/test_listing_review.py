@@ -120,3 +120,9 @@ class TestListingReview(IntegrationTestCase):
 			preview = review.preview_create(self.sku)
 		self.assertFalse(preview["ready"])
 		self.assertIn("no main photo", preview["blockers"][0])
+
+	def test_save_draft_splits_long_keywords(self):
+		words = " ".join(["kitten"] * 40)
+		draft = review.save_draft(self.sku, "Cat Ball", ["A - 1"], "Text.", [words])
+		self.assertTrue(all(len(k) <= 140 for k in draft["keywords"]))
+		self.assertEqual(" ".join(draft["keywords"]), words)
