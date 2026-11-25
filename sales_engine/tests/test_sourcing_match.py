@@ -17,7 +17,7 @@ FAMILY = {
 		{"asin": "B0BLK", "title": "Cat ball black", "image_url": "https://x/b.jpg", "product_type": "PET_TOY", "attributes": {"color": "Black"}},
 	],
 }
-CHOSEN = {"results": [{"asin": "B0RED", "same_product": True, "reason": "same ribbed shell"}], "chosen": "B0RED"}
+CHOSEN = {"results": [{"asin": "B0RED", "same_product": True, "reason": "same ribbed shell"}], "chosen": "B0RED", "other_brand": None}
 
 
 def branded(brands):
@@ -56,7 +56,7 @@ class TestSourcingMatch(IntegrationTestCase):
 		return frappe.get_doc("Sourcing Candidate", self.candidate.name)
 
 	def test_no_same_product_on_amazon_goes_on_as_a_new_listing(self):
-		candidate = self.matched([{"results": [{"asin": "B0RED", "same_product": False, "reason": "a dog toy"}], "chosen": None}])
+		candidate = self.matched([{"results": [{"asin": "B0RED", "same_product": False, "reason": "a dog toy"}], "chosen": None, "other_brand": None}])
 		self.assertEqual((candidate.status, candidate.new_listing), ("Matched", 1))
 		self.assertEqual([row.asin for row in candidate.matches], ["B0RED"])
 		self.assertTrue(all(not row.asin for row in candidate.variants))
@@ -234,3 +234,11 @@ class TestSourcingMatch(IntegrationTestCase):
 			match.run(new_run())
 		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
 		self.assertIn("match reply rejected", candidate.stop_reason)
+
+	def test_a_reply_without_other_brand_is_rejected(self):
+		reply = {key: value for key, value in CHOSEN.items() if key != "other_brand"}
+		with patch("sales_engine.sourcing.amazon.search_catalog", return_value=RESULTS), patch("sales_engine.sourcing.claude.ask", return_value=reply):
+			match.run(new_run())
+		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		self.assertIn("match reply rejected", candidate.stop_reason)
+		self.assertNotIn("pass", [c.result for c in candidate.checks if c.check == "Brand on product"])

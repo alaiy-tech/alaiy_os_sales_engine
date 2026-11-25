@@ -47,7 +47,9 @@ def choose_family(product, results):
 	chosen = reply.get("chosen")
 	if chosen is not None and not (chosen in verdicts and verdicts[chosen].get("same_product") is True):
 		raise rejected(f"chosen ASIN {chosen} is not a same-product result")
-	other_brand = reply.get("other_brand")
+	if "other_brand" not in reply:
+		raise rejected("no other_brand answer")
+	other_brand = reply["other_brand"]
 	if other_brand is not None and not isinstance(other_brand, str):
 		raise rejected("other_brand is not text or null")
 	return chosen, reply["results"], (other_brand or "").strip() or None
