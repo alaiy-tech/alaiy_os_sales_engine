@@ -25,6 +25,11 @@ SETTINGS = {
 	"match_model": "claude-test",
 	"match_max_tokens": 1000,
 	"match_max_images": 20,
+	"listing_model": "claude-listing-test",
+	"listing_max_tokens": 4000,
+	"listing_max_images": 6,
+	"image_model": "gemini-test-image",
+	"listing_brand": None,
 }
 GATES = {
 	"min_stock": 20,
@@ -78,6 +83,8 @@ def set_up_store():
 		frappe.get_doc({"doctype": "Retailer Channel", "customer": CUSTOMER, "marketplace": "Amazon", "connection": STORE}).insert(ignore_permissions=True)
 	set_single("Sales Engine Settings", SETTINGS)
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "ng_live_test", "buyer_api_key")
+	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "sk-ant-test", "anthropic_api_key")
+	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "gemini-test-key", "gemini_api_key")
 	set_single("Sourcing Gates", GATES)
 
 
