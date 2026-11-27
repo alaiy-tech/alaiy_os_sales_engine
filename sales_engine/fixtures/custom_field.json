@@ -1,0 +1,13 @@
+[
+ {
+  "doctype": "Custom Field",
+  "dt": "Sales Order Item",
+  "fieldname": "ng_order_id",
+  "fieldtype": "Data",
+  "label": "NayaGlobal order id",
+  "read_only": 1,
+  "insert_after": "item_code",
+  "name": "Sales Order Item-ng_order_id",
+  "module": "Sales Engine"
+ }
+]

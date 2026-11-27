@@ -381,7 +381,9 @@ class ChangeKind(StrEnum):
 
 class ChangeStatus(StrEnum):
     STAGED = "staged"
+    APPROVED = "approved"
     APPLIED = "applied"
+    FAILED = "failed"
     DISCARDED = "discarded"
 
 

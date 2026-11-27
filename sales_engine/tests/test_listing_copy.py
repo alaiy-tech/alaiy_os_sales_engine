@@ -14,6 +14,7 @@ def good():
 		"title_per_variant": {"31": "Cat Ball | Red", "32": "Cat Ball | Blue"},
 		"bullets": ["MATERIAL - Silicone"] * 5,
 		"description": "A ball that rolls.",
+		"hazardous": "no",
 		"keywords": "kitten toy rolling",
 		"photos": [
 			{"photo": 1, "use": "variant_main", "action": "keep", "remove": ""},
@@ -103,3 +104,10 @@ class TestListingCopy(UnitTestCase):
 		self.assertEqual(reply, bad)
 		self.assertIn("There must be exactly 5 bullets.", problems)
 		self.assertIn("listing reply rejected: not JSON", problems)
+
+	def test_copy_refuses_a_missing_hazardous_answer(self):
+		reply = good()
+		del reply["hazardous"]
+		self.assertEqual(len(copy.problems(reply, IDS, 3)), 1)
+		reply["hazardous"] = "maybe"
+		self.assertEqual(len(copy.problems(reply, IDS, 3)), 1)

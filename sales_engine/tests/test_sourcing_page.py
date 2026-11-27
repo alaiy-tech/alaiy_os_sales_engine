@@ -65,7 +65,7 @@ class TestSourcingPage(IntegrationTestCase):
 		row = page.cards()[0]["variants"][0]
 		self.assertNotIn("net_margin", row)
 		self.assertNotIn("net_margin_pct", row)
-		self.assertEqual(row["net_gate"], "pass")
+		self.assertEqual(row["passes_net_gate"], "pass")
 		frappe.set_user(make_user("Admin"))
 		self.assertEqual(page.cards()[0]["variants"][0]["net_margin"], 122.0)
 

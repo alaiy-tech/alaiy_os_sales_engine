@@ -54,6 +54,18 @@ class TestSourcingRun(IntegrationTestCase):
 		states = {doc.offer_id: (doc.status, doc.rank) for doc in (frappe.get_doc("Sourcing Candidate", d.name) for d in (low, top, middle))}
 		self.assertEqual(states, {"4002": ("Shown", 1), "4003": ("Shown", 2), "4001": ("Priced", 0)})
 
+	def test_rank_drafts_a_shown_new_listing_once(self):
+		set_single("Sales Engine Settings", {"shown_per_night": 3})
+		gap, joins, drafted = priced("4701", 300, 30), priced("4702", 200, 30), priced("4703", 100, 30)
+		frappe.db.set_value("Sourcing Candidate", gap.name, "new_listing", 1)
+		frappe.db.set_value("Sourcing Candidate", drafted.name, {"new_listing": 1, "listing_status": "Drafted"})
+		with patch("frappe.enqueue") as enqueue:
+			rank.run(new_run())
+		self.assertEqual([c.kwargs["candidate"] for c in enqueue.call_args_list], [gap.name])
+		self.assertEqual(enqueue.call_args.args[0], "sales_engine.listing.draft.run")
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", gap.name, ["status", "listing_status"]), ("Shown", "Drafting"))
+		self.assertFalse(frappe.db.get_value("Sourcing Candidate", joins.name, "listing_status"))
+
 	def test_a_second_run_continues_without_redoing_work(self):
 		item = product("4101", [variant("41", "Red"), variant("42", "Green")])
 		match_patches = (

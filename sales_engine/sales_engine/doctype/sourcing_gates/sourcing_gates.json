@@ -40,6 +40,7 @@
   "globali_per_unit",
   "last_mile_per_unit",
   "price_cap",
+  "ng_order_operations_limit",
   "gst_rates",
   "weight_bands",
   "section_offer",
@@ -242,6 +243,13 @@
    "fieldtype": "Currency",
    "label": "Price Cap",
    "options": "INR"
+  },
+  {
+   "fieldname": "ng_order_operations_limit",
+   "fieldtype": "Currency",
+   "label": "NayaGlobal order limit for Operations",
+   "options": "INR",
+   "description": "A NayaGlobal order above this goes to the Admin."
   },
   {
    "fieldname": "gst_rates",

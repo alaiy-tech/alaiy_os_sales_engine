@@ -4,6 +4,7 @@ from sales_engine.sourcing import claude
 
 USES = {"variant_main", "gallery", "skip"}
 ACTIONS = {"keep", "clean", "brand_on_product"}
+HAZARDOUS = {"no", "yes", "unsure"}
 
 
 def problems(reply, variant_ids, photo_count):
@@ -32,6 +33,8 @@ def problems(reply, variant_ids, photo_count):
 		found.append("The keywords must be one string.")
 	elif len(keywords.encode()) > 250:
 		found.append(f"The keywords are {len(keywords.encode())} bytes; the limit is 250.")
+	if reply.get("hazardous") not in HAZARDOUS:
+		found.append(f"`hazardous` must be one of {sorted(HAZARDOUS)}.")
 	photos = reply.get("photos")
 	photos = photos if isinstance(photos, list) else []
 	numbers = sorted(p.get("photo") for p in photos if isinstance(p, dict) and isinstance(p.get("photo"), int))

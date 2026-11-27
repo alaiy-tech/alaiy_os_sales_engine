@@ -131,7 +131,9 @@
   "column_listing",
   "listing_model",
   "listing_max_tokens",
-  "listing_max_images"
+  "listing_max_images",
+  "apply_user",
+  "listing_country_of_origin"
  ],
  "fields": [
   {
@@ -899,6 +901,19 @@
    "label": "Listing max photos",
    "description": "Photos sent to Claude per product, each variant's own photo first.",
    "default": "9"
+  },
+  {
+   "fieldname": "apply_user",
+   "fieldtype": "Link",
+   "label": "Apply user",
+   "options": "User",
+   "description": "The user the apply job runs as."
+  },
+  {
+   "fieldname": "listing_country_of_origin",
+   "fieldtype": "Data",
+   "label": "Listing country of origin",
+   "description": "Two-letter country code, for example IN."
   }
  ],
  "links": [],
@@ -908,7 +923,7 @@
  "name": "Sales Engine Settings",
  "owner": "Administrator",
  "states": [],
- "track_changes": 0,
+ "track_changes": 1,
  "issingle": 1,
  "description": "Everything the Sales Engine pipeline runs with. Set on /sales-engine-pipeline.",
  "permissions": [

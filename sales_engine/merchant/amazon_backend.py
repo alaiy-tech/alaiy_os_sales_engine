@@ -10,13 +10,20 @@ from alaiy_os_connector_amazon_sp_api import api as amazon_api
 from alaiy_os_connector_amazon_sp_api.spapi.auth import LwaError
 from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiError
 
+from sales_engine.proposals import create, decide, queue, sources
+from sales_engine.sourcing.common import NotSet, retailer
+from sales_engine.vendor.commerce_common.fencing import truncate_display
 from sales_engine.vendor.merchant_agent import (
 	ActorKind,
 	AlertCounts,
 	BusinessSnapshot,
 	Campaign,
 	CampaignDraft,
+	ChangeItem,
+	ChangeKind,
 	ChangeNotApplicable,
+	ChangeStatus,
+	GuardrailViolation,
 	InventoryActionItem,
 	InventoryAlert,
 	Listing,
@@ -33,11 +40,22 @@ from sales_engine.vendor.merchant_agent import (
 	PromotionDraft,
 	StagedChange,
 )
+from sales_engine.vendor.merchant_agent.changes import check_guardrails
 
-READ_ONLY = (
-	"Sales Engine reads Amazon but doesn't change it yet. Tell the operator exactly what "
+NOT_BUILT = (
+	"Sales Engine doesn't make promotions or campaigns yet. Tell the operator exactly what "
 	"you would change and why, and that they can make it in Seller Central for now."
 )
+PROPOSAL = "Sales Engine Proposal"
+PROPOSAL_FIELDS = ["name", "change_id", "kind", "status", "decider_role", "customer", "sku", "payload", "owner", "creation", "error"]
+CHANGE_KIND = {
+	"price_change": ChangeKind.PRICE_UPDATE,
+	"pause": ChangeKind.INVENTORY_ACTION,
+	"resume": ChangeKind.INVENTORY_ACTION,
+	"restock_po": ChangeKind.INVENTORY_ACTION,
+	"publish_listing": ChangeKind.LISTING_UPDATE,
+}
+ACTION_KIND = {"pause": "pause", "activate": "resume", "restock": "restock_po"}
 # Orders that never became sales; left out of every figure.
 NOT_SALES = ["Canceled", "Unfulfillable"]
 # Orders still waiting to ship.
@@ -96,7 +114,7 @@ class AmazonMerchantBackend(MerchantBackend):
 			"Amazon Product Listing",
 			filters={"connection": self._conn, "is_variation_parent": 0},
 			fields=["sku", "title", "asin", "brand", "product", "product_type", "listing_status", "fulfillment_channel",
-					"price", "currency", "quantity", "condition", "amazon_category_l1", "amazon_category_l3", "last_published_at"],
+					"price", "currency", "quantity", "condition", "amazon_category_l1", "amazon_category_l3", "last_published_at", "parent_listing"],
 		)
 		fba: dict[str, int] = {}
 		# SP-API: GET /fba/inventory/v1/summaries?granularityType=Marketplace&granularityId={id}
@@ -139,6 +157,7 @@ class AmazonMerchantBackend(MerchantBackend):
 				"unit_cost": float(cost[r["product"]]) if cost.get(r["product"]) else None,
 				"reorder_level": reorder.get(r["product"]) or None,
 				"last_published_at": r["last_published_at"],
+				"family": r["parent_listing"],
 			}
 		return self._rows
 
@@ -609,38 +628,144 @@ class AmazonMerchantBackend(MerchantBackend):
 			last_changed=str(row["last_published_at"])[:10] if row["last_published_at"] else None,
 		)
 
-	# -- writes: read-only for now -------------------------------------------------------
-	# SP-API for later: PATCH /listings/2021-08-01/items/{sellerId}/{sku}?marketplaceIds={id}
-	#   (Listings Items API, patchListingsItem) changes title, description, bullets, keywords,
-	#   images, price (purchasable_offer, with a dated discounted_price for promotions) and
-	#   self-ship quantity (fulfillment_availability).
+	# -- writes: every change is a Sales Engine Proposal ------------------------------------
+	# A staged change is one proposal per SKU and kind, all sharing its change_id. Approving
+	# queues the apply job, which writes through the Amazon connector (or saves the exact call
+	# while live writes are off).
+
+	def _skus(self, listing_id: str) -> list[str]:
+		if listing_id in self._listings():
+			return [listing_id]
+		return [sku for sku, row in self._listings().items() if row.get("family") == listing_id] or [listing_id]
+
+	def _items(self, kind: str, sku: str, payload: dict[str, Any]) -> list[ChangeItem]:
+		# From the proposal alone: the panel re-reads every 5 s and must not load every listing.
+		if kind == "price_change":
+			return [ChangeItem(target=sku, field="price", before=payload.get("price_before"), after=payload.get("price"))]
+		if kind == "pause":
+			return [ChangeItem(target=sku, field="status", after="paused")]
+		if kind == "resume":
+			return [ChangeItem(target=sku, field="status", after="active")]
+		if kind == "restock_po":
+			return [ChangeItem(target=sku, field="restock", after=payload.get("quantity"))]
+		return [ChangeItem(target=sku, field=name, after=value) for name, value in (payload.get("fields") or {}).items()]
+
+	def _stage(self, session: MerchantSessionContext, kind: ChangeKind, planned: list[tuple[str, str, dict[str, Any]]], note: str | None) -> StagedChange:
+		violations = check_guardrails(kind, [item for proposal_kind, sku, payload in planned for item in self._items(proposal_kind, sku, payload)], self._config)
+		if violations:
+			raise GuardrailViolation(violations)
+		change_id = "chg-" + frappe.generate_hash(length=8)
+		frappe.db.savepoint("chat_change")
+		try:
+			customer = retailer()
+			for proposal_kind, sku, payload in planned:
+				if proposal_kind == "restock_po":
+					payload = sources.ng_payload(sku, payload["quantity"])
+				create.create(proposal_kind, customer, "chat", payload, note, sku=sku, chat_session=session.session_id, change_id=change_id)
+		except Exception as error:
+			# All or nothing: a timeout on the third item leaves no proposals from the first two.
+			frappe.db.rollback(save_point="chat_change")
+			if isinstance(error, (frappe.ValidationError, NotSet)):
+				raise ChangeNotApplicable(str(error)) from error
+			raise
+		return self.change(change_id, self.grouped({"change_id": change_id})[change_id])
+
+	def grouped(self, filters: dict[str, Any]) -> dict[str, list[Any]]:
+		groups: dict[str, list[Any]] = {}
+		for proposal in frappe.get_all(PROPOSAL, {"change_id": ("is", "set"), **filters}, PROPOSAL_FIELDS, order_by="creation asc"):
+			groups.setdefault(proposal.change_id, []).append(proposal)
+		return groups
+
+	def change(self, change_id: str, proposals: list[Any], notes: list[str] | None = None) -> StagedChange:
+		statuses = {p.status for p in proposals}
+		if "Open" in statuses:
+			status = ChangeStatus.STAGED
+		elif "Failed" in statuses:
+			status = ChangeStatus.FAILED
+		elif "Approved" in statuses:
+			status = ChangeStatus.APPROVED
+		elif statuses == {"Rejected"}:
+			status = ChangeStatus.DISCARDED
+		else:
+			status = ChangeStatus.APPLIED
+		return StagedChange(
+			change_id=change_id,
+			kind=CHANGE_KIND[proposals[0].kind],
+			status=status,
+			summary=truncate_display("; ".join(queue.words(p) for p in proposals), 200),
+			items=[item for p in proposals for item in self._items(p.kind, p.sku, frappe.parse_json(p.payload or "{}"))],
+			created_at=proposals[0].creation,
+			created_by=proposals[0].owner,
+			guardrail_notes=notes or [],
+			currency=self._marketplace["currency"],
+		)
+
+	def _proposals(self, change_id: str) -> list[Any]:
+		proposals = self.grouped({"change_id": change_id}).get(change_id)
+		if not proposals:
+			raise ChangeNotApplicable(f"no change with id {change_id!r}")
+		return proposals
 
 	async def stage_listing_update(self, session: MerchantSessionContext, listing_id: str, fields: dict[str, Any], note: str | None = None) -> StagedChange:
-		raise ChangeNotApplicable(READ_ONLY)
+		if not all(frappe.db.get_value("Amazon Product Listing", sku, "asin") for sku in self._skus(listing_id)):
+			raise ChangeNotApplicable("This listing is a draft with no ASIN; edit it on its draft page.")
+		return self._stage(session, ChangeKind.LISTING_UPDATE, [("publish_listing", sku, {"fields": fields}) for sku in self._skus(listing_id)], note)
 
 	async def stage_price_update(self, session: MerchantSessionContext, items: list[PriceUpdateItem], note: str | None = None) -> StagedChange:
-		raise ChangeNotApplicable(READ_ONLY)
+		planned = [
+			("price_change", sku, {"price": item.new_price, "price_before": (self._listings().get(sku) or {}).get("price")})
+			for item in items for sku in self._skus(item.listing_id)
+		]
+		return self._stage(session, ChangeKind.PRICE_UPDATE, planned, note)
 
 	async def stage_inventory_action(self, session: MerchantSessionContext, items: list[InventoryActionItem], note: str | None = None) -> StagedChange:
-		raise ChangeNotApplicable(READ_ONLY)
+		planned = [
+			(ACTION_KIND[item.action], sku, {"quantity": item.quantity} if item.action == "restock" else {})
+			for item in items for sku in self._skus(item.listing_id)
+		]
+		return self._stage(session, ChangeKind.INVENTORY_ACTION, planned, note)
 
 	async def stage_promotion(self, session: MerchantSessionContext, promotion: PromotionDraft) -> StagedChange:
-		raise ChangeNotApplicable(READ_ONLY)
+		raise ChangeNotApplicable(NOT_BUILT)
 
 	async def stage_campaign(self, session: MerchantSessionContext, campaign: CampaignDraft) -> StagedChange:
-		raise ChangeNotApplicable(READ_ONLY)
+		raise ChangeNotApplicable(NOT_BUILT)
 
 	async def get_pending_changes(self, session: MerchantSessionContext) -> list[StagedChange]:
-		return []
+		groups = self.grouped({"chat_session": session.session_id})
+		return [self.change(change_id, proposals) for change_id, proposals in groups.items() if any(p.status == "Open" for p in proposals)]
 
 	async def all_changes(self) -> list[StagedChange]:
-		return []
+		return [self.change(change_id, proposals) for change_id, proposals in self.grouped({}).items()]
+
+	def _decide(self, session: MerchantSessionContext, change_id: str, action: str, reason: str | None) -> StagedChange:
+		proposals = self._proposals(change_id)
+		open_ = [p for p in proposals if p.status == "Open"]
+		if not open_:
+			raise ChangeNotApplicable(f"change {change_id} has nothing open to decide")
+		decided, notes, waiting = 0, [], {}
+		for p in open_:
+			if not decide.may_decide(p.decider_role, p.customer, session.operator):
+				waiting.setdefault(p.decider_role, []).append(p.sku)
+				continue
+			try:
+				decide.decide(p.name, action, reason)
+				decided += 1
+			except frappe.ValidationError as error:
+				notes.append(f"{p.sku}: {error}")
+		if action == "approve":
+			notes += [f"waiting for {role}: {', '.join(skus)}" for role, skus in waiting.items()]
+		else:
+			notes += [f"{', '.join(skus)} {'waits' if len(skus) == 1 else 'wait'} for {role}" for role, skus in waiting.items()]
+		if not decided:
+			raise ChangeNotApplicable("; ".join(notes))
+		return self.change(change_id, self._proposals(change_id), notes)
 
 	async def apply_change(self, session: MerchantSessionContext, change_id: str) -> StagedChange:
-		raise ChangeNotApplicable(READ_ONLY)
+		return self._decide(session, change_id, "approve", None)
 
 	async def discard_change(self, session: MerchantSessionContext, change_id: str, actor_kind: ActorKind = ActorKind.OPERATOR) -> StagedChange:
-		raise ChangeNotApplicable(READ_ONLY)
+		return self._decide(session, change_id, "reject", "Discarded in chat")
 
 	# -- context -------------------------------------------------------------------------
 
@@ -653,7 +778,7 @@ class AmazonMerchantBackend(MerchantBackend):
 			"default_period": "last_7_days",
 			"available_metrics": [*METRICS, *HISTORY_METRICS],
 			"limitations": [
-				{"source": "changes", "note": "Read-only: nothing can be changed on Amazon from here yet."},
+				{"source": "changes", "note": "Changes are proposals: an approved change is applied by a background job; while live writes are off it saves the exact call instead of sending it."},
 				{"source": "traffic", "note": "No sessions or conversion: the Sales & Traffic report isn't connected."},
 				{"source": "campaigns", "note": "Amazon Ads isn't connected, so no campaign data."},
 				{"source": "margin", "note": "get_pricing_context's margin is before Amazon fees. query_metrics margin includes fees and refunds, uses today's cost, and leaves out days with no known cost."},

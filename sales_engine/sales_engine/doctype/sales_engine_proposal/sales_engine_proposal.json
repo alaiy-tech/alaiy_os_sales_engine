@@ -1,0 +1,233 @@
+{
+ "actions": [],
+ "autoname": "SEP-.#####",
+ "creation": "2026-11-27 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "kind",
+  "status",
+  "decider_role",
+  "customer",
+  "created_by_kind",
+  "sourcing_candidate",
+  "variant_id",
+  "sku",
+  "sales_order",
+  "sales_order_item",
+  "payload",
+  "why",
+  "checks_at_creation",
+  "gates_version_at_creation",
+  "decided_by",
+  "decided_on",
+  "reject_reason",
+  "checks_at_apply",
+  "gates_version_at_apply",
+  "dry_run",
+  "result",
+  "error",
+  "follow_up",
+  "chat_session",
+  "change_id"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "read_only": 1,
+   "options": "list_product\npublish_listing\nplace_ng_order\npause\nresume\nprice_change\nrestock_po\nadd_variants",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "read_only": 1,
+   "options": "Open\nApproved\nApplied\nFailed\nRejected",
+   "default": "Open",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "decider_role",
+   "fieldtype": "Select",
+   "label": "Decider role",
+   "read_only": 1,
+   "options": "Operations\nAdmin",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "read_only": 1,
+   "options": "Customer"
+  },
+  {
+   "fieldname": "created_by_kind",
+   "fieldtype": "Select",
+   "label": "Created by kind",
+   "read_only": 1,
+   "options": "sourcing\nchat\norders\nrules\napply"
+  },
+  {
+   "fieldname": "sourcing_candidate",
+   "fieldtype": "Link",
+   "label": "Sourcing Candidate",
+   "read_only": 1,
+   "options": "Sourcing Candidate"
+  },
+  {
+   "fieldname": "variant_id",
+   "fieldtype": "Data",
+   "label": "Variant id",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sku",
+   "fieldtype": "Data",
+   "label": "SKU",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Sales Order",
+   "read_only": 1,
+   "options": "Sales Order"
+  },
+  {
+   "fieldname": "sales_order_item",
+   "fieldtype": "Data",
+   "label": "Sales order item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payload",
+   "fieldtype": "JSON",
+   "label": "Payload",
+   "read_only": 1
+  },
+  {
+   "fieldname": "why",
+   "fieldtype": "Small Text",
+   "label": "Why",
+   "read_only": 1
+  },
+  {
+   "fieldname": "checks_at_creation",
+   "fieldtype": "JSON",
+   "label": "Checks at creation",
+   "read_only": 1
+  },
+  {
+   "fieldname": "gates_version_at_creation",
+   "fieldtype": "Data",
+   "label": "Gates version at creation",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Link",
+   "label": "Decided by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "decided_on",
+   "fieldtype": "Datetime",
+   "label": "Decided on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reject_reason",
+   "fieldtype": "Small Text",
+   "label": "Reject reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "checks_at_apply",
+   "fieldtype": "JSON",
+   "label": "Checks at apply",
+   "read_only": 1
+  },
+  {
+   "fieldname": "gates_version_at_apply",
+   "fieldtype": "Data",
+   "label": "Gates version at apply",
+   "read_only": 1
+  },
+  {
+   "fieldname": "dry_run",
+   "fieldtype": "Check",
+   "label": "Dry run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result",
+   "fieldtype": "JSON",
+   "label": "Result",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Small Text",
+   "label": "Error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "follow_up",
+   "fieldtype": "Link",
+   "label": "Follow up",
+   "read_only": 1,
+   "options": "Sales Engine Proposal"
+  },
+  {
+   "fieldname": "chat_session",
+   "fieldtype": "Data",
+   "label": "Chat session",
+   "read_only": 1
+  },
+  {
+   "fieldname": "change_id",
+   "fieldtype": "Data",
+   "label": "Change id",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-27 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Engine",
+ "name": "Sales Engine Proposal",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Operations",
+   "read": 1
+  },
+  {
+   "role": "Admin",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "Executive View",
+   "read": 1
+  },
+  {
+   "role": "Store Agent",
+   "create": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -168,7 +168,7 @@ function nodeNumbers(id) {
 			add("calls", num(s.calls)); if (s.blocked) add("blocked", s.blocked, "warn"); if (s.errors) add("errors", s.errors, "bad"); break;
 		case "checks": add("blocked", num(s.blocked), s.blocked ? "warn" : ""); break;
 		case "data": add("", s.backend || "not set", s.backend ? "" : "bad"); add("calls", num(s.calls)); break;
-		case "approval": add("waiting", s.staged, s.staged ? "warn" : ""); add("applied", s.applied, "ok"); add("discarded", s.discarded); break;
+		case "approval": add("waiting", s.staged, s.staged ? "warn" : ""); add("approved", s.approved); add("applied", s.applied, "ok"); if (s.failed) add("failed", s.failed, "bad"); add("discarded", s.discarded); break;
 	}
 	return out;
 }
@@ -287,7 +287,7 @@ function renderStats(id) {
 	else if (id === "skills") { row("Skills", s.names.join(", ")); row("Loaded by the agent", num(s.calls)); breakdown(s.by_skill); }
 	else if (id === "checks") { row("Calls held", num(s.blocked)); breakdown(s.by_gate); }
 	else if (id === "data") { row("Backend", s.backend); row("Calls", num(s.calls)); }
-	else if (id === "approval") { row("Waiting", s.staged); row("Applied", s.applied); row("Discarded", s.discarded); }
+	else if (id === "approval") { row("Waiting", s.staged); row("Approved, applying", s.approved); row("Applied", s.applied); row("Failed", s.failed); row("Discarded", s.discarded); }
 	else {
 		row("Calls", num(s.calls)); row("Blocked", num(s.blocked)); row("Errors", num(s.errors)); breakdown(s.by_tool);
 		if (s.shown) breakdown(Object.fromEntries(Object.entries(s.shown).map(([k, v]) => ["shown: " + k, v])));

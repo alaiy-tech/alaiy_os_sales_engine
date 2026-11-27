@@ -1,5 +1,6 @@
 import frappe
 
+from sales_engine.listing import draft
 from sales_engine.sourcing.common import count, missing, required, retailer
 
 
@@ -21,6 +22,8 @@ def run(run):
 		else:
 			count(run, "rank", "waiting")
 		candidate.save(ignore_permissions=True)
+		if candidate.status == "Shown" and candidate.new_listing and not candidate.listing_status:
+			draft.queue(candidate.name)
 		frappe.db.commit()
 
 

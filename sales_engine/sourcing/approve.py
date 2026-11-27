@@ -1,11 +1,17 @@
 import frappe
+from alaiy_os_commerce.curation import make_item_as_system
 from frappe.utils import cint, now_datetime
 
-from sales_engine.sourcing import nayaglobal, price
+from sales_engine.listing import draft
+from sales_engine.proposals import checks, create, decide
+from sales_engine.sourcing import nayaglobal
 from sales_engine.sourcing.common import required
-from sales_engine.sourcing.gates import chargeable_kg
 
-DECIDERS = ["Operations", "System Manager"]
+NOT_DRAFTED = {
+	"Drafting": "The listing is still being drafted; approve it once the draft is ready.",
+	"Failed": "The listing draft failed; draft it again, then approve.",
+	None: "The listing has not been drafted yet; draft it, then approve.",
+}
 
 
 def shown_candidate(name):
@@ -15,17 +21,28 @@ def shown_candidate(name):
 	return candidate
 
 
+def decidable(name):
+	candidate = shown_candidate(name)
+	if not decide.may_decide("Operations", candidate.customer, frappe.session.user):
+		frappe.throw("You may not decide this product", frappe.PermissionError)
+	return candidate
+
+
 @frappe.whitelist(methods=["POST"])
 def approve(candidate, keep, prices, paired_ok, no_approval_needed):
-	frappe.only_for(DECIDERS)
 	keep = frappe.parse_json(keep) if isinstance(keep, str) else keep
 	prices = frappe.parse_json(prices) if isinstance(prices, str) else (prices or {})
-	candidate = shown_candidate(candidate)
+	candidate = decidable(candidate)
+	if candidate.new_listing and candidate.listing_status != "Drafted":
+		frappe.throw(NOT_DRAFTED.get(candidate.listing_status, NOT_DRAFTED[None]))
 	if not (cint(paired_ok) and cint(no_approval_needed)):
 		frappe.throw("Tick both boxes: the Amazon pairing is right, and the product needs no Amazon approval.")
 	rows = {row.variant_id: row for row in candidate.variants if row.passed}
 	if not keep or any(variant_id not in rows for variant_id in keep):
 		frappe.throw("Keep at least one of the product's passing variants.")
+	undrafted = [v for v in keep if candidate.new_listing and not (rows[v].item and frappe.db.exists("Amazon Product Listing", rows[v].item))]
+	if undrafted:
+		frappe.throw(f"Variant {', '.join(undrafted)} has no listing draft; draft the listing again, then approve.")
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "stock_buffer", "max_listed_qty", "fulfillment_channel")
 
@@ -35,83 +52,92 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 		reprice(rows[variant_id], float(new_price), gates)
 
 	stock = {variant["id"]: variant.get("stock") for variant in nayaglobal.product_detail(candidate.offer_id)["variants"]}
-	items = []
-	for variant_id in keep:
-		row = rows[variant_id]
-		if stock.get(variant_id) is None and gates.require_stock:
-			frappe.throw(f"NayaGlobal gives no stock for variant {variant_id}; approve again once it does.")
-		item = frappe.get_doc("Supplier Product", row.supplier_product).make_item()
-		frappe.db.set_value("Item", item, "valuation_rate", row.landed_cost)
-		row.stock = stock[variant_id] or 0
-		row.stock_read_at = now_datetime()
-		quantity = gates.max_listed_qty if stock[variant_id] is None else max(0, min(row.stock - gates.stock_buffer, gates.max_listed_qty))
-		row.kept = 1
-		row.item = item
-		row.listed_qty = quantity
-		if candidate.new_listing:
-			items.append(item)
-			continue
-		row.offer = frappe.as_json({
-			"sku": item,
-			"asin": row.asin,
-			"product_type": row.product_type,
-			"price": row.launch_price,
-			"quantity": quantity,
-			"condition": "new_new",
-			"fulfillment_channel": gates.fulfillment_channel,
-		})
-		items.append(item)
+	offers = {variant_id: kept_offer(candidate, rows[variant_id], gates, stock.get(variant_id)) for variant_id in keep}
 
 	candidate.status = "Approved"
 	candidate.decided_by = frappe.session.user
 	candidate.decided_on = now_datetime()
-	candidate.save(ignore_permissions=True)
 	if candidate.new_listing:
-		from sales_engine.listing import draft
+		discard_drafts(row for row in candidate.variants if not row.kept)
+		for offer in offers.values():
+			frappe.db.set_value("Amazon Product Listing", offer["sku"], {"price": offer["price"], "quantity": offer["quantity"]})
+	candidate.save(ignore_permissions=True)
 
-		draft.queue(candidate.name)
-	return {"items": items}
+	decision = {"status": "Approved", "decided_by": candidate.decided_by, "decided_on": candidate.decided_on, "sourcing_candidate": candidate.name}
+	if candidate.new_listing:
+		proposals = [
+			create.create("publish_listing", candidate.customer, "sourcing", {}, f"Draft approved on the sourcing card for {candidate.name}", sku=offer["sku"], variant_id=variant_id, **decision)
+			for variant_id, offer in offers.items()
+		]
+	else:
+		proposals = [
+			create.create("list_product", candidate.customer, "sourcing", offer, f"Approved on the sourcing card for {candidate.name}", sku=offer["sku"], variant_id=variant_id, **decision)
+			for variant_id, offer in offers.items()
+		]
+	for proposal in proposals:
+		decide.queue_apply(proposal.name)
+	return {"items": [offer["sku"] for offer in offers.values()], "proposals": [proposal.name for proposal in proposals]}
+
+
+def kept_offer(candidate, row, gates, stock):
+	if stock is None and gates.require_stock:
+		frappe.throw(f"NayaGlobal gives no stock for variant {row.variant_id}; approve again once it does.")
+	item = row.item or make_item_as_system(row.supplier_product)
+	frappe.db.set_value("Item", item, "valuation_rate", row.landed_cost)
+	row.stock = stock or 0
+	row.stock_read_at = now_datetime()
+	row.kept = 1
+	row.item = item
+	row.listed_qty = gates.max_listed_qty if stock is None else max(0, min(row.stock - gates.stock_buffer, gates.max_listed_qty))
+	offer = {
+		"sku": item,
+		"asin": row.asin,
+		"product_type": row.product_type,
+		"price": row.launch_price,
+		"quantity": row.listed_qty,
+		"condition": "new_new",
+		"fulfillment_channel": gates.fulfillment_channel,
+	}
+	if not candidate.new_listing:
+		row.offer = frappe.as_json(offer)
+	return offer
 
 
 def reprice(row, new_price, gates):
-	if new_price <= 0:
-		frappe.throw("A price must be above ₹0.")
-	if new_price > gates.price_cap:
-		frappe.throw(f"₹{new_price:g} is above the price cap ₹{gates.price_cap:g}.")
-	competitor = row.buy_box or row.lowest_new
-	if competitor and new_price > competitor:
-		frappe.throw(f"₹{new_price:g} is above the Amazon price ₹{competitor:g} for {row.asin}.")
-	kg = chargeable_kg(frappe.get_doc("Supplier Product", row.supplier_product), gates)
-
-	def at(value):
-		fee = price.amazon_fee(row.asin or row.similar_asin, value, kg, gates)
-		if fee is None:
-			frappe.throw(f"No Amazon fee estimate for {row.asin} at ₹{value:g}; try again later.")
-		return fee, price.margins(value, fee, row.landed_cost, row.gst_rate, gates)
-
-	fee, m = at(new_price)
-	if not price.passes(m, gates):
-		frappe.throw(f"₹{new_price:g} for {row.asin} fails the margin gates (gross {m['gross_pct']}%).")
-	if new_price > price.FEE_BAND_TOP and m["net"] < at(price.BELOW_FEE_BAND)[1]["net"]:
-		frappe.throw(f"₹{new_price:g} earns less than ₹{price.BELOW_FEE_BAND}: above ₹{price.FEE_BAND_TOP} the referral fee takes more than the price adds.")
-	row.update({
-		"launch_price": new_price,
-		"amazon_fees": round(fee, 2),
-		"gross_margin": m["gross"],
-		"gross_margin_pct": m["gross_pct"],
-		"net_margin": m["net"],
-		"net_margin_pct": m["net_pct"],
-	})
+	results, values = checks.price_checks(row, new_price, gates)
+	failed = next((c["reason"] for c in results if c["result"] != "pass"), None)
+	if failed:
+		frappe.throw(failed)
+	row.update(values)
 
 
 @frappe.whitelist(methods=["POST"])
 def reject(candidate, reason):
-	frappe.only_for(DECIDERS)
-	candidate = shown_candidate(candidate)
+	candidate = decidable(candidate)
 	if not (reason or "").strip():
 		frappe.throw("Give a reason to reject.")
 	candidate.status = "Rejected"
 	candidate.reject_reason = reason.strip()
 	candidate.decided_by = frappe.session.user
 	candidate.decided_on = now_datetime()
+	if candidate.new_listing:
+		discard_drafts(candidate.variants)
 	candidate.save(ignore_permissions=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def draft_again(candidate):
+	candidate = decidable(candidate)
+	if not candidate.new_listing:
+		frappe.throw(f"{candidate.name} joins listings already on Amazon; it has no draft.")
+	if candidate.listing_status == "Drafting":
+		frappe.throw("The listing is being drafted now.")
+	draft.queue(candidate.name)
+	return {"queued": True}
+
+
+def discard_drafts(rows):
+	for row in rows:
+		if row.item and frappe.db.get_value("Amazon Product Listing", {"name": row.item, "asin": ("is", "not set"), "listing_status": "incomplete"}):
+			frappe.delete_doc("Amazon Product Listing", row.item, ignore_permissions=True)
+		row.item = None
