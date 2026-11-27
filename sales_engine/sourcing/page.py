@@ -1,4 +1,7 @@
+from urllib.parse import quote
+
 import frappe
+from alaiy_os import image_store
 from alaiy_os_commerce.permissions import allowed_customers
 
 from sales_engine.sourcing.common import missing, retailer
@@ -62,6 +65,27 @@ def card(candidate, chosen, net_gate, rates):
 	if "checks" in chosen:
 		out["checks"] = [{"step": c.step, "check": c.check, "variant_id": c.variant_id, "result": c.result, "reason": c.reason} for c in candidate.checks]
 	out["variants"] = [variant(row, chosen, net_gate) for row in passing]
+	if candidate.new_listing:
+		out.update(listing_status=candidate.listing_status or None, listing_error=candidate.listing_error, drafts=drafts(passing))
+	return out
+
+
+def drafts(rows):
+	out = []
+	for row in rows:
+		listing = frappe.db.get_value("Amazon Product Listing", row.item, ["title", "review_notes", "not_listable"], as_dict=True) if row.item else None
+		if not listing:
+			continue
+		main = frappe.db.get_value("Amazon Listing Image", {"parenttype": "Amazon Product Listing", "parent": row.item, "is_main": 1}, "image_url")
+		out.append({
+			"variant_id": row.variant_id,
+			"sku": row.item,
+			"title": listing.title,
+			"main_image": image_store.viewable_url(main) if main else None,
+			"review_notes": [line for line in (listing.review_notes or "").splitlines() if line.strip()],
+			"not_listable": listing.not_listable,
+			"url": f"/channels/amazon/drafts/{quote(row.item, safe='')}",
+		})
 	return out
 
 

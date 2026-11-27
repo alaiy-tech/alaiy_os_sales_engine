@@ -3,7 +3,6 @@ from alaiy_os_commerce.utils import as_administrator
 from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 
-from sales_engine.listing import draft
 from sales_engine.proposals import checks, create, gates_version
 from sales_engine.proposals.decide import may_decide
 from sales_engine.sourcing import approve, nayaglobal, price
@@ -69,17 +68,11 @@ def add_variants(proposal, variant_ids):
 	proposal.follow_up = next((v["proposal"] for v in outcome.values() if v.get("proposal")), None)
 
 
-def draft_new_asin(proposal):
-	draft.run(proposal.sourcing_candidate)
-	proposal.result, proposal.follow_up = frappe.db.get_value(PROPOSAL, proposal.name, ["result", "follow_up"])
-	return frappe.parse_json(proposal.result)["runs"][-1]["error"]
-
-
 def build_call(proposal):
 	payload = frappe.parse_json(proposal.payload or "{}")
 	kind, sku = proposal.kind, proposal.sku
 
-	if kind == "list_product" and not payload.get("new_asin"):
+	if kind == "list_product":
 		return {"function": f"{LISTINGS}.create_listing", "args": {"sku": sku, **{field: payload[field] for field in OFFER_FIELDS}}}
 	if kind == "price_change":
 		payload["price_before"] = frappe.db.get_value("Amazon Product Listing", sku, "price")
@@ -150,11 +143,6 @@ def apply(proposal, settings):
 			frappe.db.rollback(save_point="add_variants")
 			raise
 		proposal.dry_run, proposal.status, proposal.error = 0, "Applied", None
-		return
-	if proposal.kind == "list_product" and payload.get("new_asin"):
-		error = draft_new_asin(proposal)
-		proposal.dry_run = 0
-		proposal.status, proposal.error = ("Failed", error) if error else ("Applied", None)
 		return
 
 	if settings.live_writes and not frappe.conf.get("sales_engine_allow_live_writes"):

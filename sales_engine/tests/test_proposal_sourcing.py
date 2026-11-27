@@ -3,9 +3,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from sales_engine.listing import draft
 from sales_engine.proposals import apply, create, decide, sources
-from sales_engine.sourcing import approve
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, no_commit, set_single, set_up_store
 from sales_engine.tests.test_sourcing_approve import APPLY_USER, DETAIL, PROPOSAL, shown
 
@@ -37,7 +35,6 @@ class TestProposalSourcing(IntegrationTestCase):
 			"preview": patch(f"{LISTINGS}.preview_asin_creation", return_value={"ready": True, "blockers": []}),
 			"request": patch("sales_engine.sourcing.nayaglobal.requests.request", side_effect=AssertionError("sent")),
 			"enqueue": patch("frappe.enqueue"),
-			"draft": patch("sales_engine.listing.draft.draft"),
 		}
 		self.mocks = {name: p.start() for name, p in self.patches.items()}
 
@@ -49,44 +46,6 @@ class TestProposalSourcing(IntegrationTestCase):
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
-
-	def new_listing(self):
-		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
-		result = approve.approve(self.candidate.name, ["21", "22"], {}, 1, 1)
-		self.mocks["draft"].return_value = (result["items"], {sku: {"model": "claude-listing-test", "photos_kept": [], "photos_dropped": [], "error": None} for sku in result["items"]})
-		return result
-
-	def publish_listings(self):
-		return frappe.get_all(PROPOSAL, {"kind": "publish_listing", "sourcing_candidate": self.candidate.name}, ["name", "sku", "status"], order_by="creation asc")
-
-	def test_draft_again_adds_to_the_log_and_reuses_the_open_publish_listing(self):
-		result = self.new_listing()
-		name = result["proposals"][0]
-		apply.run(name)
-		first = self.publish_listings()
-		self.assertEqual(len(first), 2)
-
-		draft.run(self.candidate.name)
-		proposal = frappe.get_doc(PROPOSAL, name)
-		runs = frappe.parse_json(proposal.result)["runs"]
-		self.assertEqual(len(runs), 2)
-		self.assertEqual(list(runs[1]["skus"]), result["items"])
-		self.assertEqual(self.publish_listings(), first)
-		self.assertEqual(proposal.follow_up, first[0].name)
-
-	def test_a_failed_draft_fails_the_apply_and_logs_the_error(self):
-		name = self.new_listing()["proposals"][0]
-		self.mocks["draft"].side_effect = ValueError("listing copy failed: no reply")
-		apply.run(name)
-		proposal = frappe.get_doc(PROPOSAL, name)
-		self.assertEqual(proposal.status, "Failed")
-		self.assertIn("listing copy failed: no reply", proposal.error)
-		runs = frappe.parse_json(proposal.result)["runs"]
-		self.assertEqual(len(runs), 1)
-		self.assertIn("listing copy failed: no reply", runs[0]["error"])
-		self.assertEqual(runs[0]["skus"], {})
-		self.assertEqual(self.publish_listings(), [])
-		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Failed")
 
 	def gst(self):
 		gates = frappe.get_single("Sourcing Gates")
@@ -168,21 +127,6 @@ class TestProposalSourcing(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "status"), "Failed")
 		self.assertIn("new listing", frappe.db.get_value(PROPOSAL, name, "error"))
 		self.assertEqual(frappe.db.count(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}), 0)
-
-	def test_a_publish_listing_that_cannot_be_made_is_logged_and_draft_never_raises(self):
-		name = self.new_listing()["proposals"][0]
-		self.mocks["preview"].side_effect = RuntimeError("definitions down")
-		apply.run(name)
-		proposal = frappe.get_doc(PROPOSAL, name)
-		self.assertEqual(proposal.status, "Failed")
-		self.assertIn("definitions down", proposal.error)
-		runs = frappe.parse_json(proposal.result)["runs"]
-		self.assertIn("definitions down", runs[0]["error"])
-		self.assertEqual(len(runs[0]["skus"]), 2)
-		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafted")
-
-		draft.run(self.candidate.name)
-		self.assertEqual(len(frappe.parse_json(frappe.db.get_value(PROPOSAL, name, "result"))["runs"]), 2)
 
 	def test_propose_variants_refuses_an_unknown_variant(self):
 		self.assertRaises(frappe.ValidationError, sources.propose_variants, self.candidate.name, ["99"])

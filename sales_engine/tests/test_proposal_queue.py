@@ -186,7 +186,6 @@ class TestProposalQueue(IntegrationTestCase):
 		self.assertEqual(words("place_ng_order", {"quantity": 3, "variant_id": "21"}), "NayaGlobal order: 3 × variant 21")
 		self.assertEqual(words("restock_po", {"quantity": 10, "variant_id": "21"}), "NayaGlobal restock: 10 × variant 21")
 		self.assertEqual(words("list_product", OFFER), f"List {self.sku} on B0RED at ₹649, quantity 30")
-		self.assertEqual(words("list_product", {"new_asin": 1}, sku=None), f"Draft a new Amazon listing for {c}")
 		self.assertEqual(words("publish_listing", {"fields": {"item_name": "Cat ball"}}), "Update B0RED: item_name")
 		self.assertEqual(words("publish_listing", {"fields": {}}, sku=self.unlisted), f"Create a new ASIN for {self.unlisted}")
 		self.assertEqual(words("add_variants", {"variant_ids": ["21", "22"]}, sku=None), f"Add variants 21, 22 of {c}")

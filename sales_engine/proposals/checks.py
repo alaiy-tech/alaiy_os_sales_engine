@@ -100,7 +100,7 @@ def run(proposal):
 	payload = frappe.parse_json(proposal.payload or "{}")
 	kind = proposal.kind
 
-	if kind == "list_product" and not payload.get("new_asin"):
+	if kind == "list_product":
 		gates, _ = price.price_gates()
 		row = sourced_row(proposal.sku)
 		if not row:

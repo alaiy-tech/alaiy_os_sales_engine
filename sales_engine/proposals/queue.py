@@ -23,8 +23,6 @@ def words(proposal):
 	if kind == "price_change":
 		before = payload["price_before"] if "price_before" in payload else listing.price
 		return f"Price {money(before)} → {money(payload.get('price'))}"
-	if kind == "list_product" and payload.get("new_asin"):
-		return f"Draft a new Amazon listing for {proposal.sourcing_candidate}"
 	if kind == "list_product":
 		return f"List {sku} on {payload.get('asin')} at {money(payload.get('price'))}, quantity {payload.get('quantity')}"
 	if kind == "pause":
@@ -66,7 +64,7 @@ def changes():
 		"words": words(p),
 		"why": p.why,
 		"checks": frappe.parse_json(p.checks_at_creation or "[]"),
-		"price_editable": p.kind in PRICED_KINDS and not frappe.parse_json(p.payload or "{}").get("new_asin"),
+		"price_editable": p.kind in PRICED_KINDS,
 		"draft_url": f"/channels/amazon/drafts/{quote(p.sku, safe='')}" if p.kind == "publish_listing" and p.sku else None,
 	} for p in rows])
 

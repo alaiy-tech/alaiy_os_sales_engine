@@ -9,7 +9,7 @@ from frappe.tests import IntegrationTestCase
 from sales_engine.listing import review
 from sales_engine.proposals import create
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_up_store
-from sales_engine.tests.test_listing_draft import approved_gap, store_connection
+from sales_engine.tests.test_listing_draft import gap_with_items, store_connection
 
 USER = "_test_listing_review@example.com"
 PROPOSAL = "Sales Engine Proposal"
@@ -25,7 +25,7 @@ class TestListingReview(IntegrationTestCase):
 		store_connection()
 		set_role_permissions()
 		make_retailer_user(USER, CUSTOMER)
-		self.candidate = approved_gap()
+		self.candidate = gap_with_items()
 		self.sku = next(row.item for row in self.candidate.variants if row.variant_id == "31")
 		listings.draft_listing(
 			self.sku, title="Cat Ball Red", description="A ball.", price=649, quantity=30, product=self.sku,
@@ -54,7 +54,7 @@ class TestListingReview(IntegrationTestCase):
 		self.assertEqual((draft["title"], draft["bullets"], draft["keywords"]), ("Cat Ball Red", ["ONE - a"], ["kitten toy"]))
 		self.assertEqual(draft["review_notes"], ["Material not given", "Product type from similar ASIN B0SIM"])
 		self.assertEqual([image["is_main"] for image in draft["images"]], [1, 0])
-		self.assertEqual((draft["listing_status"], draft["listing_error"]), ("Drafting", None))
+		self.assertEqual((draft["listing_status"], draft["listing_error"]), ("Drafted", None))
 
 	def test_save_draft_writes_back(self):
 		draft = review.save_draft(self.sku, "Round Cat Ball", ["A - 1", "B - 2", "C - 3", "D - 4", "E - 5"], "New text.", ["kitten ball"])

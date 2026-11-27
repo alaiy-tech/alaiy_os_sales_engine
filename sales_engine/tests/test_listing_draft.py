@@ -1,15 +1,14 @@
 from unittest.mock import patch
 
 import frappe
+from alaiy_os_commerce.curation import make_item_as_system
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.listing import draft, images
-from sales_engine.sourcing import approve
 from sales_engine.sourcing.common import NotSet
 from sales_engine.tests.sourcing_fixtures import STORE, gated, no_commit, product, set_single, set_up_store, variant
 
 CAT = product("3001", [variant("31", "Red"), variant("32", "Blue")])
-DETAIL = {"id": "3001", "variants": [{"id": "31", "stock": 50}, {"id": "32", "stock": 12}]}
 RED, BLUE, SHARED = "https://img.example.test/31.jpg", "https://img.example.test/32.jpg", "https://img.example.test/3001.jpg"
 
 
@@ -39,20 +38,23 @@ def store_connection():
 	frappe.db.set_value("Amazon Connection", STORE, "primary_marketplace", "A21TJRUUN4KGV")
 
 
-def approved_gap():
+def shown_gap():
 	candidate = gated(CAT)
 	candidate.status = "Shown"
 	candidate.new_listing = 1
 	for row in candidate.variants:
 		row.update({"passed": 1, "similar_asin": "B0SIM", "launch_price": 649, "landed_cost": 270.3, "gst_rate": 18})
 	candidate.save(ignore_permissions=True)
-	with (
-		patch("sales_engine.sourcing.approve.nayaglobal.product_detail", return_value=DETAIL),
-		patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-		patch("sales_engine.sourcing.approve.frappe.enqueue"),
-	):
-		approve.approve(candidate.name, ["31", "32"], {}, 1, 1)
-	return frappe.get_doc("Sourcing Candidate", candidate.name)
+	return candidate
+
+
+def gap_with_items():
+	candidate = shown_gap()
+	candidate.listing_status = "Drafted"
+	for row in candidate.variants:
+		row.item = make_item_as_system(row.supplier_product)
+	candidate.save(ignore_permissions=True)
+	return candidate
 
 
 class TestListingDraft(IntegrationTestCase):
@@ -62,7 +64,7 @@ class TestListingDraft(IntegrationTestCase):
 		self.no_commit.start()
 		set_up_store()
 		store_connection()
-		self.candidate = approved_gap()
+		self.candidate = shown_gap()
 		self.write = patch("sales_engine.listing.copy.write", return_value=(reply(), []))
 		self.edit = patch("sales_engine.listing.images.edit", side_effect=lambda url, instruction, name: f"/files/e-{name}")
 		self.check = patch("sales_engine.listing.images.check", return_value=(True, ""))
@@ -82,20 +84,22 @@ class TestListingDraft(IntegrationTestCase):
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def rows(self):
-		return {row.variant_id: frappe.get_doc("Amazon Product Listing", row.item) for row in self.candidate.variants if row.kept}
+		rows = frappe.get_doc("Sourcing Candidate", self.candidate.name).variants
+		return {row.variant_id: frappe.get_doc("Amazon Product Listing", row.item) for row in rows if row.passed and row.item}
 
-	def test_one_incomplete_row_per_kept_variant(self):
+	def test_one_incomplete_row_per_passing_variant_before_approval(self):
 		skus, _ = draft.draft(self.candidate)
 		self.assertEqual(len(skus), 2)
-		variants = {row.variant_id: row for row in self.candidate.variants}
+		variants = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
+		self.assertEqual([variants[v].item for v in ("31", "32")], skus)
+		self.assertEqual([frappe.db.get_value("Supplier Product", variants[v].supplier_product, "item") for v in ("31", "32")], skus)
 		for variant_id, row in self.rows().items():
 			self.assertEqual((row.listing_status, row.connection), ("incomplete", STORE))
-			self.assertEqual((row.price, row.quantity), (variants[variant_id].launch_price, variants[variant_id].listed_qty))
+			self.assertEqual((row.price, row.quantity), (649, 0))
 			self.assertEqual(row.product, variants[variant_id].item)
 			self.assertEqual(len(row.bullet_points), 5)
 			self.assertEqual([k.keyword for k in row.keywords], ["kitten toy rolling"])
 		self.assertEqual(self.rows()["31"].title, "Cat Ball Red")
-		self.assertEqual(self.rows()["32"].quantity, 7)
 		self.assertIn("Material not given by the supplier", self.rows()["31"].review_notes)
 
 	def test_each_variant_leads_with_its_own_photo(self):
@@ -248,7 +252,7 @@ class TestListingDraft(IntegrationTestCase):
 
 	def test_single_photo_product(self):
 		frappe.db.delete("Supplier Product Image", {"parent": ("in", [row.supplier_product for row in self.candidate.variants]), "idx": (">", 1)})
-		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, "kept", 0)
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, "passed", 0)
 		self.candidate.reload()
 		self.mocks["write"].return_value = (reply(title_per_variant={"31": "Cat Ball Red"}, photos=[{"photo": 1, "use": "variant_main", "action": "clean", "remove": "the logo"}]), [])
 		skus, _ = draft.draft(self.candidate)
@@ -283,6 +287,24 @@ class TestListingDraft(IntegrationTestCase):
 	def test_run_marks_drafted(self):
 		draft.run(self.candidate.name)
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafted")
+
+	def test_after_approval_only_kept_variants_are_drafted(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "status", "Approved")
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "31"}, "kept", 1)
+		skus, _ = draft.draft(frappe.get_doc("Sourcing Candidate", self.candidate.name))
+		self.assertEqual(list(self.rows()), ["31"])
+		self.assertEqual(skus, [self.rows()["31"].name])
+
+	def test_each_run_is_logged_on_the_candidate_and_makes_no_proposal(self):
+		draft.run(self.candidate.name)
+		self.mocks["write"].side_effect = ValueError("no reply")
+		draft.run(self.candidate.name)
+		runs = frappe.parse_json(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_runs"))
+		self.assertEqual(len(runs), 2)
+		self.assertEqual((sorted(runs[0]["skus"]), runs[0]["error"]), (sorted(row.name for row in self.rows().values()), None))
+		self.assertEqual(runs[1]["skus"], {})
+		self.assertIn("no reply", runs[1]["error"])
+		self.assertEqual(frappe.db.count("Sales Engine Proposal", {"sourcing_candidate": self.candidate.name}), 0)
 
 	def test_the_log_has_the_model_and_the_photos_kept_and_dropped_per_sku(self):
 		self.mocks["check"].side_effect = lambda original, edited, asked: (False, "text still there") if original == BLUE else (True, "")

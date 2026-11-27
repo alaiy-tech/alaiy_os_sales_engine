@@ -40,6 +40,8 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
 .decide input[type=text] { flex: 1; min-width: 220px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 6px; padding: 5px 14px; cursor: pointer; font-weight: 600; }
 .btn.ghost { background: var(--card); color: var(--bad); border-color: var(--bad); }
+.btn.plain { background: var(--card); color: var(--accent); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
 .msg { font-size: 13px; }
 .empty { color: var(--soft); padding: 24px; text-align: center; }
 .list { display: grid; gap: 16px; }
@@ -140,6 +142,25 @@ function variantTable(card) {
 	return t;
 }
 
+function draftBlock(card) {
+	const box = el("div", "facts");
+	if (card.listing_status === "Drafting") { box.appendChild(el("div", "nodata", "The listing agent is drafting the listing. Reload in a minute or two.")); return box; }
+	if (card.listing_status === "Failed") box.appendChild(el("div", "fail", "The draft failed: " + (card.listing_error || "no reason given")));
+	if (!card.listing_status) box.appendChild(el("div", "nodata", "Not drafted yet."));
+	for (const d of card.drafts || []) {
+		const row = el("div", "row imgs");
+		if (d.main_image) { const i = el("img"); i.src = d.main_image; row.appendChild(i); }
+		const text = el("div");
+		text.appendChild(el("div", null, "Variant " + d.variant_id + ": " + (d.title || "no title")));
+		if (d.not_listable) text.appendChild(el("div", "fail", "Not listable"));
+		d.review_notes.forEach((n) => text.appendChild(el("div", "nodata", n)));
+		text.appendChild(link(d.url, "Review or edit the draft"));
+		row.appendChild(text);
+		box.appendChild(row);
+	}
+	return box;
+}
+
 function render(card) {
 	const box = el("section", "card");
 	const h = el("h2"); h.appendChild(el("span", "rank", "#" + card.rank)); h.appendChild(el("span", null, card.title || card.offer_id)); box.appendChild(h);
@@ -148,13 +169,14 @@ function render(card) {
 	const facts = el("div", "facts");
 	facts.appendChild(el("div", null, "NayaGlobal product " + card.offer_id));
 	facts.appendChild(el("div", null, "HS code " + (card.hs_code || "not set") + " · GST " + (card.gst_rate == null ? "not set" : card.gst_rate + "%")));
-	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing: no Amazon listing is the same product (a gap in the market). Demand and Amazon fees are judged on the closest similar item. Approving makes the Items; the Amazon listing comes later."));
+	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing: no Amazon listing is the same product (a gap in the market). Demand and Amazon fees are judged on the closest similar item. The listing agent drafts the listing before you decide; approving publishes the variants you keep."));
 	if ("ng_monthly_sales" in card) facts.appendChild(el("div", null, "Sold a month at NayaGlobal: " + num(card.ng_monthly_sales)));
 	if (card.ng_supplier_scores) facts.appendChild(el("div", null, "Supplier rating: " + (card.ng_supplier_scores.rating ?? "—")));
 	if (card.amazon_family) { const f = el("div", null, "Amazon family: "); f.appendChild(link(card.amazon_family.url, card.amazon_family.parent_asin)); f.appendChild(document.createTextNode(" — " + (card.amazon_family.reason || ""))); facts.appendChild(f); }
 	top.appendChild(facts);
 	box.appendChild(top);
 	box.appendChild(variantTable(card));
+	if (card.new_listing) box.appendChild(draftBlock(card));
 	if (card.checks) {
 		const d = el("details"); d.appendChild(el("summary", null, "Every check (" + card.checks.length + ")"));
 		const t = el("table");
@@ -176,6 +198,21 @@ function render(card) {
 	const reject = el("button", "btn ghost", "Reject");
 	const msg = el("span", "msg");
 	[approve, reason, reject, msg].forEach((n) => decide.appendChild(n));
+	if (card.new_listing && card.listing_status !== "Drafted") {
+		approve.disabled = true;
+		approve.title = card.listing_status === "Drafting" ? "Wait for the draft" : "Draft the listing first";
+	}
+	if (card.new_listing && card.listing_status !== "Drafting") {
+		const again = el("button", "btn plain", card.listing_status ? "Draft again" : "Draft the listing");
+		decide.insertBefore(again, msg);
+		again.onclick = async () => {
+			try {
+				await call("sourcing.approve.draft_again", { candidate: card.name }, true);
+				again.remove(); approve.disabled = true;
+				msg.className = "msg"; msg.textContent = "Drafting now; reload the page in a minute or two.";
+			} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
+		};
+	}
 	box.appendChild(decide);
 
 	approve.onclick = async () => {
@@ -185,7 +222,7 @@ function render(card) {
 		rows.forEach((r) => { const p = r.querySelector(".price"); if (p && Number(p.value) !== Number(p.dataset.launch)) prices[r.dataset.variant] = Number(p.value); });
 		try {
 			const done = await call("sourcing.approve.approve", { candidate: card.name, keep, prices, paired_ok: paired.checked ? 1 : 0, no_approval_needed: noApproval.checked ? 1 : 0 }, true);
-			box.replaceChildren(el("div", "pass", "Approved: Items " + done.items.join(", ") + (card.new_listing ? ". The Amazon listing is still to be made." : ". The Amazon offers are prepared, not published.")));
+			box.replaceChildren(el("div", "pass", "Approved: Items " + done.items.join(", ") + (card.new_listing ? ". Publishing the drafts now (a dry run unless live writes are on)." : ". The Amazon offers are prepared, not published.")));
 		} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
 	};
 	reject.onclick = async () => {

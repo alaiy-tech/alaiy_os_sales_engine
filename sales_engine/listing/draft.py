@@ -1,14 +1,13 @@
 import frappe
+from alaiy_os_commerce.curation import make_item_as_system
 from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings, product_types
 from frappe.utils import now_datetime
 
 from sales_engine.listing import copy, images
-from sales_engine.proposals import create
 from sales_engine.sourcing import amazon, claude
 from sales_engine.sourcing.common import NotSet, required
 
-PROPOSAL = "Sales Engine Proposal"
 NOT_APPLICABLE = [{"value": "not_applicable"}]
 
 
@@ -42,43 +41,23 @@ def queue(candidate):
 
 def run(candidate):
 	frappe.db.savepoint("listing_draft")
-	skus, log = [], {}
+	log = {}
 	try:
-		skus, log = draft(frappe.get_doc("Sourcing Candidate", candidate))
+		_, log = draft(frappe.get_doc("Sourcing Candidate", candidate))
 		values = {"listing_status": "Drafted", "listing_error": None}
 	except Exception:
 		frappe.db.rollback(save_point="listing_draft")
 		frappe.log_error(f"Listing draft failed for {candidate}", frappe.get_traceback())
 		values = {"listing_status": "Failed", "listing_error": frappe.get_traceback().strip().splitlines()[-1]}
 	frappe.db.set_value("Sourcing Candidate", candidate, values)
-	record(candidate, skus, {"at": str(now_datetime()), "error": values["listing_error"], "skus": log})
+	record(candidate, {"at": str(now_datetime()), "error": values["listing_error"], "skus": log})
 	frappe.db.commit()
 
 
-def record(candidate, skus, run_log):
-	proposal = next((
-		p for p in frappe.get_all(PROPOSAL, {"sourcing_candidate": candidate, "kind": "list_product"}, ["name", "payload", "result"], order_by="creation desc")
-		if frappe.parse_json(p.payload or "{}").get("new_asin")
-	), None)
-	if not proposal:
-		return
-	customer = frappe.db.get_value("Sourcing Candidate", candidate, "customer")
-	follow_ups = []
-	try:
-		for sku in skus:
-			name = frappe.db.get_value(PROPOSAL, {"kind": "publish_listing", "sku": sku, "status": "Open"}, "name")
-			if not name:
-				name = create.create("publish_listing", customer, "apply", {}, f"Drafted for {candidate}; review the draft and publish it", sku=sku, sourcing_candidate=candidate).name
-			follow_ups.append(name)
-	except Exception as e:
-		frappe.log_error(f"Publish listing for {candidate} failed", frappe.get_traceback())
-		run_log["error"] = f"publish_listing for {sku} could not be made: {str(e) or type(e).__name__}"
-	result = frappe.parse_json(proposal.result or "{}")
-	result.setdefault("runs", []).append(run_log)
-	values = {"result": frappe.as_json(result)}
-	if follow_ups:
-		values["follow_up"] = follow_ups[0]
-	frappe.db.set_value(PROPOSAL, proposal.name, values)
+def record(candidate, run_log):
+	runs = frappe.parse_json(frappe.db.get_value("Sourcing Candidate", candidate, "listing_runs") or "[]")
+	runs.append(run_log)
+	frappe.db.set_value("Sourcing Candidate", candidate, "listing_runs", frappe.as_json(runs))
 
 
 def draft(candidate):
@@ -86,9 +65,13 @@ def draft(candidate):
 	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_brand", "listing_country_of_origin")
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "fulfillment_channel")
-	rows = [row for row in candidate.variants if row.kept and row.item]
+	rows = [row for row in candidate.variants if (row.kept if candidate.status == "Approved" else row.passed)]
 	if not rows:
-		raise ValueError(f"{candidate.name} has no kept variants with an Item")
+		raise ValueError(f"{candidate.name} has no variants to draft")
+	for row in rows:
+		if not row.item:
+			row.item = make_item_as_system(row.supplier_product)
+			frappe.db.set_value("Sourcing Candidate Variant", row.name, "item", row.item)
 	sources = {row.variant_id: frappe.get_doc("Supplier Product", row.supplier_product) for row in rows}
 
 	photos, by_url = [], {}
@@ -192,7 +175,7 @@ def draft(candidate):
 			"brand": settings.listing_brand,
 			"description": reply.get("description") or "",
 			"price": row.launch_price,
-			"quantity": row.listed_qty,
+			"quantity": row.listed_qty or 0,
 			"fulfillment_channel": gates.fulfillment_channel,
 			"product": row.item,
 		}

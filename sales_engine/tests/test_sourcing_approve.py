@@ -1,15 +1,17 @@
 from unittest.mock import patch
 
 import frappe
+from alaiy_os_commerce.curation import make_item_as_system
+from alaiy_os_connector_amazon_sp_api.spapi import listings
 from frappe.tests import IntegrationTestCase
 
-from sales_engine.proposals import apply
 from sales_engine.sourcing import approve
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, SUPPLIER, gated, no_commit, product, set_single, set_up_store, variant
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, SUPPLIER, gated, no_commit, product, set_single, set_up_store, variant
 from sales_engine.tests.test_sourcing_records import make_user
 
 PROPOSAL = "Sales Engine Proposal"
 APPLY_USER = "_test_proposal_apply@example.com"
+LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
 
 BALL = product("2001", [variant("21", "Red", stock=50), variant("22", "Green", stock=12)])
 DETAIL = {"id": "2001", "variants": [{"id": "21", "stock": 50}, {"id": "22", "stock": 12}]}
@@ -91,36 +93,63 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.assertEqual([c.kwargs["job_id"] for c in self.enqueued.call_args_list], [f"proposal-apply-{name}" for name in result["proposals"]])
 		self.assertEqual({c.args[0] for c in self.enqueued.call_args_list}, {"sales_engine.proposals.apply.run"})
 
-	def test_approving_a_new_listing_creates_one_proposal_and_its_apply_drafts(self):
+	def drafted_gap(self):
+		from sales_engine.tests.test_listing_draft import store_connection
+
+		store_connection()
+		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		candidate.update({"new_listing": 1, "listing_status": "Drafted"})
+		for row in candidate.variants:
+			row.item = make_item_as_system(row.supplier_product)
+			listings.draft_listing(row.item, title=f"Ball {row.variant_id}", price=649, quantity=0, product=row.item, images=[{"url": "/files/m.png", "is_main": 1}], connection=STORE, ignore_permissions=True)
+		candidate.save(ignore_permissions=True)
+		return {row.variant_id: row.item for row in candidate.variants}
+
+	def test_a_new_listing_waits_for_its_draft(self):
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
-		result = self.approve()
-		self.assertEqual(len(result["proposals"]), 1)
+		for status, words in ((None, "not been drafted"), ("Drafting", "still being drafted"), ("Failed", "draft failed")):
+			frappe.db.set_value("Sourcing Candidate", self.candidate.name, "listing_status", status)
+			with self.assertRaisesRegex(frappe.ValidationError, words):
+				self.approve()
+		self.assertEqual(frappe.db.count(PROPOSAL, {"sourcing_candidate": self.candidate.name}), 0)
+
+	def test_approving_a_drafted_new_listing_approves_publishing_the_kept_drafts(self):
+		skus = self.drafted_gap()
+		with patch(f"{LISTINGS}.preview_asin_creation", return_value={"ready": True, "blockers": []}):
+			result = self.approve(keep=["21"])
+		self.assertEqual(result["items"], [skus["21"]])
 		proposal = frappe.get_doc(PROPOSAL, result["proposals"][0])
-		self.assertEqual((proposal.kind, proposal.status, proposal.decided_by), ("list_product", "Approved", "Administrator"))
-		self.assertFalse(proposal.sku)
-		self.assertEqual(frappe.parse_json(proposal.payload), {"new_asin": 1})
+		self.assertEqual(len(result["proposals"]), 1)
+		self.assertEqual((proposal.kind, proposal.status, proposal.created_by_kind, proposal.decided_by), ("publish_listing", "Approved", "sourcing", "Administrator"))
+		self.assertEqual((proposal.sku, proposal.variant_id, proposal.sourcing_candidate), (skus["21"], "21", self.candidate.name))
+		applies = [c.kwargs["job_id"] for c in self.enqueued.call_args_list if c.args[0] == "sales_engine.proposals.apply.run"]
+		self.assertEqual(applies, [f"proposal-apply-{proposal.name}"])
+		self.assertEqual(frappe.db.get_value("Amazon Product Listing", skus["21"], ["price", "quantity"]), (649, 30))
+		self.assertFalse(frappe.db.exists("Amazon Product Listing", skus["22"]))
+		rows = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
+		self.assertEqual((rows["21"].item, rows["22"].item, rows["21"].offer), (skus["21"], None, None))
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Approved")
+		self.assertFalse(frappe.db.exists(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}))
+
+	def test_a_kept_variant_without_a_draft_is_refused(self):
+		skus = self.drafted_gap()
+		frappe.delete_doc("Amazon Product Listing", skus["22"], ignore_permissions=True)
+		with self.assertRaisesRegex(frappe.ValidationError, "Variant 22 has no listing draft"):
+			self.approve()
+
+	def test_rejecting_a_new_listing_deletes_its_drafts(self):
+		skus = self.drafted_gap()
+		approve.reject(self.candidate.name, "Not for this store")
+		self.assertFalse(any(frappe.db.exists("Amazon Product Listing", sku) for sku in skus.values()))
+		self.assertFalse(any(row.item for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants))
+
+	def test_draft_again_queues_the_draft(self):
+		self.assertRaisesRegex(frappe.ValidationError, "no draft", approve.draft_again, self.candidate.name)
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, {"new_listing": 1, "listing_status": "Failed"})
+		self.assertEqual(approve.draft_again(self.candidate.name), {"queued": True})
+		self.assertEqual(self.enqueued.call_args.args[0], "sales_engine.listing.draft.run")
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafting")
-		self.assertEqual([c.kwargs["job_id"] for c in self.enqueued.call_args_list], [f"proposal-apply-{proposal.name}"])
-
-		if not frappe.db.exists("User", APPLY_USER):
-			frappe.get_doc({"doctype": "User", "email": APPLY_USER, "first_name": "Apply", "send_welcome_email": 0}).insert(ignore_permissions=True)
-		set_single("Sales Engine Settings", {"apply_user": APPLY_USER, "live_writes": 0})
-		log = {sku: {"model": "claude-listing-test", "photos_kept": ["/files/a.png"], "photos_dropped": [], "error": None} for sku in result["items"]}
-		with (
-			patch("sales_engine.listing.draft.draft", return_value=(result["items"], log)),
-			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value={"ready": True, "blockers": []}),
-		):
-			apply.run(proposal.name)
-
-		proposal.reload()
-		self.assertEqual((proposal.status, proposal.error, proposal.dry_run), ("Applied", None, 0))
-		runs = frappe.parse_json(proposal.result)["runs"]
-		self.assertEqual(len(runs), 1)
-		self.assertEqual((runs[0]["skus"], runs[0]["error"]), (log, None))
-		publish = frappe.get_all(PROPOSAL, {"kind": "publish_listing", "sourcing_candidate": self.candidate.name}, ["name", "sku", "status", "created_by_kind", "customer"], order_by="creation asc")
-		self.assertEqual([(p.sku, p.status, p.created_by_kind, p.customer) for p in publish], [(sku, "Open", "apply", CUSTOMER) for sku in result["items"]])
-		self.assertEqual(proposal.follow_up, publish[0].name)
-		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafted")
+		self.assertRaisesRegex(frappe.ValidationError, "being drafted now", approve.draft_again, self.candidate.name)
 
 	def test_a_retailer_of_the_store_may_approve(self):
 		retailer = make_user("Retailer")
@@ -189,10 +218,3 @@ class TestSourcingApprove(IntegrationTestCase):
 		row = next(r for r in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants if r.variant_id == "21")
 		self.assertEqual(frappe.parse_json(row.offer)["quantity"], 30)
 
-	def test_approving_a_new_listing_makes_items_without_an_offer(self):
-		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
-		result = self.approve(keep=["21"])
-		self.assertEqual(len(result["items"]), 1)
-		row = next(r for r in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants if r.variant_id == "21")
-		self.assertFalse(row.offer)
-		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Approved")
