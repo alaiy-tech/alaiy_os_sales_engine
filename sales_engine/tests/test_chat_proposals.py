@@ -146,7 +146,29 @@ class TestChatProposals(IntegrationTestCase):
 		self.assertIn("exceeds the 20% per-change limit", str(refused.exception))
 		self.assertFalse(frappe.db.exists(PROPOSAL, {"chat_session": "chat-one"}))
 
+	def listing(self, sku, asin):
+		frappe.get_doc({"doctype": "Amazon Product Listing", "name": sku, "sku": sku, "connection": STORE, "asin": asin}).db_insert()
+
+	def test_a_listing_edit_may_change_only_content_fields(self):
+		self.listing(PAUSED, "B0PAUSE")
+		session = merchant.session_context("chat-one")
+		for field in ("quantity", "condition", "item_name"):
+			self.assertRaisesRegex(ChangeNotApplicable, f"not {field}$", asyncio.run, self.backend().stage_listing_update(session, PAUSED, {"title": "Rolling cat ball", field: "x"}))
+		self.assertFalse(frappe.db.exists(PROPOSAL, {"chat_session": "chat-one"}))
+		fields = {"title": "Rolling cat ball", "description": "Rolls.", "bullet_points": "Rolls", "keywords": "cat ball", "images": "/files/a.png"}
+		change = asyncio.run(self.backend().stage_listing_update(session, PAUSED, fields))
+		self.assertEqual([(r.kind, frappe.parse_json(r.payload)) for r in self.proposals(change.change_id)], [("publish_listing", {"fields": fields})])
+
+	def test_a_draft_with_no_asin_is_edited_on_its_draft_page(self):
+		self.listing(PAUSED, None)
+		session = merchant.session_context("chat-one")
+		with self.assertRaises(ChangeNotApplicable) as refused:
+			asyncio.run(self.backend().stage_listing_update(session, PAUSED, {"title": "Rolling cat ball"}))
+		self.assertEqual(str(refused.exception), "This listing is a draft with no ASIN; edit it on its draft page.")
+		self.assertFalse(frappe.db.exists(PROPOSAL, {"chat_session": "chat-one"}))
+
 	def test_guardrail_refuses_protected_and_blocked_listing_fields(self):
+		self.listing(PAUSED, "B0PAUSE")
 		session = merchant.session_context("chat-one")
 		for fields, refusal in (({"price": 500}, "cannot be changed through a listing update"), ({"tax_category": "GST 5"}, "is protected")):
 			self.assertRaisesRegex(GuardrailViolation, refusal, asyncio.run, self.backend().stage_listing_update(session, PAUSED, fields))

@@ -7,6 +7,8 @@ from sales_engine.sourcing.common import required
 from sales_engine.sourcing.gates import chargeable_kg
 
 NO_COST = "not enough data (landed cost or weight)"
+NO_MAIN = "This draft has no main photo. Draft again, or ask for the variant's photo to be fixed."
+LISTING_FIELDS = ("title", "description", "bullet_points", "keywords", "images")
 
 
 def check(name, passed, reason):
@@ -122,11 +124,19 @@ def run(proposal):
 			results.append({"check": "Order line", "result": "fail", "reason": "no order line", "refuse": True})
 		return results
 
-	if kind == "publish_listing" and not frappe.db.get_value("Amazon Product Listing", proposal.sku, "asin"):
+	if kind == "publish_listing":
+		other = [field for field in payload.get("fields") or {} if field not in LISTING_FIELDS]
+		if other:
+			return [{"check": "Listing fields", "result": "fail", "reason": f"a listing edit may change only {', '.join(LISTING_FIELDS)}; not {', '.join(other)}", "refuse": True}]
+		if frappe.db.get_value("Amazon Product Listing", proposal.sku, "asin"):
+			return []
+		results = []
+		if not frappe.db.exists("Amazon Listing Image", {"parenttype": "Amazon Product Listing", "parent": proposal.sku, "is_main": 1}):
+			results.append(check("Main photo", False, NO_MAIN))
 		with as_administrator():
 			preview = listings.preview_asin_creation(proposal.sku)
 		if preview["ready"]:
-			return [check("ASIN creation", True, "ready to create the ASIN")]
-		return [check("ASIN creation", False, "; ".join(preview["blockers"]))]
+			return [*results, check("ASIN creation", True, "ready to create the ASIN")]
+		return [*results, check("ASIN creation", False, "; ".join(preview["blockers"]))]
 
 	return []

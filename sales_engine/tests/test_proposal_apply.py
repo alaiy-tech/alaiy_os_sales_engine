@@ -3,7 +3,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from sales_engine.proposals import apply, create, gates_version
+from sales_engine.proposals import apply, checks, create, gates_version
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
 from sales_engine.tests.test_proposal_checks import PROPOSAL
 from sales_engine.tests.test_sourcing_approve import DETAIL, shown
@@ -66,8 +66,10 @@ class TestProposalApply(IntegrationTestCase):
 		self.assertEqual(frappe.session.user, "Administrator")
 		return frappe.get_doc(PROPOSAL, name)
 
-	def listing(self, sku, **values):
+	def listing(self, sku, main_photo=True, **values):
 		frappe.get_doc({"doctype": "Amazon Product Listing", "name": sku, "sku": sku, "connection": STORE, **values}).db_insert()
+		if main_photo:
+			frappe.get_doc({"doctype": "Amazon Listing Image", "name": f"{sku}-main", "parent": sku, "parenttype": "Amazon Product Listing", "parentfield": "images", "image_url": "/files/main.png", "is_main": 1}).db_insert()
 
 	def test_dry_run_saves_the_exact_call(self):
 		doc = self.applied(self.approved("list_product", OFFER))
@@ -166,6 +168,21 @@ class TestProposalApply(IntegrationTestCase):
 		fields = {"title": "Rolling cat ball"}
 		doc = self.applied(self.approved("publish_listing", {"fields": fields}))
 		self.assertEqual(frappe.parse_json(doc.result), {"function": f"{LISTINGS}.update_listing", "args": {"sku": self.sku, "changes": fields}})
+
+	def test_publish_listing_never_sends_fields_outside_content(self):
+		self.listing(self.sku, asin="B0RED")
+		name = self.approved("publish_listing", {"fields": {"title": "Rolling cat ball"}})
+		frappe.db.set_value(PROPOSAL, name, "payload", frappe.as_json({"fields": {"title": "Rolling cat ball", "quantity": 0}}))
+		doc = self.applied(name)
+		self.assertEqual(doc.status, "Failed")
+		self.assertIn("not quantity", doc.error)
+		self.assertFalse(doc.result)
+
+	def test_publish_listing_without_a_main_photo_fails(self):
+		self.listing(self.sku, main_photo=False, listing_status="incomplete")
+		doc = self.applied(self.approved("publish_listing", {"fields": {}}))
+		self.assertEqual((doc.status, doc.error), ("Failed", checks.NO_MAIN))
+		self.assertFalse(doc.result)
 
 	def test_publish_listing_without_an_asin_saves_the_body(self):
 		self.listing(self.sku, listing_status="incomplete")

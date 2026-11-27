@@ -113,7 +113,22 @@ class TestProposalChecks(IntegrationTestCase):
 		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=preview) as previewed:
 			proposal = create.create("publish_listing", CUSTOMER, "apply", {"fields": {}}, "drafted", sku=self.sourced)
 		previewed.assert_called_once_with(self.sourced)
-		self.assertEqual(frappe.parse_json(proposal.checks_at_creation), [{"check": "ASIN creation", "result": "fail", "reason": "No GTIN exemption"}])
+		self.assertEqual(frappe.parse_json(proposal.checks_at_creation), [
+			{"check": "Main photo", "result": "fail", "reason": checks.NO_MAIN},
+			{"check": "ASIN creation", "result": "fail", "reason": "No GTIN exemption"},
+		])
+
+		frappe.get_doc({"doctype": "Amazon Product Listing", "name": self.sourced, "sku": self.sourced, "connection": STORE}).db_insert()
+		frappe.get_doc({"doctype": "Amazon Listing Image", "name": "_T-MAIN", "parent": self.sourced, "parenttype": "Amazon Product Listing", "parentfield": "images", "image_url": "/files/main.png", "is_main": 1}).db_insert()
+		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=dict(preview, ready=True, blockers=[])):
+			self.assertEqual(checks.run(proposal), [{"check": "ASIN creation", "result": "pass", "reason": "ready to create the ASIN"}])
+
+	def test_publish_listing_changes_only_content_fields(self):
+		frappe.get_doc({"doctype": "Amazon Product Listing", "name": self.sourced, "sku": self.sourced, "connection": STORE, "asin": "B0RED"}).db_insert()
+		with self.assertRaisesRegex(frappe.ValidationError, "a listing edit may change only title, description, bullet_points, keywords, images; not price, quantity$"):
+			create.create("publish_listing", CUSTOMER, "chat", {"fields": {"title": "Cat ball", "quantity": 0, "price": 1}}, "edit", sku=self.sourced)
+		proposal = create.create("publish_listing", CUSTOMER, "chat", {"fields": {"title": "Cat ball"}}, "edit", sku=self.sourced)
+		self.assertEqual(frappe.parse_json(proposal.checks_at_creation), [])
 
 	def test_pause_has_no_checks(self):
 		proposal = create.create("pause", CUSTOMER, "chat", {}, "out of stock", sku=self.unsourced)

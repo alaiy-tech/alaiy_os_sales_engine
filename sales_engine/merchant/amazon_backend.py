@@ -707,6 +707,8 @@ class AmazonMerchantBackend(MerchantBackend):
 		return proposals
 
 	async def stage_listing_update(self, session: MerchantSessionContext, listing_id: str, fields: dict[str, Any], note: str | None = None) -> StagedChange:
+		if not all(frappe.db.get_value("Amazon Product Listing", sku, "asin") for sku in self._skus(listing_id)):
+			raise ChangeNotApplicable("This listing is a draft with no ASIN; edit it on its draft page.")
 		return self._stage(session, ChangeKind.LISTING_UPDATE, [("publish_listing", sku, {"fields": fields}) for sku in self._skus(listing_id)], note)
 
 	async def stage_price_update(self, session: MerchantSessionContext, items: list[PriceUpdateItem], note: str | None = None) -> StagedChange:

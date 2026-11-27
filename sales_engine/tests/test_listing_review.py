@@ -93,8 +93,9 @@ class TestListingReview(IntegrationTestCase):
 	def test_approve_refuses_without_a_main_photo(self):
 		name = self.publish_listing()
 		frappe.db.set_value("Amazon Listing Image", {"parent": self.sku}, "is_main", 0)
-		with self.assertRaisesRegex(frappe.ValidationError, "main photo"):
-			review.approve(self.sku)
+		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=READY):
+			with self.assertRaisesRegex(frappe.ValidationError, "^This draft has no main photo"):
+				review.approve(self.sku)
 		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "status"), "Open")
 
 	def test_reject_needs_a_reason(self):

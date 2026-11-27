@@ -120,6 +120,7 @@ class TestProposalQueue(IntegrationTestCase):
 		set_single("Sales Engine Settings", {"apply_user": APPLY_USER, "live_writes": 0})
 		self.listing(self.sku, asin="B0RED", price=609, quantity=30)
 		self.listing(self.unlisted)
+		frappe.get_doc({"doctype": "Amazon Listing Image", "name": f"{self.unlisted}-main", "parent": self.unlisted, "parenttype": "Amazon Product Listing", "parentfield": "images", "image_url": "/files/main.png", "is_main": 1}).db_insert()
 		price = self.make("price_change", {"price": 649}, status="Approved", decided_by=self.admin)
 		publish = self.make("publish_listing", {"fields": {}}, sku=self.unlisted, status="Approved", decided_by=self.retailer)
 		apply.run(price)

@@ -7,9 +7,9 @@ from alaiy_os_connector_amazon_sp_api.spapi import listings
 
 from sales_engine.listing import draft
 from sales_engine.proposals import decide
+from sales_engine.proposals.checks import NO_MAIN
 
 PROPOSAL = "Sales Engine Proposal"
-NO_MAIN = "This draft has no main photo. Draft again, or ask for the variant's photo to be fixed."
 
 
 def own_draft(sku):
@@ -109,8 +109,6 @@ def waiting(sku, statuses):
 @frappe.whitelist(methods=["POST"])
 def approve(sku):
 	row = own_draft(sku)
-	if not any(image.is_main for image in row.images):
-		frappe.throw(NO_MAIN)
 	decide.decide(waiting(sku, ["Open", "Failed"]), "approve")
 	return shown(row)
 
