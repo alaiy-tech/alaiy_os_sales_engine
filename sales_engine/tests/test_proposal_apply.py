@@ -61,6 +61,12 @@ class TestProposalApply(IntegrationTestCase):
 		proposal = create.create(kind, CUSTOMER, "chat", payload, "because", status="Approved", sku=sku or self.sku, decided_by=decided_by or self.retailer)
 		return proposal.name
 
+	def live(self):
+		set_single("Sales Engine Settings", {"live_writes": 1})
+		conf = patch.dict(frappe.local.conf, {"sales_engine_allow_live_writes": 1})
+		conf.start()
+		self.addCleanup(conf.stop)
+
 	def applied(self, name):
 		apply.run(name)
 		self.assertEqual(frappe.session.user, "Administrator")
@@ -83,7 +89,7 @@ class TestProposalApply(IntegrationTestCase):
 		self.mocks["create_listing"].assert_not_called()
 
 	def test_live_calls_and_saves_what_returned(self):
-		set_single("Sales Engine Settings", {"live_writes": 1})
+		self.live()
 		seen = {}
 
 		def create_listing(sku, **kwargs):
@@ -96,6 +102,14 @@ class TestProposalApply(IntegrationTestCase):
 		self.assertEqual(frappe.parse_json(doc.result)["returned"], {"status": "ACCEPTED"})
 		self.mocks["create_listing"].assert_called_once_with(sku=self.sku, **OFFER)
 		self.assertEqual(seen, {"user": APPLY_USER, "connection": STORE})
+
+	def test_live_writes_need_the_site_config_too(self):
+		set_single("Sales Engine Settings", {"live_writes": 1})
+		with patch.dict(frappe.local.conf, {"sales_engine_allow_live_writes": None}):
+			doc = self.applied(self.approved("list_product", OFFER))
+		self.assertEqual((doc.status, doc.error), ("Failed", "live writes are not allowed on this site (site config sales_engine_allow_live_writes)"))
+		self.assertFalse(doc.result)
+		self.mocks["create_listing"].assert_not_called()
 
 	def test_recheck_fails_when_the_decider_lost_the_role(self):
 		name = self.approved("list_product", OFFER)
@@ -118,7 +132,7 @@ class TestProposalApply(IntegrationTestCase):
 		self.mocks["create_listing"].assert_not_called()
 
 	def test_an_exception_fails_and_is_not_retried(self):
-		set_single("Sales Engine Settings", {"live_writes": 1})
+		self.live()
 		self.listing(self.sku, asin="B0RED", quantity=12)
 		self.mocks["update_listing"].side_effect = Exception("Amazon said no")
 		with patch("frappe.log_error") as logged:
@@ -219,7 +233,7 @@ class TestProposalApply(IntegrationTestCase):
 		self.assertEqual((doc.status, doc.error), ("Failed", "No GTIN exemption"))
 
 	def test_a_failed_save_after_a_live_write_still_records_the_outcome(self):
-		set_single("Sales Engine Settings", {"live_writes": 1})
+		self.live()
 		name = self.approved("list_product", OFFER)
 
 		def create_listing(sku, **kwargs):

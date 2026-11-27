@@ -14,6 +14,7 @@ LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
 AS_ADMINISTRATOR = (f"{LISTINGS}.create_asin",)
 OFFER_FIELDS = ("asin", "product_type", "price", "quantity", "condition", "fulfillment_channel")
 NG_ORDER = "POST /v1/orders"
+LIVE_NOT_ALLOWED = "live writes are not allowed on this site (site config sales_engine_allow_live_writes)"
 OUTCOME = ("status", "result", "error", "dry_run", "checks_at_apply", "gates_version_at_apply", "payload", "follow_up")
 
 
@@ -156,6 +157,9 @@ def apply(proposal, settings):
 		proposal.status, proposal.error = ("Failed", error) if error else ("Applied", None)
 		return
 
+	if settings.live_writes and not frappe.conf.get("sales_engine_allow_live_writes"):
+		proposal.status, proposal.error = "Failed", LIVE_NOT_ALLOWED
+		return
 	call = build_call(proposal)
 	if settings.live_writes:
 		call["returned"] = send(call)

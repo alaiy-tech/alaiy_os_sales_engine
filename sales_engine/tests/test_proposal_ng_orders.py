@@ -83,6 +83,12 @@ class TestProposalNgOrders(IntegrationTestCase):
 		finally:
 			frappe.set_user("Administrator")
 
+	def live(self):
+		set_single("Sales Engine Settings", {"live_writes": 1})
+		conf = patch.dict(frappe.local.conf, {"sales_engine_allow_live_writes": 1})
+		conf.start()
+		self.addCleanup(conf.stop)
+
 	def applied(self, name):
 		apply.run(name)
 		return frappe.get_doc(PROPOSAL, name)
@@ -118,7 +124,7 @@ class TestProposalNgOrders(IntegrationTestCase):
 		self.assertFalse(frappe.db.get_value("Sales Order Item", ORDER_ITEM, "ng_order_id"))
 
 	def test_live_order_saves_the_ng_order_id_on_the_order_item(self):
-		set_single("Sales Engine Settings", {"live_writes": 1})
+		self.live()
 		doc = self.ordered()
 		self.assertEqual((doc.status, doc.dry_run, doc.error), ("Applied", 0, None))
 		self.assertEqual(self.api.orders, [{"method": "POST", "headers": {"Authorization": f"Bearer {KEY}", "Idempotency-Key": self.key(ORDER_ITEM)}, "body": self.body()}])
@@ -128,7 +134,7 @@ class TestProposalNgOrders(IntegrationTestCase):
 		self.assertNotIn(KEY, doc.as_json())
 
 	def test_second_order_for_the_same_item_is_refused(self):
-		set_single("Sales Engine Settings", {"live_writes": 1})
+		self.live()
 		self.ordered()
 		doc = self.ordered()
 		self.assertEqual(doc.status, "Failed")
@@ -139,7 +145,7 @@ class TestProposalNgOrders(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Sales Order Item", ORDER_ITEM, "ng_order_id"), "NG-ORD-1")
 
 	def test_502_fails_and_reapproving_resends_the_same_key(self):
-		set_single("Sales Engine Settings", {"live_writes": 1})
+		self.live()
 		self.api.replies.append(Reply(502, {"success": False, "error": {"code": "UPSTREAM_ERROR", "message": "timeout"}}))
 		doc = self.ordered()
 		self.assertEqual((doc.status, doc.error), ("Failed", "NayaGlobal /v1/orders: outcome unknown (HTTP 502)"))
@@ -160,7 +166,7 @@ class TestProposalNgOrders(IntegrationTestCase):
 	def test_restock_key_is_the_proposal(self):
 		payload = sources.ng_payload(self.sku, 10)
 		self.assertEqual(payload, {"product_id": "2001", "variant_id": "21", "quantity": 10, "shipping_mode": "CIF (Air)", "cost": 2300.0})
-		set_single("Sales Engine Settings", {"live_writes": 1})
+		self.live()
 		name = create.create("restock_po", CUSTOMER, "chat", payload, "low stock", status="Approved", sku=self.sku, decided_by=self.admin).name
 		doc = self.applied(name)
 		self.assertEqual(doc.status, "Applied")
@@ -180,7 +186,7 @@ class TestProposalNgOrders(IntegrationTestCase):
 	def test_an_order_approved_by_operations_fails_now_that_the_admin_decides(self):
 		name = sources.propose_ng_order(ORDER_ITEM).name
 		frappe.db.set_value(PROPOSAL, name, {"decider_role": "Operations", "status": "Approved", "decided_by": self.retailer})
-		set_single("Sales Engine Settings", {"live_writes": 1})
+		self.live()
 		doc = self.applied(name)
 		self.assertEqual((doc.status, doc.error), ("Failed", "the deciding role changed since approval: now Admin"))
 		self.assertEqual(self.api.orders, [])
