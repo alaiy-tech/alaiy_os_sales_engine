@@ -29,6 +29,8 @@ def sourced_row(sku):
 
 
 def fresh_buy_box(asin):
+	if not asin:
+		return None, "no ASIN"
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "store_connection")
 	summary = pricing.competitive_summary([asin], connection=settings.store_connection).get(asin)
@@ -96,7 +98,10 @@ def run(proposal):
 
 	if kind == "list_product" and not payload.get("new_asin"):
 		gates, _ = price.price_gates()
-		return price_checks(sourced_row(proposal.sku), payload["price"], gates)[0]
+		row = sourced_row(proposal.sku)
+		if not row:
+			return [{"check": "Sourced SKU", "result": "fail", "reason": "not a sourced SKU", "refuse": True}]
+		return price_checks(row, payload["price"], gates)[0]
 
 	if kind == "price_change":
 		gates, _ = price.price_gates()

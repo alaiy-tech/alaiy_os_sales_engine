@@ -134,3 +134,12 @@ class TestProposalChecks(IntegrationTestCase):
 		self.assertEqual(self.red.launch_price, 649)
 		approve.reprice(self.red, 659, self.gates())
 		self.assertEqual((self.red.launch_price, self.red.amazon_fees), (659, 88.0))
+
+	def test_list_product_without_a_sourced_row_is_refused(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "not a sourced SKU"):
+			create.create("list_product", CUSTOMER, "sourcing", {"sku": "NOPE", "price": 649}, "sourced", sku="NOPE")
+
+	def test_an_empty_asin_asks_amazon_nothing(self):
+		self.assertEqual(checks.fresh_buy_box(""), (None, "no ASIN"))
+		self.assertEqual(checks.fresh_buy_box(None), (None, "no ASIN"))
+		self.mocks[1].assert_not_called()
