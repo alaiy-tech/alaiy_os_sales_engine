@@ -254,6 +254,12 @@ class TestChatProposals(IntegrationTestCase):
 		api._guard()
 		self.assertEqual(api.changes("chat-one"), [])
 
+	def test_the_pipeline_is_for_staff_only(self):
+		frappe.set_user(self.retailer)
+		self.assertRaises(frappe.PermissionError, api.pipeline)
+		frappe.set_user(self.admin)
+		self.assertIn("stats", api.pipeline())
+
 	def test_a_retailer_of_another_customer_may_not(self):
 		if not frappe.db.exists("User", STRANGER):
 			frappe.get_doc({"doctype": "User", "email": STRANGER, "first_name": "Stranger", "send_welcome_email": 0, "roles": [{"role": "Retailer"}]}).insert(ignore_permissions=True)

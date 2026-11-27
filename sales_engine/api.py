@@ -145,7 +145,7 @@ def status():
 @frappe.whitelist()
 def pipeline():
 	"""The pipeline graph with each stage's tracking numbers and the latest runs."""
-	_guard()
+	frappe.only_for(STAFF)
 	from sales_engine import pipeline as graph
 
 	return graph.snapshot()
