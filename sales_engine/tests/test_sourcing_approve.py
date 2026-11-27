@@ -29,7 +29,8 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.candidate = shown()
 		self.patches = [
 			patch("sales_engine.sourcing.approve.nayaglobal.product_detail", return_value=DETAIL),
-			patch("sales_engine.sourcing.approve.price.amazon_fee", return_value=88.0),
+			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
+			patch("alaiy_os_connector_amazon_sp_api.spapi.pricing.competitive_summary", return_value={}),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_listing", side_effect=AssertionError("published")),
 		]
 		for p in self.patches:
@@ -119,7 +120,7 @@ class TestSourcingApprove(IntegrationTestCase):
 
 		set_single("Sourcing Gates", {"price_cap": 2000})
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "21"}, "buy_box", 1500)
-		with patch("sales_engine.sourcing.approve.price.amazon_fee", side_effect=lambda asin, at, kg, gates: 88.0 if at <= 1000 else 88.0 + 0.125 * at):
+		with patch("sales_engine.sourcing.price.amazon_fee", side_effect=lambda asin, at, kg, gates: 88.0 if at <= 1000 else 88.0 + 0.125 * at):
 			self.assertRaises(frappe.ValidationError, self.approve, prices={"21": 1099})
 
 	def test_without_required_stock_the_offer_uses_the_maximum_quantity(self):

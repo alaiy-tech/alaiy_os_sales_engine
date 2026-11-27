@@ -1,9 +1,9 @@
 import frappe
 from frappe.utils import cint, now_datetime
 
-from sales_engine.sourcing import nayaglobal, price
+from sales_engine.proposals import checks
+from sales_engine.sourcing import nayaglobal
 from sales_engine.sourcing.common import required
-from sales_engine.sourcing.gates import chargeable_kg
 
 DECIDERS = ["Operations", "System Manager"]
 
@@ -74,34 +74,11 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 
 
 def reprice(row, new_price, gates):
-	if new_price <= 0:
-		frappe.throw("A price must be above ₹0.")
-	if new_price > gates.price_cap:
-		frappe.throw(f"₹{new_price:g} is above the price cap ₹{gates.price_cap:g}.")
-	competitor = row.buy_box or row.lowest_new
-	if competitor and new_price > competitor:
-		frappe.throw(f"₹{new_price:g} is above the Amazon price ₹{competitor:g} for {row.asin}.")
-	kg = chargeable_kg(frappe.get_doc("Supplier Product", row.supplier_product), gates)
-
-	def at(value):
-		fee = price.amazon_fee(row.asin or row.similar_asin, value, kg, gates)
-		if fee is None:
-			frappe.throw(f"No Amazon fee estimate for {row.asin} at ₹{value:g}; try again later.")
-		return fee, price.margins(value, fee, row.landed_cost, row.gst_rate, gates)
-
-	fee, m = at(new_price)
-	if not price.passes(m, gates):
-		frappe.throw(f"₹{new_price:g} for {row.asin} fails the margin gates (gross {m['gross_pct']}%).")
-	if new_price > price.FEE_BAND_TOP and m["net"] < at(price.BELOW_FEE_BAND)[1]["net"]:
-		frappe.throw(f"₹{new_price:g} earns less than ₹{price.BELOW_FEE_BAND}: above ₹{price.FEE_BAND_TOP} the referral fee takes more than the price adds.")
-	row.update({
-		"launch_price": new_price,
-		"amazon_fees": round(fee, 2),
-		"gross_margin": m["gross"],
-		"gross_margin_pct": m["gross_pct"],
-		"net_margin": m["net"],
-		"net_margin_pct": m["net_pct"],
-	})
+	results, values = checks.price_checks(row, new_price, gates)
+	failed = next((c["reason"] for c in results if c["result"] != "pass"), None)
+	if failed:
+		frappe.throw(failed)
+	row.update(values)
 
 
 @frappe.whitelist(methods=["POST"])

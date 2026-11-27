@@ -47,7 +47,7 @@ def approved_gap():
 	candidate.save(ignore_permissions=True)
 	with (
 		patch("sales_engine.sourcing.approve.nayaglobal.product_detail", return_value=DETAIL),
-		patch("sales_engine.sourcing.approve.price.amazon_fee", return_value=88.0),
+		patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 		patch("sales_engine.sourcing.approve.frappe.enqueue"),
 	):
 		approve.approve(candidate.name, ["31", "32"], {}, 1, 1)
