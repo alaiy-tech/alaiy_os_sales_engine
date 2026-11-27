@@ -29,3 +29,18 @@ def propose_ng_order(sales_order_item):
 		sales_order_item=item.name,
 		sku=item.item_code,
 	)
+
+
+def propose_variants(candidate, variant_ids):
+	candidate = frappe.get_doc("Sourcing Candidate", candidate)
+	known = {row.variant_id for row in candidate.variants}
+	if not variant_ids or any(variant_id not in known for variant_id in variant_ids):
+		frappe.throw(f"Name variants of {candidate.name}; it has {', '.join(sorted(known))}")
+	return create.create(
+		"add_variants",
+		candidate.customer,
+		"rules",
+		{"variant_ids": list(variant_ids)},
+		f"Add variants {', '.join(variant_ids)} of {candidate.name}",
+		sourcing_candidate=candidate.name,
+	)

@@ -69,10 +69,11 @@ class TestListingDraft(IntegrationTestCase):
 		self.suggest = patch("alaiy_os_connector_amazon_sp_api.spapi.product_types.suggest_product_types", return_value=[{"product_type": "TOY_BALL"}])
 		self.live = patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_asin", side_effect=AssertionError("live"))
 		self.load = patch("sales_engine.sourcing.claude.image_bytes", return_value=(b"jpeg", "image/jpeg"))
-		self.mocks = {name: p.start() for name, p in [("write", self.write), ("edit", self.edit), ("check", self.check), ("read", self.read), ("suggest", self.suggest), ("live", self.live), ("load", self.load)]}
+		self.preview = patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value={"ready": True, "blockers": []})
+		self.mocks = {name: p.start() for name, p in [("write", self.write), ("edit", self.edit), ("check", self.check), ("read", self.read), ("suggest", self.suggest), ("live", self.live), ("load", self.load), ("preview", self.preview)]}
 
 	def tearDown(self):
-		for p in (self.write, self.edit, self.check, self.read, self.suggest, self.live, self.load):
+		for p in (self.write, self.edit, self.check, self.read, self.suggest, self.live, self.load, self.preview):
 			p.stop()
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
@@ -83,7 +84,7 @@ class TestListingDraft(IntegrationTestCase):
 		return {row.variant_id: frappe.get_doc("Amazon Product Listing", row.item) for row in self.candidate.variants if row.kept}
 
 	def test_one_incomplete_row_per_kept_variant(self):
-		skus = draft.draft(self.candidate)
+		skus, _ = draft.draft(self.candidate)
 		self.assertEqual(len(skus), 2)
 		variants = {row.variant_id: row for row in self.candidate.variants}
 		for variant_id, row in self.rows().items():
@@ -197,7 +198,7 @@ class TestListingDraft(IntegrationTestCase):
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, "kept", 0)
 		self.candidate.reload()
 		self.mocks["write"].return_value = (reply(title_per_variant={"31": "Cat Ball Red"}, photos=[{"photo": 1, "use": "variant_main", "action": "clean", "remove": "the logo"}]), [])
-		skus = draft.draft(self.candidate)
+		skus, _ = draft.draft(self.candidate)
 		self.assertEqual(len(skus), 1)
 		self.assertEqual(len(self.mocks["write"].call_args.args[1]), 1)
 		row = frappe.get_doc("Amazon Product Listing", skus[0])
@@ -213,6 +214,15 @@ class TestListingDraft(IntegrationTestCase):
 	def test_run_marks_drafted(self):
 		draft.run(self.candidate.name)
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafted")
+
+	def test_the_log_has_the_model_and_the_photos_kept_and_dropped_per_sku(self):
+		self.mocks["check"].side_effect = lambda original, edited, asked: (False, "text still there") if original == BLUE else (True, "")
+		skus, log = draft.draft(self.candidate)
+		self.assertEqual(list(log), skus)
+		red = log[skus[0]]
+		self.assertEqual((red["model"], red["error"]), ("claude-listing-test", None))
+		self.assertEqual(red["photos_kept"], [image.image_url for image in self.rows()["31"].images])
+		self.assertEqual(red["photos_dropped"], ["Photo 2 dropped: text still there"])
 
 	def test_missing_setting_stops_the_draft(self):
 		set_single("Sales Engine Settings", {"image_model": None})

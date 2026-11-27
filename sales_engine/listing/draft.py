@@ -1,10 +1,14 @@
 import frappe
 from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings, product_types
+from frappe.utils import now_datetime
 
 from sales_engine.listing import copy, images
+from sales_engine.proposals import create
 from sales_engine.sourcing import amazon, claude
 from sales_engine.sourcing.common import NotSet, required
+
+PROPOSAL = "Sales Engine Proposal"
 
 
 def label(n, variants):
@@ -37,15 +41,39 @@ def queue(candidate):
 
 def run(candidate):
 	frappe.db.savepoint("listing_draft")
+	skus, log = [], {}
 	try:
-		draft(frappe.get_doc("Sourcing Candidate", candidate))
+		skus, log = draft(frappe.get_doc("Sourcing Candidate", candidate))
 		values = {"listing_status": "Drafted", "listing_error": None}
 	except Exception:
 		frappe.db.rollback(save_point="listing_draft")
 		frappe.log_error(f"Listing draft failed for {candidate}")
 		values = {"listing_status": "Failed", "listing_error": frappe.get_traceback().strip().splitlines()[-1]}
 	frappe.db.set_value("Sourcing Candidate", candidate, values)
+	record(candidate, skus, {"at": str(now_datetime()), "error": values["listing_error"], "skus": log})
 	frappe.db.commit()
+
+
+def record(candidate, skus, run_log):
+	proposal = next((
+		p for p in frappe.get_all(PROPOSAL, {"sourcing_candidate": candidate, "kind": "list_product"}, ["name", "payload", "result"], order_by="creation desc")
+		if frappe.parse_json(p.payload or "{}").get("new_asin")
+	), None)
+	if not proposal:
+		return
+	result = frappe.parse_json(proposal.result or "{}")
+	result.setdefault("runs", []).append(run_log)
+	customer = frappe.db.get_value("Sourcing Candidate", candidate, "customer")
+	follow_ups = []
+	for sku in skus:
+		name = frappe.db.get_value(PROPOSAL, {"kind": "publish_listing", "sku": sku, "status": "Open"}, "name")
+		if not name:
+			name = create.create("publish_listing", customer, "apply", {}, f"Drafted for {candidate}; review the draft and publish it", sku=sku, sourcing_candidate=candidate).name
+		follow_ups.append(name)
+	values = {"result": frappe.as_json(result)}
+	if follow_ups:
+		values["follow_up"] = follow_ups[0]
+	frappe.db.set_value(PROPOSAL, proposal.name, values)
 
 
 def draft(candidate):
@@ -141,7 +169,7 @@ def draft(candidate):
 				product_type = suggested[0]["product_type"]
 				type_note = "Product type suggested by Amazon from the title"
 
-	skus = []
+	skus, log = [], {}
 	for row in rows:
 		notes = [not_listable] if not_listable else []
 		notes += list(reply.get("needs_review") or []) + list(reply.get("notes") or []) + problems + photo_notes
@@ -175,4 +203,5 @@ def draft(candidate):
 		])
 		listing.save(ignore_permissions=True)
 		skus.append(listing.name)
-	return skus
+		log[listing.name] = {"model": settings.listing_model, "photos_kept": [image.image_url for image in listing.images], "photos_dropped": photo_notes, "error": None}
+	return skus, log

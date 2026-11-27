@@ -187,11 +187,6 @@ class TestProposalApply(IntegrationTestCase):
 		doc = self.applied(name)
 		self.assertEqual((doc.status, doc.result), ("Open", None))
 
-	def test_a_kind_not_built_yet_fails(self):
-		doc = self.applied(self.approved("add_variants", {}))
-		self.assertEqual(doc.status, "Failed")
-		self.assertIn("not built yet", doc.error)
-
 	def test_no_apply_user_fails(self):
 		name = self.approved("pause", {})
 		set_single("Sales Engine Settings", {"apply_user": None})

@@ -3,9 +3,10 @@ from alaiy_os_commerce.utils import as_administrator
 from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 
-from sales_engine.proposals import checks, gates_version
+from sales_engine.listing import draft
+from sales_engine.proposals import checks, create, gates_version
 from sales_engine.proposals.decide import may_decide
-from sales_engine.sourcing import nayaglobal
+from sales_engine.sourcing import approve, nayaglobal, price
 from sales_engine.sourcing.common import required
 
 PROPOSAL = "Sales Engine Proposal"
@@ -13,7 +14,7 @@ LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
 AS_ADMINISTRATOR = (f"{LISTINGS}.create_asin",)
 OFFER_FIELDS = ("asin", "product_type", "price", "quantity", "condition", "fulfillment_channel")
 NG_ORDER = "POST /v1/orders"
-OUTCOME = ("status", "result", "error", "dry_run", "checks_at_apply", "gates_version_at_apply", "payload")
+OUTCOME = ("status", "result", "error", "dry_run", "checks_at_apply", "gates_version_at_apply", "payload", "follow_up")
 
 
 def update_listing(sku, changes):
@@ -34,6 +35,34 @@ def resume_quantity(sku):
 	if quantity is None:
 		frappe.throw("no quantity to resume with")
 	return quantity
+
+
+def add_variants(proposal, variant_ids):
+	candidate = frappe.get_doc("Sourcing Candidate", proposal.sourcing_candidate)
+	gates, rates = price.price_gates()
+	required(gates, "stock_buffer", "max_listed_qty", "fulfillment_channel")
+	rows = {row.variant_id: row for row in candidate.variants}
+	stock = {variant["id"]: variant.get("stock") for variant in nayaglobal.product_detail(candidate.offer_id)["variants"]}
+	outcome, offers = {}, {}
+	for variant_id in variant_ids:
+		result, reason = price.price_variant(candidate, rows[variant_id], gates, rates.get(candidate.category))
+		outcome[variant_id] = {"result": result, "reason": reason}
+		if result == "pass":
+			offers[variant_id] = approve.kept_offer(candidate, rows[variant_id], gates, stock.get(variant_id))
+	candidate.save(ignore_permissions=True)
+	for variant_id, offer in offers.items():
+		outcome[variant_id]["proposal"] = create.create(
+			"list_product", candidate.customer, "apply", offer, f"Variant {variant_id} of {candidate.name} passes at the current gates",
+			sku=offer["sku"], variant_id=variant_id, sourcing_candidate=candidate.name,
+		).name
+	proposal.result = frappe.as_json({"variants": outcome})
+	proposal.follow_up = next((v["proposal"] for v in outcome.values() if v.get("proposal")), None)
+
+
+def draft_new_asin(proposal):
+	draft.run(proposal.sourcing_candidate)
+	proposal.result, proposal.follow_up = frappe.db.get_value(PROPOSAL, proposal.name, ["result", "follow_up"])
+	return frappe.db.get_value("Sourcing Candidate", proposal.sourcing_candidate, "listing_error")
 
 
 def build_call(proposal):
@@ -92,6 +121,17 @@ def apply(proposal, settings):
 			failed.append(f"order item {proposal.sales_order_item} already has NayaGlobal order {ng_order_id}")
 	if failed:
 		proposal.status, proposal.error = "Failed", "; ".join(failed)
+		return
+
+	payload = frappe.parse_json(proposal.payload or "{}")
+	if proposal.kind == "add_variants":
+		add_variants(proposal, payload["variant_ids"])
+		proposal.dry_run, proposal.status, proposal.error = 0, "Applied", None
+		return
+	if proposal.kind == "list_product" and payload.get("new_asin"):
+		error = draft_new_asin(proposal)
+		proposal.dry_run = 0
+		proposal.status, proposal.error = ("Failed", error) if error else ("Applied", None)
 		return
 
 	call = build_call(proposal)
