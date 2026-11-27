@@ -11,7 +11,7 @@ def get_context(context):
 		frappe.local.flags.redirect_location = "/login?redirect-to=/sales-engine-sourcing"
 		raise frappe.Redirect(302)
 	if not set(ROLES) & set(frappe.get_roles()):
-		raise frappe.PermissionError("Sourcing needs the Operations, Admin or System Manager role.")
+		raise frappe.PermissionError("The sourcing queue needs the Operations, Retailer, Admin or System Manager role.")
 	context.page_csrf = frappe.sessions.get_csrf_token()
 	context.user_name = frappe.utils.get_fullname(frappe.session.user)
 	return context

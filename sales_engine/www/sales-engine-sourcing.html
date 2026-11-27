@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sales Engine sourcing</title>
+<title>Sales Engine queue</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -42,18 +42,33 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
 .btn.ghost { background: var(--card); color: var(--bad); border-color: var(--bad); }
 .msg { font-size: 13px; }
 .empty { color: var(--soft); padding: 24px; text-align: center; }
+.list { display: grid; gap: 16px; }
+main > h2 { margin: 12px 0 0; font-size: 15px; font-weight: 700; }
+.kind { font-size: 12px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 1px 6px; }
+.badge { font-size: 12px; font-weight: 600; border-radius: 4px; padding: 1px 6px; border: 1px solid var(--line); color: var(--soft); }
+.badge.dry { color: var(--warn); border-color: var(--warn); }
+.badge.live { color: var(--good); border-color: var(--good); }
+.words { font-weight: 600; }
+pre { margin: 6px 0 0; padding: 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
 </style>
 </head>
 <body>
 <header>
-	<h1>Sourcing</h1>
-	<div class="meta">Tonight's ranked NayaGlobal products for Eshwar's Amazon store. Approving makes the Items and prepares the Amazon offer; nothing is published.</div>
+	<h1>Queue</h1>
+	<div class="meta">Products and changes waiting for your decision. Every approved change runs once in the background; while live writes are off it only saves the call it would make.</div>
 	<div class="right">
 		<a href="/sales-engine">← Chat with the merchant agent</a>
 		<span class="meta">{{ user_name }}</span>
 	</div>
 </header>
-<main id="cards"><div class="empty">Loading…</div></main>
+<main>
+	<h2>Products to decide</h2>
+	<div id="cards" class="list"><div class="empty">Loading…</div></div>
+	<h2>Changes to decide</h2>
+	<div id="changes" class="list"><div class="empty">Loading…</div></div>
+	<h2>Recent results</h2>
+	<div id="recent" class="list"><div class="empty">Loading…</div></div>
+</main>
 <script>
 const CSRF = "{{ page_csrf }}";
 const $ = (id) => document.getElementById(id);
@@ -63,7 +78,7 @@ function num(v) { return v == null ? "—" : Number(v).toLocaleString("en-IN"); 
 function link(href, text) { const a = el("a", null, text); a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; }
 
 async function call(method, args, post) {
-	const url = "/api/method/sales_engine.sourcing." + method;
+	const url = "/api/method/sales_engine." + method;
 	const res = await fetch(post ? url : url + "?" + new URLSearchParams(args || {}), post
 		? { method: "POST", headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": CSRF }, body: JSON.stringify(args || {}) }
 		: { headers: { "X-Frappe-CSRF-Token": CSRF } });
@@ -117,7 +132,7 @@ function variantTable(card) {
 			tr.appendChild(el("td", null, money(v.landed_cost)));
 			tr.appendChild(el("td", null, money(v.amazon_fees)));
 			tr.appendChild(el("td", null, money(v.gross_margin) + " (" + v.gross_margin_pct + "%)"));
-			tr.appendChild(el("td", v.net_gate, v.net_gate));
+			tr.appendChild(el("td", v.passes_net_gate, v.passes_net_gate));
 		}
 		if ("net_margin" in v) tr.appendChild(el("td", null, money(v.net_margin) + " (" + v.net_margin_pct + "%)"));
 		t.appendChild(tr);
@@ -132,6 +147,7 @@ function render(card) {
 	if (card.ng_images) { const imgs = el("div", "imgs row"); card.ng_images.slice(0, 5).forEach((src) => { const i = el("img"); i.src = src; imgs.appendChild(i); }); top.appendChild(imgs); }
 	const facts = el("div", "facts");
 	facts.appendChild(el("div", null, "NayaGlobal product " + card.offer_id));
+	facts.appendChild(el("div", null, "HS code " + (card.hs_code || "not set") + " · GST " + (card.gst_rate == null ? "not set" : card.gst_rate + "%")));
 	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing: no Amazon listing is the same product (a gap in the market). Demand and Amazon fees are judged on the closest similar item. Approving makes the Items; the Amazon listing comes later."));
 	if ("ng_monthly_sales" in card) facts.appendChild(el("div", null, "Sold a month at NayaGlobal: " + num(card.ng_monthly_sales)));
 	if (card.ng_supplier_scores) facts.appendChild(el("div", null, "Supplier rating: " + (card.ng_supplier_scores.rating ?? "—")));
@@ -168,27 +184,119 @@ function render(card) {
 		const prices = {};
 		rows.forEach((r) => { const p = r.querySelector(".price"); if (p && Number(p.value) !== Number(p.dataset.launch)) prices[r.dataset.variant] = Number(p.value); });
 		try {
-			const done = await call("approve.approve", { candidate: card.name, keep, prices, paired_ok: paired.checked ? 1 : 0, no_approval_needed: noApproval.checked ? 1 : 0 }, true);
+			const done = await call("sourcing.approve.approve", { candidate: card.name, keep, prices, paired_ok: paired.checked ? 1 : 0, no_approval_needed: noApproval.checked ? 1 : 0 }, true);
 			box.replaceChildren(el("div", "pass", "Approved: Items " + done.items.join(", ") + (card.new_listing ? ". The Amazon listing is still to be made." : ". The Amazon offers are prepared, not published.")));
 		} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
 	};
 	reject.onclick = async () => {
 		try {
-			await call("approve.reject", { candidate: card.name, reason: reason.value }, true);
+			await call("sourcing.approve.reject", { candidate: card.name, reason: reason.value }, true);
 			box.replaceChildren(el("div", "facts", "Rejected: " + reason.value));
 		} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
 	};
 	return box;
 }
 
-async function load() {
-	const cards = await call("page.cards");
-	const main = $("cards");
-	main.replaceChildren();
-	if (!cards.length) { main.appendChild(el("div", "empty", "Nothing to decide. Tonight's run will add products here.")); return; }
-	cards.forEach((c) => main.appendChild(render(c)));
+function checksTable(checks) {
+	const t = el("table");
+	for (const c of checks) {
+		const tr = el("tr");
+		tr.appendChild(el("td", null, c.check));
+		tr.appendChild(el("td", c.result === "pass" ? "pass" : c.result === "fail" ? "fail" : "nodata", c.result));
+		tr.appendChild(el("td", null, c.reason || ""));
+		t.appendChild(tr);
+	}
+	return t;
 }
-load().catch((e) => { $("cards").replaceChildren(el("div", "empty fail", e.message)); });
+
+function heading(p, title) {
+	const h = el("h2");
+	h.appendChild(el("span", "kind", p.kind));
+	h.appendChild(el("span", null, [p.sku, title].filter(Boolean).join(" · ") || p.name));
+	return h;
+}
+
+function renderChange(p) {
+	const box = el("section", "card");
+	box.appendChild(heading(p, p.title));
+	box.appendChild(el("div", "words", p.words));
+	if (p.why) box.appendChild(el("div", "facts", p.why));
+	if (p.checks && p.checks.length) box.appendChild(checksTable(p.checks));
+	const decide = el("div", "decide");
+	const msg = el("span", "msg");
+	if (p.draft_url) {
+		decide.appendChild(link(p.draft_url, "Open the draft page to decide"));
+		box.appendChild(decide);
+		return box;
+	}
+	let price = null;
+	if (p.price_editable) { price = el("input"); price.type = "number"; price.placeholder = "New price (optional)"; decide.appendChild(price); }
+	const approve = el("button", "btn", "Approve");
+	const reason = el("input"); reason.type = "text"; reason.placeholder = "Reason, to reject";
+	const reject = el("button", "btn ghost", "Reject");
+	[approve, reason, reject, msg].forEach((n) => decide.appendChild(n));
+	box.appendChild(decide);
+	const decided = (done) => { box.replaceChildren(el("div", done.status === "Rejected" ? "facts" : "pass", p.words + ": " + (done.status === "Approved" ? "approved, applying now" : "rejected"))); loadRecent(); };
+	approve.onclick = async () => {
+		try { decided(await call("proposals.decide.decide", { proposal: p.name, action: "approve", price: price && price.value ? Number(price.value) : null }, true)); }
+		catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
+	};
+	reject.onclick = async () => {
+		try { decided(await call("proposals.decide.decide", { proposal: p.name, action: "reject", reason: reason.value }, true)); }
+		catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
+	};
+	return box;
+}
+
+function badge(r) {
+	if (r.status !== "Applied") return null;
+	if (r.dry_run) return el("span", "badge dry", "dry run");
+	if (r.result && "returned" in r.result) return el("span", "badge live", "live");
+	return el("span", "badge", "local");
+}
+
+function renderResult(r) {
+	const box = el("section", "card");
+	const h = heading(r, null);
+	h.appendChild(el("span", r.status === "Applied" ? "pass" : r.status === "Failed" ? "fail" : "facts", r.status));
+	const b = badge(r); if (b) h.appendChild(b);
+	box.appendChild(h);
+	box.appendChild(el("div", "words", r.words));
+	if (r.error) box.appendChild(el("div", "fail", r.error));
+	if (r.reject_reason) box.appendChild(el("div", "facts", "Rejected: " + r.reject_reason));
+	if (r.result) {
+		const d = el("details"); d.appendChild(el("summary", null, r.dry_run ? "The saved call" : "The result"));
+		d.appendChild(el("pre", null, JSON.stringify(r.result, null, 2)));
+		box.appendChild(d);
+	}
+	if (r.can_reapprove) {
+		const decide = el("div", "decide");
+		const again = el("button", "btn", "Approve again");
+		const msg = el("span", "msg");
+		decide.appendChild(again); decide.appendChild(msg);
+		again.onclick = async () => {
+			try { await call("proposals.decide.decide", { proposal: r.name, action: "approve" }, true); decide.replaceChildren(el("span", "pass", "Approved, applying now")); }
+			catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
+		};
+		box.appendChild(decide);
+	}
+	return box;
+}
+
+async function fill(id, method, draw, none) {
+	const node = $(id);
+	try {
+		const rows = await call(method);
+		node.replaceChildren();
+		if (!rows.length) { node.appendChild(el("div", "empty", none)); return; }
+		rows.forEach((row) => node.appendChild(draw(row)));
+	} catch (e) { node.replaceChildren(el("div", "empty fail", e.message)); }
+}
+
+function loadRecent() { return fill("recent", "proposals.queue.recent", renderResult, "Nothing applied or rejected yet."); }
+fill("cards", "sourcing.page.cards", render, "Nothing to decide. Tonight's run will add products here.");
+fill("changes", "proposals.queue.changes", renderChange, "No changes waiting for you.");
+loadRecent();
 </script>
 </body>
 </html>
