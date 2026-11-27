@@ -352,10 +352,11 @@ class MerchantToolExecutor(BaseToolExecutor):
         except GuardrailViolation as violation:  # the backend's own rules are stricter
             return ToolOutcome.held(GUARDRAIL_GATE, apply_guardrail_message(violation.violations))
         self._state.remember_change(applied)
-        return ToolOutcome(
-            applied_confirmation(change_id, applied.kind.value, self._session.operator),
-            [AgentEvent.change_update(_record(applied))],
-        )
+        text = applied_confirmation(change_id, applied.kind.value, self._session.operator)
+        if applied.guardrail_notes:
+            # Backend text (refusals, parts waiting for another role) outside the fence.
+            text += " Not approved yet: " + self._sanitize("; ".join(applied.guardrail_notes), 300) + "."
+        return ToolOutcome(text, [AgentEvent.change_update(_record(applied))])
 
     async def _discard_change(self, tool_input: dict[str, Any]) -> ToolOutcome:
         change_id = str(tool_input.get("change_id", ""))

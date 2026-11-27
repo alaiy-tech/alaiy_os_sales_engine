@@ -96,6 +96,12 @@ form.composer textarea { flex: 1; resize: none; height: 48px; padding: 10px; bor
 .badge.staged { background: #fff4e0; color: var(--warn); }
 .badge.applied { background: #e4f3ea; color: var(--good); }
 .badge.discarded { color: var(--faint); }
+.badge.Open, .badge.Approved, .badge.approved { background: #fff4e0; color: var(--warn); }
+.badge.Applied { background: #e4f3ea; color: var(--good); }
+.badge.Failed, .badge.failed { background: #fbe9e7; color: var(--bad); }
+.badge.Rejected { color: var(--faint); }
+.change .props { margin-top: 6px; display: grid; gap: 4px; font-size: 12.5px; }
+.change .prop { display: flex; justify-content: space-between; gap: 8px; }
 .thinking { color: var(--soft); font-style: italic; }
 @media (max-width: 1000px) { .layout { grid-template-columns: 1fr; height: auto; } .chat { min-height: 50vh; } }
 </style>
@@ -117,7 +123,7 @@ form.composer textarea { flex: 1; resize: none; height: 48px; padding: 10px; bor
 	</section>
 	<section class="panel">
 		<div class="chat" id="chat">
-			<div class="empty" id="empty">Pick a skill on the left, or leave “Any skill” on and ask a question. The agent reads your Amazon store (listings, orders, FBA stock) and changes nothing.</div>
+			<div class="empty" id="empty">Pick a skill on the left, or leave “Any skill” on and ask a question. The agent reads your Amazon store (listings, orders, FBA stock). Changes it proposes wait in the Changes panel for approval.</div>
 		</div>
 		<form class="composer" id="composer">
 			<textarea id="message" placeholder="Ask the merchant agent…" maxlength="4000"></textarea>
@@ -151,6 +157,7 @@ const EXAMPLES = {
 let skill = "";
 let sessionId = newId();
 let busy = false;
+let changesTimer = null;
 
 function newId() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36); }
 const $ = (id) => document.getElementById(id);
@@ -335,8 +342,9 @@ async function send(ev) {
 
 async function loadChanges() {
 	const box = $("changes");
+	clearTimeout(changesTimer);
 	try {
-		const list = await call("changes", {}, false);
+		const list = await call("changes", { session_id: sessionId }, false);
 		box.replaceChildren();
 		if (!list.length) { box.append(el("div", "meta", "Nothing staged yet. Changes the agent proposes wait here for your approval.")); return; }
 		for (const c of list) {
@@ -344,6 +352,14 @@ async function loadChanges() {
 			const top = el("div", "top");
 			top.append(el("span", null, `${c.change_id} · ${c.kind.replace(/_/g, " ")}`), el("span", "badge " + c.status, c.status));
 			card.append(top, el("div", "sum", c.summary), diffTable(c));
+			const props = el("div", "props");
+			for (const p of c.proposals) {
+				const line = el("div", "prop");
+				line.append(el("span", null, `${p.sku || p.name} · ${p.kind.replace(/_/g, " ")}`), el("span", "badge " + p.status, p.status));
+				props.append(line);
+				if (p.status === "Failed" && p.error) props.append(el("div", "meta", p.error));
+			}
+			card.append(props);
 			if (c.status === "staged") {
 				const acts = el("div", "acts");
 				acts.append(actionButton("Approve", c.change_id, "approve_change"), actionButton("Discard", c.change_id, "discard_change", true));
@@ -351,6 +367,8 @@ async function loadChanges() {
 			}
 			box.append(card);
 		}
+		// The apply job runs in the background: keep reading until nothing is left Approved.
+		if (list.some((c) => c.proposals.some((p) => p.status === "Approved"))) changesTimer = setTimeout(loadChanges, 5000);
 	} catch (e) { box.replaceChildren(el("div", "meta", e.message)); }
 }
 
@@ -369,7 +387,7 @@ async function init() {
 
 $("composer").addEventListener("submit", send);
 $("message").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
-$("new-session").onclick = () => { sessionId = newId(); $("chat").replaceChildren(el("div", "empty", "New conversation.")); };
+$("new-session").onclick = () => { sessionId = newId(); $("chat").replaceChildren(el("div", "empty", "New conversation.")); loadChanges(); };
 init();
 </script>
 </body>

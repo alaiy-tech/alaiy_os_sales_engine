@@ -88,10 +88,9 @@
   },
   {
    "fieldname": "sku",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "label": "SKU",
-   "read_only": 1,
-   "options": "Item"
+   "read_only": 1
   },
   {
    "fieldname": "sales_order",
@@ -201,7 +200,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-27 12:00:00.000000",
+ "modified": "2026-11-27 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Proposal",

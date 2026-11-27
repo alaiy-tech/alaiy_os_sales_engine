@@ -77,8 +77,9 @@ def apply_guardrail_message(violations: list[str]) -> str:
 
 def applied_confirmation(change_id: str, kind_value: str, operator: str) -> str:
     return (
-        f"Applied {change_id} ({kind_value}) as {operator}. "
-        "Confirm to the operator what changed and where it is now visible."
+        f"Approved {change_id} ({kind_value}) as {operator}; applying now. "
+        "Tell the operator it is approved and being applied; the Changes panel shows when "
+        "it finishes."
     )
 
 
