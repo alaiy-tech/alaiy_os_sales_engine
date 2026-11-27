@@ -4,7 +4,7 @@ System Manager (sales_engine.api enforces both)."""
 
 import frappe
 
-from sales_engine.api import ROLES
+from sales_engine.api import STAFF
 
 no_cache = 1
 
@@ -14,7 +14,7 @@ def get_context(context):
 	if frappe.session.user == "Guest":
 		frappe.local.flags.redirect_location = "/login?redirect-to=/sales-engine-pipeline"
 		raise frappe.Redirect(302)
-	if not set(ROLES) & set(frappe.get_roles()):
+	if not set(STAFF) & set(frappe.get_roles()):
 		raise frappe.PermissionError("The Sales Engine pipeline needs the System Manager, Admin or Operations role.")
 	context.page_csrf = frappe.sessions.get_csrf_token()
 	context.user_name = frappe.utils.get_fullname(frappe.session.user)

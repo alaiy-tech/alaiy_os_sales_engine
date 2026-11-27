@@ -471,8 +471,9 @@ def build_tools(
         {
             "name": "apply_change",
             "description": (
-                "Apply one staged change the operator has approved on the approval surface "
-                "your instructions name. The only call that touches live state."
+                "Approve one staged change the operator has approved on the approval surface "
+                "your instructions name. A background job then applies it (while live writes "
+                "are off it saves the exact call instead of sending it)."
             ),
             "input_schema": {
                 "type": "object",

@@ -1,6 +1,7 @@
 """Sales Engine HTTP API: one endpoint per merchant-agent skill, plus the change queue.
 
-Every endpoint needs a logged-in user with System Manager, Admin or Operations. Call them as
+Every endpoint needs a logged-in user with System Manager, Admin or Operations, or a Retailer
+of the customer that owns the store's Amazon connection. Call them as
 ``POST /api/method/sales_engine.api.<name>``. A turn takes ``message`` and an optional
 ``session_id`` (a new one is returned when it is left out); send the same id back to keep
 the conversation going.
@@ -12,15 +13,21 @@ import asyncio
 from typing import Any
 
 import frappe
+from alaiy_os_commerce.permissions import allowed_customers
 
 from sales_engine import merchant
+from sales_engine.sourcing.common import retailer
 
-ROLES = ("System Manager", "Admin", "Operations")
+STAFF = ("System Manager", "Admin", "Operations")
+# Operations is the retailer's own login: a Retailer of the store's customer uses the chat.
+ROLES = (*STAFF, "Retailer")
 MAX_MESSAGE_CHARS = 4000
 
 
 def _guard() -> None:
 	frappe.only_for(ROLES)
+	if not set(STAFF) & set(frappe.get_roles()) and retailer() not in allowed_customers(frappe.session.user):
+		frappe.throw("Only a Retailer of this store's customer may use its Sales Engine", frappe.PermissionError)
 
 
 def _session_id(session_id: str | None) -> str:

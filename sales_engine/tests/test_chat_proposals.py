@@ -2,10 +2,12 @@ import asyncio
 from unittest.mock import patch
 
 import frappe
+import requests
 from frappe.tests import IntegrationTestCase
 
-from sales_engine import api, merchant
+from sales_engine import api, merchant, pipeline
 from sales_engine.merchant.amazon_backend import AmazonMerchantBackend
+from sales_engine.sourcing.common import NotSet
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
 from sales_engine.tests.test_proposal_checks import PROPOSAL
 from sales_engine.tests.test_sourcing_approve import shown
@@ -25,6 +27,7 @@ LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
 PAUSED = "_T-CHAT-PAUSE"
 RESUMED = "_T-CHAT-RESUME"
 FAMILY = "_T-CHAT-FAMILY"
+STRANGER = "_test_chat_stranger@example.com"
 
 
 def row(sku, price=609.0, stock=30, status="active", family=None):
@@ -118,6 +121,18 @@ class TestChatProposals(IntegrationTestCase):
 		])
 		self.assertFalse(frappe.db.exists(PROPOSAL, {"sku": PAUSED}))
 
+	def test_a_timeout_on_a_later_item_leaves_no_proposals(self):
+		with patch("sales_engine.proposals.sources.nayaglobal.cost_estimate", side_effect=[{"unit": {"total": 230.0}}, requests.Timeout("slow")]):
+			self.assertRaises(requests.Timeout, self.stage_inventory, [
+				{"listing_id": self.red, "action": "restock", "quantity": 10},
+				{"listing_id": self.green, "action": "restock", "quantity": 10},
+			])
+		self.assertFalse(frappe.db.exists(PROPOSAL, {"chat_session": "chat-one"}))
+
+	def test_an_unset_store_connection_is_named(self):
+		with patch("sales_engine.merchant.amazon_backend.retailer", side_effect=NotSet("not set: store_connection")):
+			self.assertRaisesRegex(ChangeNotApplicable, "not set: store_connection", self.stage_inventory, [{"listing_id": PAUSED, "action": "pause"}])
+
 	def test_a_family_expands_to_its_variants(self):
 		self.rows[PAUSED]["family"] = FAMILY
 		self.rows[RESUMED]["family"] = FAMILY
@@ -129,6 +144,16 @@ class TestChatProposals(IntegrationTestCase):
 		with self.assertRaises(GuardrailViolation) as refused:
 			asyncio.run(self.backend().stage_price_update(session, [PriceUpdateItem(listing_id=self.red, new_price=649), PriceUpdateItem(listing_id=self.green, new_price=900)]))
 		self.assertIn("exceeds the 20% per-change limit", str(refused.exception))
+		self.assertFalse(frappe.db.exists(PROPOSAL, {"chat_session": "chat-one"}))
+
+	def test_guardrail_refuses_protected_and_blocked_listing_fields(self):
+		session = merchant.session_context("chat-one")
+		for fields, refusal in (({"price": 500}, "cannot be changed through a listing update"), ({"tax_category": "GST 5"}, "is protected")):
+			self.assertRaisesRegex(GuardrailViolation, refusal, asyncio.run, self.backend().stage_listing_update(session, PAUSED, fields))
+		self.assertFalse(frappe.db.exists(PROPOSAL, {"chat_session": "chat-one"}))
+
+	def test_guardrail_refuses_a_restock_above_the_limit(self):
+		self.assertRaisesRegex(GuardrailViolation, "exceeds the 500-unit per-change limit", self.stage_inventory, [{"listing_id": self.red, "action": "restock", "quantity": 501}])
 		self.assertFalse(frappe.db.exists(PROPOSAL, {"chat_session": "chat-one"}))
 
 	def test_promotion_is_refused(self):
@@ -167,10 +192,23 @@ class TestChatProposals(IntegrationTestCase):
 		self.assertEqual({(r.status, r.reject_reason) for r in self.proposals(change.change_id)}, {("Rejected", "Discarded in chat")})
 		self.assertEqual(asyncio.run(self.backend().get_pending_changes(merchant.session_context("chat-one"))), [])
 
+	def test_a_partial_discard_says_what_waits(self):
+		change = self.stage_inventory([{"listing_id": PAUSED, "action": "pause"}, {"listing_id": self.red, "action": "restock", "quantity": 10}])
+		frappe.set_user(self.retailer)
+		state = MerchantSessionState()
+		executor = merchant.build_executor(merchant.session_context("chat-one"), state)
+		asyncio.run(executor.execute("get_pending_changes", {}))
+		outcome = asyncio.run(executor.execute("discard_change", {"change_id": change.change_id}))
+		self.assertEqual(outcome.result_text, f"Discarded {change.change_id}. Not discarded: {self.red} waits for Admin.")
+		rows = {r.kind: r for r in self.proposals(change.change_id)}
+		self.assertEqual((rows["pause"].status, rows["pause"].reject_reason, rows["restock_po"].status), ("Rejected", "Discarded in chat", "Open"))
+
 	def test_changes_lists_only_this_session(self):
 		mine = self.stage_inventory([{"listing_id": PAUSED, "action": "pause"}], "chat-one")
 		self.stage_inventory([{"listing_id": RESUMED, "action": "activate"}], "chat-two")
-		listed = api.changes("chat-one")
+		with patch.object(AmazonMerchantBackend, "_listings", side_effect=AssertionError("read every listing")):
+			listed = api.changes("chat-one")
+			self.assertEqual(pipeline.snapshot()["stats"]["approval"], {"staged": 2, "approved": 0, "applied": 0, "failed": 0, "discarded": 0})
 		self.assertEqual([c["change_id"] for c in listed], [mine.change_id])
 		pause = self.proposals(mine.change_id)[0]
 		self.assertEqual(listed[0]["proposals"], [{"name": pause.name, "kind": "pause", "sku": PAUSED, "status": "Open", "error": None}])
@@ -188,3 +226,15 @@ class TestChatProposals(IntegrationTestCase):
 		self.assertTrue(outcome.result_text.startswith(f"Approved {change.change_id} (inventory_action) as {self.retailer}; applying now."), outcome.result_text)
 		self.assertIn(f"waiting for Admin: {self.red}", outcome.result_text)
 		self.assertEqual(frappe.db.get_value(PROPOSAL, {"change_id": change.change_id, "kind": "pause"}, "status"), "Approved")
+
+	def test_a_retailer_of_the_store_may_use_the_chat(self):
+		frappe.set_user(self.retailer)
+		api._guard()
+		self.assertEqual(api.changes("chat-one"), [])
+
+	def test_a_retailer_of_another_customer_may_not(self):
+		if not frappe.db.exists("User", STRANGER):
+			frappe.get_doc({"doctype": "User", "email": STRANGER, "first_name": "Stranger", "send_welcome_email": 0, "roles": [{"role": "Retailer"}]}).insert(ignore_permissions=True)
+		frappe.set_user(STRANGER)
+		self.assertRaises(frappe.PermissionError, api._guard)
+		self.assertRaises(frappe.PermissionError, api.changes, "chat-one")

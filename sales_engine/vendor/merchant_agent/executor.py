@@ -366,6 +366,7 @@ class MerchantToolExecutor(BaseToolExecutor):
             self._session, change_id, actor_kind=take_discard_actor_kind(self._state, change_id)
         )
         self._state.remember_change(discarded)
-        return ToolOutcome(
-            f"Discarded {change_id}.", [AgentEvent.change_update(_record(discarded))]
-        )
+        text = f"Discarded {change_id}."
+        if discarded.guardrail_notes:
+            text += " Not discarded: " + self._sanitize("; ".join(discarded.guardrail_notes), 300) + "."
+        return ToolOutcome(text, [AgentEvent.change_update(_record(discarded))])

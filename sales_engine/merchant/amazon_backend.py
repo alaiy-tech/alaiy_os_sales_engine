@@ -639,32 +639,35 @@ class AmazonMerchantBackend(MerchantBackend):
 		return [sku for sku, row in self._listings().items() if row.get("family") == listing_id] or [listing_id]
 
 	def _items(self, kind: str, sku: str, payload: dict[str, Any]) -> list[ChangeItem]:
-		row = self._listings().get(sku) or {}
+		# From the proposal alone: the panel re-reads every 5 s and must not load every listing.
 		if kind == "price_change":
 			return [ChangeItem(target=sku, field="price", before=payload.get("price_before"), after=payload.get("price"))]
 		if kind == "pause":
-			return [ChangeItem(target=sku, field="status", before=row.get("status"), after="paused")]
+			return [ChangeItem(target=sku, field="status", after="paused")]
 		if kind == "resume":
-			return [ChangeItem(target=sku, field="status", before=row.get("status"), after="active")]
+			return [ChangeItem(target=sku, field="status", after="active")]
 		if kind == "restock_po":
 			return [ChangeItem(target=sku, field="restock", after=payload.get("quantity"))]
-		return [ChangeItem(target=sku, field=name, before=row.get(name), after=value) for name, value in (payload.get("fields") or {}).items()]
+		return [ChangeItem(target=sku, field=name, after=value) for name, value in (payload.get("fields") or {}).items()]
 
 	def _stage(self, session: MerchantSessionContext, kind: ChangeKind, planned: list[tuple[str, str, dict[str, Any]]], note: str | None) -> StagedChange:
 		violations = check_guardrails(kind, [item for proposal_kind, sku, payload in planned for item in self._items(proposal_kind, sku, payload)], self._config)
 		if violations:
 			raise GuardrailViolation(violations)
 		change_id = "chg-" + frappe.generate_hash(length=8)
-		customer = retailer()
 		frappe.db.savepoint("chat_change")
 		try:
+			customer = retailer()
 			for proposal_kind, sku, payload in planned:
 				if proposal_kind == "restock_po":
 					payload = sources.ng_payload(sku, payload["quantity"])
 				create.create(proposal_kind, customer, "chat", payload, note, sku=sku, chat_session=session.session_id, change_id=change_id)
-		except (frappe.ValidationError, NotSet) as error:
+		except Exception as error:
+			# All or nothing: a timeout on the third item leaves no proposals from the first two.
 			frappe.db.rollback(save_point="chat_change")
-			raise ChangeNotApplicable(str(error)) from error
+			if isinstance(error, (frappe.ValidationError, NotSet)):
+				raise ChangeNotApplicable(str(error)) from error
+			raise
 		return self.change(change_id, self.grouped({"change_id": change_id})[change_id])
 
 	def grouped(self, filters: dict[str, Any]) -> dict[str, list[Any]]:
@@ -748,7 +751,10 @@ class AmazonMerchantBackend(MerchantBackend):
 				decided += 1
 			except frappe.ValidationError as error:
 				notes.append(f"{p.sku}: {error}")
-		notes += [f"waiting for {role}: {', '.join(skus)}" for role, skus in waiting.items()]
+		if action == "approve":
+			notes += [f"waiting for {role}: {', '.join(skus)}" for role, skus in waiting.items()]
+		else:
+			notes += [f"{', '.join(skus)} {'waits' if len(skus) == 1 else 'wait'} for {role}" for role, skus in waiting.items()]
 		if not decided:
 			raise ChangeNotApplicable("; ".join(notes))
 		return self.change(change_id, self._proposals(change_id), notes)

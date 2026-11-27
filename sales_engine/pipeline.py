@@ -247,9 +247,9 @@ def snapshot(limit: int = 200) -> dict[str, Any]:
 		"presentation": {**node_stats("presentation"),
 						 "shown": dict(Counter(c for r in runs for c in r.components))},
 		"checks": {"blocked": sum(blocked.values()), "by_gate": dict(gates)},
-		"data": {"calls": calls["reads"] + calls["staging"] + calls["queue"], "backend": "Amazon (read-only)"},
-		"approval": {"staged": changes.get("staged", 0), "applied": changes.get("applied", 0),
-					 "discarded": changes.get("discarded", 0)},
+		"data": {"calls": calls["reads"] + calls["staging"] + calls["queue"], "backend": "Amazon (changes are proposals)"},
+		"approval": {"staged": changes.get("staged", 0), "approved": changes.get("approved", 0), "applied": changes.get("applied", 0),
+					 "failed": changes.get("failed", 0), "discarded": changes.get("discarded", 0)},
 	}
 	return {
 		"columns": COLUMNS,
