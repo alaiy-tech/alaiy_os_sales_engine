@@ -40,8 +40,14 @@ def decide(proposal, action, reason=None, price=None):
 		if price not in (None, ""):
 			if doc.kind not in PRICED_KINDS:
 				frappe.throw(f"A {doc.kind} proposal has no price to change")
+			try:
+				new_price = float(price)
+			except (TypeError, ValueError):
+				frappe.throw(f"{price} is not a price")
+			if not new_price > 0:
+				frappe.throw("A price must be above ₹0")
 			payload = frappe.parse_json(doc.payload)
-			payload["price"] = float(price)
+			payload["price"] = new_price
 			doc.payload = frappe.as_json(payload)
 		refused = [c["reason"] for c in checks.run(doc) if c["result"] != "pass"]
 		if refused:

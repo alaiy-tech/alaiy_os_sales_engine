@@ -110,3 +110,17 @@ class TestProposalDecide(IntegrationTestCase):
 		doc = frappe.get_doc(PROPOSAL, proposal.name)
 		self.assertEqual((doc.status, doc.reject_reason), ("Rejected", "Too close to what I sell"))
 		self.enqueued.assert_not_called()
+
+	def test_a_price_must_be_a_positive_number(self):
+		change = self.make("price_change", {"price": 649})
+		for bad in ("abc", -5, 0, "nan"):
+			self.assertRaises(frappe.ValidationError, decide.decide, change.name, "approve", None, bad)
+		self.assertEqual(frappe.db.get_value(PROPOSAL, change.name, "status"), "Open")
+		self.enqueued.assert_not_called()
+
+	def test_list_product_can_be_approved_at_a_changed_price(self):
+		offer = self.make("list_product", {"sku": self.sku, "price": 649})
+		decide.decide(offer.name, "approve", price=659)
+		doc = frappe.get_doc(PROPOSAL, offer.name)
+		self.assertEqual((doc.status, frappe.parse_json(doc.payload)["price"]), ("Approved", 659))
+		self.enqueued.assert_called_once()
