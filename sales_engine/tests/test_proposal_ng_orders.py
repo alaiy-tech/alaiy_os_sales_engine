@@ -77,7 +77,7 @@ class TestProposalNgOrders(IntegrationTestCase):
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def approve(self, name, user=None):
-		frappe.set_user(user or self.retailer)
+		frappe.set_user(user or self.admin)
 		try:
 			decide.decide(name, "approve")
 		finally:
@@ -92,6 +92,9 @@ class TestProposalNgOrders(IntegrationTestCase):
 		self.approve(name)
 		return self.applied(name)
 
+	def key(self, name):
+		return f"{frappe.local.site}:{name}"
+
 	def body(self, quantity=2):
 		return {"destination": {"country": "IN"}, "product_id": "2001", "variant_id": "21", "quantity": quantity, "shipping_mode": "CIF (Air)"}
 
@@ -102,13 +105,13 @@ class TestProposalNgOrders(IntegrationTestCase):
 		self.assertEqual(frappe.parse_json(proposal.payload), {"product_id": "2001", "variant_id": "21", "quantity": 2, "shipping_mode": "CIF (Air)", "cost": 460.0})
 		self.assertEqual(
 			(proposal.kind, proposal.status, proposal.created_by_kind, proposal.customer, proposal.sales_order, proposal.sales_order_item, proposal.sku, proposal.decider_role),
-			("place_ng_order", "Open", "orders", CUSTOMER, ORDER, ORDER_ITEM, self.sku, "Operations"),
+			("place_ng_order", "Open", "orders", CUSTOMER, ORDER, ORDER_ITEM, self.sku, "Admin"),
 		)
 
 	def test_dry_run_hides_the_key_and_shows_the_idempotency_key(self):
 		doc = self.ordered()
 		self.assertEqual((doc.status, doc.dry_run, doc.error), ("Applied", 1, None))
-		self.assertEqual(frappe.parse_json(doc.result), {"function": "POST /v1/orders", "headers": {"Idempotency-Key": ORDER_ITEM}, "body": self.body()})
+		self.assertEqual(frappe.parse_json(doc.result), {"function": "POST /v1/orders", "headers": {"Idempotency-Key": self.key(ORDER_ITEM)}, "body": self.body()})
 		self.assertNotIn(KEY, doc.as_json())
 		self.assertNotIn("Authorization", doc.as_json())
 		self.assertEqual(self.api.orders, [])
@@ -118,10 +121,10 @@ class TestProposalNgOrders(IntegrationTestCase):
 		set_single("Sales Engine Settings", {"live_writes": 1})
 		doc = self.ordered()
 		self.assertEqual((doc.status, doc.dry_run, doc.error), ("Applied", 0, None))
-		self.assertEqual(self.api.orders, [{"method": "POST", "headers": {"Authorization": f"Bearer {KEY}", "Idempotency-Key": ORDER_ITEM}, "body": self.body()}])
+		self.assertEqual(self.api.orders, [{"method": "POST", "headers": {"Authorization": f"Bearer {KEY}", "Idempotency-Key": self.key(ORDER_ITEM)}, "body": self.body()}])
 		self.assertEqual(frappe.db.get_value("Sales Order Item", ORDER_ITEM, "ng_order_id"), "NG-ORD-1")
 		result = frappe.parse_json(doc.result)
-		self.assertEqual((result["returned"]["id"], result["headers"]), ("NG-ORD-1", {"Idempotency-Key": ORDER_ITEM}))
+		self.assertEqual((result["returned"]["id"], result["headers"]), ("NG-ORD-1", {"Idempotency-Key": self.key(ORDER_ITEM)}))
 		self.assertNotIn(KEY, doc.as_json())
 
 	def test_second_order_for_the_same_item_is_refused(self):
@@ -149,8 +152,8 @@ class TestProposalNgOrders(IntegrationTestCase):
 		doc = self.applied(doc.name)
 		self.assertEqual(doc.status, "Applied")
 		first, second = self.api.orders
-		self.assertEqual(first["headers"]["Idempotency-Key"], ORDER_ITEM)
-		self.assertEqual(second["headers"]["Idempotency-Key"], ORDER_ITEM)
+		self.assertEqual(first["headers"]["Idempotency-Key"], self.key(ORDER_ITEM))
+		self.assertEqual(second["headers"]["Idempotency-Key"], self.key(ORDER_ITEM))
 		self.assertEqual(first["body"], second["body"])
 		self.assertEqual(frappe.db.get_value("Sales Order Item", ORDER_ITEM, "ng_order_id"), "NG-ORD-2")
 
@@ -161,18 +164,28 @@ class TestProposalNgOrders(IntegrationTestCase):
 		name = create.create("restock_po", CUSTOMER, "chat", payload, "low stock", status="Approved", sku=self.sku, decided_by=self.admin).name
 		doc = self.applied(name)
 		self.assertEqual(doc.status, "Applied")
-		self.assertEqual(self.api.orders, [{"method": "POST", "headers": {"Authorization": f"Bearer {KEY}", "Idempotency-Key": name}, "body": self.body(10)}])
+		self.assertEqual(self.api.orders, [{"method": "POST", "headers": {"Authorization": f"Bearer {KEY}", "Idempotency-Key": self.key(name)}, "body": self.body(10)}])
 		result = frappe.parse_json(doc.result)
-		self.assertEqual((result["headers"], result["returned"]["id"]), ({"Idempotency-Key": name}, "NG-ORD-1"))
+		self.assertEqual((result["headers"], result["returned"]["id"]), ({"Idempotency-Key": self.key(name)}, "NG-ORD-1"))
 		self.assertFalse(frappe.db.get_value("Sales Order Item", ORDER_ITEM, "ng_order_id"))
 
-	def test_order_above_the_limit_goes_to_admin(self):
-		self.assertEqual(sources.propose_ng_order(ORDER_ITEM).decider_role, "Operations")
-
-		frappe.db.set_value("Sales Order Item", ORDER_ITEM, "qty", 5)
+	def test_every_order_goes_to_the_admin(self):
 		proposal = sources.propose_ng_order(ORDER_ITEM)
-		self.assertEqual((frappe.parse_json(proposal.payload)["cost"], proposal.decider_role), (1150.0, "Admin"))
+		self.assertEqual((frappe.parse_json(proposal.payload)["cost"], proposal.decider_role), (460.0, "Admin"))
 		with self.assertRaises(frappe.PermissionError):
-			self.approve(proposal.name)
-		self.approve(proposal.name, user=self.admin)
+			self.approve(proposal.name, user=self.retailer)
+		self.approve(proposal.name)
 		self.assertEqual(frappe.db.get_value(PROPOSAL, proposal.name, "status"), "Approved")
+
+	def test_an_order_approved_by_operations_fails_now_that_the_admin_decides(self):
+		name = sources.propose_ng_order(ORDER_ITEM).name
+		frappe.db.set_value(PROPOSAL, name, {"decider_role": "Operations", "status": "Approved", "decided_by": self.retailer})
+		set_single("Sales Engine Settings", {"live_writes": 1})
+		doc = self.applied(name)
+		self.assertEqual((doc.status, doc.error), ("Failed", "the deciding role changed since approval: now Admin"))
+		self.assertEqual(self.api.orders, [])
+
+	def test_an_order_needs_its_order_line(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "no order line"):
+			create.create("place_ng_order", CUSTOMER, "orders", sources.ng_payload(self.sku, 2), "ordered", sku=self.sku)
+		self.assertFalse(frappe.db.exists(PROPOSAL, {"kind": "place_ng_order"}))

@@ -118,5 +118,5 @@ def approve(sku):
 @frappe.whitelist(methods=["POST"])
 def reject(sku, reason):
 	row = own_draft(sku)
-	decide.decide(waiting(sku, ["Open"]), "reject", reason)
+	decide.decide(waiting(sku, ["Open", "Failed"]), "reject", reason)
 	return shown(row)

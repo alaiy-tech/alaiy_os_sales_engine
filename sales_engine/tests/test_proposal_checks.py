@@ -5,7 +5,6 @@ from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import checks, create, gates_version
 from sales_engine.sourcing import approve, price
-from sales_engine.sourcing.common import NotSet
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
 from sales_engine.tests.test_sourcing_approve import shown
 
@@ -124,10 +123,10 @@ class TestProposalChecks(IntegrationTestCase):
 		self.assertEqual(checks.decider_role("price_change", {"price": 599}), "Admin")
 		self.assertEqual(checks.decider_role("restock_po", {}), "Admin")
 		self.assertEqual(checks.decider_role("pause", {}), "Operations")
-		self.assertEqual(checks.decider_role("place_ng_order", {"cost": 900}), "Operations")
+		self.assertEqual(checks.decider_role("place_ng_order", {"cost": 900}), "Admin")
 		self.assertEqual(checks.decider_role("place_ng_order", {"cost": 1200}), "Admin")
 		set_single("Sourcing Gates", {"ng_order_operations_limit": None})
-		self.assertRaises(NotSet, checks.decider_role, "place_ng_order", {"cost": 900})
+		self.assertEqual(checks.decider_role("place_ng_order", {"cost": 900}), "Admin")
 
 	def test_existing_reprice_still_refuses(self):
 		self.assertRaisesRegex(frappe.ValidationError, "gross margin", approve.reprice, self.red, 449, self.gates())

@@ -14,13 +14,15 @@ def check(name, passed, reason):
 
 
 def decider_role(kind, payload):
-	if kind in ("price_change", "restock_po"):
+	if kind in ("price_change", "restock_po", "place_ng_order"):
 		return "Admin"
-	if kind == "place_ng_order":
-		gates = frappe.get_single("Sourcing Gates")
-		required(gates, "ng_order_operations_limit")
-		return "Admin" if payload["cost"] > gates.ng_order_operations_limit else "Operations"
 	return "Operations"
+
+
+def role_changed(proposal):
+	now = decider_role(proposal.kind, frappe.parse_json(proposal.payload or "{}"))
+	if now != proposal.decider_role:
+		return f"the deciding role changed since approval: now {now}"
 
 
 def sourced_row(sku):
@@ -112,9 +114,13 @@ def run(proposal):
 
 	if kind in ("place_ng_order", "restock_po"):
 		row = sourced_row(proposal.sku)
-		if not row:
-			return [{"check": "NayaGlobal variant", "result": "fail", "reason": f"{proposal.sku} has no NayaGlobal variant", "refuse": True}]
-		return [{"check": "NayaGlobal variant", "result": "pass", "reason": f"NayaGlobal variant {row.variant_id}", "refuse": True}]
+		if row:
+			results = [{"check": "NayaGlobal variant", "result": "pass", "reason": f"NayaGlobal variant {row.variant_id}", "refuse": True}]
+		else:
+			results = [{"check": "NayaGlobal variant", "result": "fail", "reason": f"{proposal.sku} has no NayaGlobal variant", "refuse": True}]
+		if kind == "place_ng_order" and not proposal.sales_order_item:
+			results.append({"check": "Order line", "result": "fail", "reason": "no order line", "refuse": True})
+		return results
 
 	if kind == "publish_listing" and not frappe.db.get_value("Amazon Product Listing", proposal.sku, "asin"):
 		with as_administrator():

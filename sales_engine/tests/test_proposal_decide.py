@@ -86,7 +86,22 @@ class TestProposalDecide(IntegrationTestCase):
 		decide.decide(proposal.name, "approve")
 		self.assertEqual(frappe.db.get_value(PROPOSAL, proposal.name, "status"), "Approved")
 		self.enqueued.assert_called_once()
-		self.assertRaisesRegex(frappe.ValidationError, "Open", decide.decide, proposal.name, "reject", "no")
+		self.assertRaisesRegex(frappe.ValidationError, "Only an Open or Failed proposal can be rejected", decide.decide, proposal.name, "reject", "no")
+
+	def test_a_failed_proposal_can_be_rejected(self):
+		proposal = self.make()
+		frappe.db.set_value(PROPOSAL, proposal.name, "status", "Failed")
+		decide.decide(proposal.name, "reject", "Not worth retrying")
+		doc = frappe.get_doc(PROPOSAL, proposal.name)
+		self.assertEqual((doc.status, doc.reject_reason), ("Rejected", "Not worth retrying"))
+		self.enqueued.assert_not_called()
+
+	def test_approve_refuses_when_the_deciding_role_changed(self):
+		proposal = self.make()
+		frappe.db.set_value(PROPOSAL, proposal.name, "decider_role", "Admin")
+		self.assertRaisesRegex(frappe.ValidationError, "the deciding role changed since approval: now Operations", decide.decide, proposal.name, "approve")
+		self.assertEqual(frappe.db.get_value(PROPOSAL, proposal.name, "status"), "Open")
+		self.enqueued.assert_not_called()
 
 	def test_changed_price_only_on_list_product_and_price_change(self):
 		pause = self.make()

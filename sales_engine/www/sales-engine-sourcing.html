@@ -272,10 +272,16 @@ function renderResult(r) {
 	if (r.can_reapprove) {
 		const decide = el("div", "decide");
 		const again = el("button", "btn", "Approve again");
+		const reason = el("input"); reason.type = "text"; reason.placeholder = "Reason, to reject";
+		const reject = el("button", "btn ghost", "Reject");
 		const msg = el("span", "msg");
-		decide.appendChild(again); decide.appendChild(msg);
+		[again, reason, reject, msg].forEach((n) => decide.appendChild(n));
 		again.onclick = async () => {
 			try { await call("proposals.decide.decide", { proposal: r.name, action: "approve" }, true); decide.replaceChildren(el("span", "pass", "Approved, applying now")); }
+			catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
+		};
+		reject.onclick = async () => {
+			try { await call("proposals.decide.decide", { proposal: r.name, action: "reject", reason: reason.value }, true); decide.replaceChildren(el("span", "facts", "Rejected: " + reason.value)); }
 			catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
 		};
 		box.appendChild(decide);

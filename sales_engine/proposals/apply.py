@@ -101,7 +101,7 @@ def build_call(proposal):
 			frappe.throw("; ".join(preview["blockers"]))
 		return {"function": f"{LISTINGS}.create_asin", "args": {"sku": sku}, "body": preview["attributes"]}
 	if kind in ("place_ng_order", "restock_po"):
-		key = proposal.sales_order_item if kind == "place_ng_order" else proposal.name
+		key = f"{frappe.local.site}:{proposal.sales_order_item if kind == 'place_ng_order' else proposal.name}"
 		body = nayaglobal.order_body(payload["product_id"], payload["variant_id"], payload["quantity"], payload["shipping_mode"])
 		return {"function": NG_ORDER, "headers": {"Idempotency-Key": key}, "body": body}
 	frappe.throw(f"Applying a {kind} proposal is not built yet")
@@ -124,6 +124,10 @@ def apply(proposal, settings):
 	results = checks.run(proposal)
 	proposal.checks_at_apply = frappe.as_json(results)
 	proposal.gates_version_at_apply = gates_version()
+	changed = checks.role_changed(proposal)
+	if changed:
+		proposal.status, proposal.error = "Failed", changed
+		return
 	if not may_decide(proposal.decider_role, proposal.customer, proposal.decided_by):
 		proposal.status, proposal.error = "Failed", f"{proposal.decided_by} may no longer decide this {proposal.decider_role} proposal"
 		return

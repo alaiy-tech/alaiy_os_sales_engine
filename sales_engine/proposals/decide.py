@@ -28,8 +28,8 @@ def decide(proposal, action, reason=None, price=None):
 		frappe.throw("action must be approve or reject")
 
 	if action == "reject":
-		if doc.status != "Open":
-			frappe.throw(f"Only an Open proposal can be rejected, this one is {doc.status}")
+		if doc.status not in ("Open", "Failed"):
+			frappe.throw(f"Only an Open or Failed proposal can be rejected, this one is {doc.status}")
 		if not (reason or "").strip():
 			frappe.throw("Say why you are rejecting it")
 		doc.status = "Rejected"
@@ -37,6 +37,9 @@ def decide(proposal, action, reason=None, price=None):
 	else:
 		if doc.status not in ("Open", "Failed"):
 			frappe.throw(f"Only an Open or Failed proposal can be approved, this one is {doc.status}")
+		changed = checks.role_changed(doc)
+		if changed:
+			frappe.throw(changed)
 		if price not in (None, ""):
 			if doc.kind not in PRICED_KINDS:
 				frappe.throw(f"A {doc.kind} proposal has no price to change")

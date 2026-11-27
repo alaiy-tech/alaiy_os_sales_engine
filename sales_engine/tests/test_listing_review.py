@@ -107,6 +107,11 @@ class TestListingReview(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "reject_reason"), "Photos are wrong")
 		self.enqueued.assert_not_called()
 
+	def test_a_failed_publish_can_be_rejected(self):
+		name = self.publish_listing()
+		frappe.db.set_value(PROPOSAL, name, "status", "Failed")
+		self.assertEqual(review.reject(self.sku, "Not this product")["proposal"]["status"], "Rejected")
+
 	def test_other_retailers_draft_is_refused(self):
 		name = self.publish_listing()
 		frappe.set_user("Administrator")
