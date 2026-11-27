@@ -6,7 +6,9 @@ from alaiy_os_commerce.utils import as_administrator
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 
 from sales_engine.listing import draft
+from sales_engine.proposals import decide
 
+PROPOSAL = "Sales Engine Proposal"
 NO_MAIN = "This draft has no main photo. Draft again, or ask for the variant's photo to be fixed."
 
 
@@ -20,6 +22,13 @@ def own_draft(sku):
 
 def candidate_of(row):
 	return frappe.db.get_value("Sourcing Candidate Variant", {"item": row.product, "parenttype": "Sourcing Candidate"}, "parent")
+
+
+def proposal_of(sku):
+	p = frappe.db.get_value(PROPOSAL, {"kind": "publish_listing", "sku": sku}, ["name", "status", "result", "error", "dry_run"], as_dict=True, order_by="creation desc")
+	if not p:
+		return None
+	return {"name": p.name, "status": p.status, "result": frappe.parse_json(p.result) if p.result else None, "error": p.error, "dry_run": p.dry_run}
 
 
 def shown(row):
@@ -46,6 +55,7 @@ def shown(row):
 		"brand": row.brand,
 		"listing_status": status.get("listing_status") or None,
 		"listing_error": status.get("listing_error") or None,
+		"proposal": proposal_of(row.name),
 	}
 
 
@@ -89,15 +99,24 @@ def preview_create(sku):
 	return preview
 
 
+def waiting(sku, statuses):
+	name = frappe.db.get_value(PROPOSAL, {"kind": "publish_listing", "sku": sku, "status": ("in", statuses)}, "name", order_by="creation desc")
+	if not name:
+		frappe.throw("No change waiting for this draft.")
+	return name
+
+
 @frappe.whitelist(methods=["POST"])
-def create(sku):
+def approve(sku):
 	row = own_draft(sku)
-	if not frappe.db.get_single_value("Sales Engine Settings", "live_writes"):
-		frappe.throw("Live writes are off on this site.")
 	if not any(image.is_main for image in row.images):
 		frappe.throw(NO_MAIN)
-	preview = preview_create(sku)
-	if not preview["ready"]:
-		frappe.throw("Cannot create the ASIN yet: " + "; ".join(preview["blockers"]))
-	with as_administrator():
-		return listings.create_asin(sku)
+	decide.decide(waiting(sku, ["Open", "Failed"]), "approve")
+	return shown(row)
+
+
+@frappe.whitelist(methods=["POST"])
+def reject(sku, reason):
+	row = own_draft(sku)
+	decide.decide(waiting(sku, ["Open"]), "reject", reason)
+	return shown(row)

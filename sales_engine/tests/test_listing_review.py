@@ -7,10 +7,12 @@ from alaiy_os_connector_amazon_sp_api.spapi import listings
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.listing import review
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
+from sales_engine.proposals import create
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_up_store
 from sales_engine.tests.test_listing_draft import approved_gap, store_connection
 
 USER = "_test_listing_review@example.com"
+PROPOSAL = "Sales Engine Proposal"
 READY = {"ready": True, "blockers": [], "attributes": {"item_name": []}, "required": [], "suggested_extra_attributes": None}
 
 
@@ -34,11 +36,14 @@ class TestListingReview(IntegrationTestCase):
 		frappe.db.set_value("Amazon Product Listing", self.sku, "review_notes", "Material not given\nProduct type from similar ASIN B0SIM")
 		self.live = patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_asin", return_value={"action": "submitted"})
 		self.create_asin = self.live.start()
+		self.enqueue = patch("sales_engine.proposals.decide.frappe.enqueue")
+		self.enqueued = self.enqueue.start()
 		frappe.set_user(USER)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		self.live.stop()
+		self.enqueue.stop()
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
@@ -56,12 +61,64 @@ class TestListingReview(IntegrationTestCase):
 		self.assertEqual((draft["title"], len(draft["bullets"]), draft["keywords"]), ("Round Cat Ball", 5, ["kitten ball"]))
 		self.assertEqual(frappe.db.get_value("Amazon Product Listing", self.sku, "description"), "New text.")
 
-	def test_other_retailers_sku_is_refused(self):
+	def publish_listing(self):
+		frappe.set_user("Administrator")
+		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=READY):
+			name = create.create("publish_listing", CUSTOMER, "apply", {}, "drafted", sku=self.sku, sourcing_candidate=self.candidate.name).name
+		frappe.set_user(USER)
+		return name
+
+	def test_approve_on_the_draft_page_approves_its_publish_listing(self):
+		self.assertIsNone(review.get_draft(self.sku)["proposal"])
+		name = self.publish_listing()
+		self.assertEqual(review.get_draft(self.sku)["proposal"], {"name": name, "status": "Open", "result": None, "error": None, "dry_run": 0})
+		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=READY):
+			draft = review.approve(self.sku)
+		self.assertEqual((draft["sku"], draft["proposal"]["name"], draft["proposal"]["status"]), (self.sku, name, "Approved"))
+		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "decided_by"), USER)
+		self.enqueued.assert_called_once()
+		self.assertEqual(self.enqueued.call_args.kwargs["job_id"], f"proposal-apply-{name}")
+		self.create_asin.assert_not_called()
+
+	def test_get_draft_shows_the_saved_call_after_a_dry_run(self):
+		name = self.publish_listing()
+		call = {"function": "create_asin", "args": {"sku": self.sku}, "body": {"item_name": []}}
+		frappe.db.set_value(PROPOSAL, name, {"status": "Applied", "dry_run": 1, "result": frappe.as_json(call)})
+		self.assertEqual(review.get_draft(self.sku)["proposal"], {"name": name, "status": "Applied", "result": call, "error": None, "dry_run": 1})
+
+	def test_approve_without_a_waiting_change_is_refused(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "No change waiting for this draft."):
+			review.approve(self.sku)
+
+	def test_approve_refuses_without_a_main_photo(self):
+		name = self.publish_listing()
+		frappe.db.set_value("Amazon Listing Image", {"parent": self.sku}, "is_main", 0)
+		with self.assertRaisesRegex(frappe.ValidationError, "main photo"):
+			review.approve(self.sku)
+		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "status"), "Open")
+
+	def test_reject_needs_a_reason(self):
+		name = self.publish_listing()
+		with self.assertRaisesRegex(frappe.ValidationError, "Say why you are rejecting it"):
+			review.reject(self.sku, " ")
+		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "status"), "Open")
+		draft = review.reject(self.sku, "Photos are wrong")
+		self.assertEqual(draft["proposal"]["status"], "Rejected")
+		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "reject_reason"), "Photos are wrong")
+		self.enqueued.assert_not_called()
+
+	def test_other_retailers_draft_is_refused(self):
+		name = self.publish_listing()
 		frappe.set_user("Administrator")
 		frappe.db.set_value("Amazon Product Listing", self.sku, "connection", None)
 		frappe.set_user(USER)
 		self.assertRaises(frappe.PermissionError, review.get_draft, self.sku)
-		self.assertRaises(frappe.PermissionError, review.create, self.sku)
+		self.assertRaises(frappe.PermissionError, review.approve, self.sku)
+		self.assertRaises(frappe.PermissionError, review.reject, self.sku, "no")
+		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "status"), "Open")
+
+	def test_create_is_gone(self):
+		self.assertFalse(hasattr(review, "create"))
 
 	def test_unknown_sku_is_refused(self):
 		self.assertRaises(frappe.PermissionError, review.get_draft, "NOPE-1")
@@ -71,35 +128,6 @@ class TestListingReview(IntegrationTestCase):
 		frappe.db.set_value("Amazon Product Listing", self.sku, "asin", "B0LIVE")
 		frappe.set_user(USER)
 		self.assertRaises(frappe.PermissionError, review.save_draft, self.sku, "x", [], "", [])
-
-	def test_create_refuses_when_live_writes_off(self):
-		set_single("Sales Engine Settings", {"live_writes": 0})
-		with self.assertRaisesRegex(frappe.ValidationError, "Live writes are off on this site."):
-			review.create(self.sku)
-		self.create_asin.assert_not_called()
-
-	def test_create_refuses_with_blockers(self):
-		set_single("Sales Engine Settings", {"live_writes": 1})
-		blocked = {**READY, "ready": False, "blockers": ["No product identifier and no brand."]}
-		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=blocked):
-			with self.assertRaisesRegex(frappe.ValidationError, "No product identifier and no brand."):
-				review.create(self.sku)
-		self.create_asin.assert_not_called()
-
-	def test_create_refuses_without_a_main_photo(self):
-		set_single("Sales Engine Settings", {"live_writes": 1})
-		frappe.db.set_value("Amazon Listing Image", {"parent": self.sku}, "is_main", 0)
-		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=READY):
-			with self.assertRaisesRegex(frappe.ValidationError, "main photo"):
-				review.create(self.sku)
-		self.create_asin.assert_not_called()
-
-	def test_create_calls_connector_when_ready(self):
-		set_single("Sales Engine Settings", {"live_writes": 1})
-		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=READY):
-			self.assertEqual(review.create(self.sku), {"action": "submitted"})
-		self.create_asin.assert_called_once()
-		self.assertEqual(self.create_asin.call_args.args[0], self.sku)
 
 	def test_preview_create_returns_the_connector_preview(self):
 		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=READY) as preview:
