@@ -6,19 +6,21 @@ import requests
 from sales_engine.sourcing.common import NotSet, required
 
 
-def call(path, body=None, method="POST"):
+def call(path, body=None, method="POST", headers=None):
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "buyer_api_url", "destination_country", "request_timeout_s")
 	key = settings.get_password("buyer_api_key", raise_exception=False)
 	if not key:
 		raise NotSet("not set: buyer_api_key")
 	url = settings.buyer_api_url.rstrip("/") + path
-	headers = {"Authorization": "Bearer " + key}
+	headers = {"Authorization": "Bearer " + key, **(headers or {})}
 	while True:
 		response = requests.request(method, url, headers=headers, json=body, timeout=settings.request_timeout_s)
 		if response.status_code == 429:
 			time.sleep(int(response.headers["Retry-After"]))
 			continue
+		if response.status_code == 502:
+			frappe.throw(f"NayaGlobal {path}: outcome unknown (HTTP 502)")
 		try:
 			payload = response.json()
 		except ValueError:
@@ -61,11 +63,19 @@ def product_detail(product_id):
 	return call("/v1/products/detail", {"destination": destination(), "product_id": product_id})["product"]
 
 
-def cost_estimate(product_id, variant_id, shipping_mode):
-	return call("/v1/cost-estimate", {
+def order_body(product_id, variant_id, quantity, shipping_mode):
+	return {
 		"destination": destination(),
 		"product_id": product_id,
 		"variant_id": variant_id,
-		"quantity": 1,
+		"quantity": quantity,
 		"shipping_mode": shipping_mode,
-	})["estimate"]
+	}
+
+
+def cost_estimate(product_id, variant_id, shipping_mode):
+	return call("/v1/cost-estimate", order_body(product_id, variant_id, 1, shipping_mode))["estimate"]
+
+
+def place_order(body, key):
+	return call("/v1/orders", body, headers={"Idempotency-Key": key})["order"]

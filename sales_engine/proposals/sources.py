@@ -1,0 +1,31 @@
+import frappe
+
+from sales_engine.proposals import checks, create
+from sales_engine.sourcing import nayaglobal
+from sales_engine.sourcing.common import required
+
+
+def ng_payload(sku, quantity):
+	row = checks.sourced_row(sku)
+	if not row:
+		frappe.throw(f"{sku} has no NayaGlobal variant")
+	gates = frappe.get_single("Sourcing Gates")
+	required(gates, "shipping_mode")
+	product_id = frappe.db.get_value("Sourcing Candidate", row.parent, "offer_id")
+	unit = nayaglobal.cost_estimate(product_id, row.variant_id, gates.shipping_mode)["unit"]["total"]
+	return {"product_id": product_id, "variant_id": row.variant_id, "quantity": quantity, "shipping_mode": gates.shipping_mode, "cost": unit * quantity}
+
+
+def propose_ng_order(sales_order_item):
+	item = frappe.get_doc("Sales Order Item", sales_order_item)
+	quantity = int(item.qty)
+	return create.create(
+		"place_ng_order",
+		frappe.db.get_value("Sales Order", item.parent, "customer"),
+		"orders",
+		ng_payload(item.item_code, quantity),
+		f"Sales Order {item.parent} needs {quantity} × {item.item_code} from NayaGlobal",
+		sales_order=item.parent,
+		sales_order_item=item.name,
+		sku=item.item_code,
+	)

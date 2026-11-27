@@ -121,7 +121,7 @@ class TestProposalApply(IntegrationTestCase):
 		self.mocks["update_listing"].side_effect = Exception("Amazon said no")
 		with patch("frappe.log_error") as logged:
 			doc = self.applied(self.approved("pause", {}))
-		self.assertEqual((doc.status, doc.error), ("Failed", "Exception: Amazon said no"))
+		self.assertEqual((doc.status, doc.error), ("Failed", "Amazon said no"))
 		logged.assert_called_once()
 		self.mocks["enqueue"].assert_not_called()
 		apply.run(doc.name)
@@ -188,7 +188,7 @@ class TestProposalApply(IntegrationTestCase):
 		self.assertEqual((doc.status, doc.result), ("Open", None))
 
 	def test_a_kind_not_built_yet_fails(self):
-		doc = self.applied(self.approved("restock_po", {"quantity": 10}, decided_by=self.admin))
+		doc = self.applied(self.approved("add_variants", {}))
 		self.assertEqual(doc.status, "Failed")
 		self.assertIn("not built yet", doc.error)
 
@@ -196,5 +196,36 @@ class TestProposalApply(IntegrationTestCase):
 		name = self.approved("pause", {})
 		set_single("Sales Engine Settings", {"apply_user": None})
 		doc = self.applied(name)
-		self.assertEqual(doc.status, "Failed")
-		self.assertIn("not set: apply_user", doc.error)
+		self.assertEqual((doc.status, doc.error), ("Failed", "not set: apply_user"))
+
+	def test_a_thrown_error_is_saved_as_its_message(self):
+		self.listing(self.sku, listing_status="incomplete")
+		name = self.approved("publish_listing", {"fields": {}})
+		calls = iter([{"ready": True, "blockers": [], "attributes": {}}, {"ready": False, "blockers": ["No GTIN exemption"], "attributes": {}}])
+		self.mocks["preview"].side_effect = lambda sku: next(calls)
+		doc = self.applied(name)
+		self.assertEqual((doc.status, doc.error), ("Failed", "No GTIN exemption"))
+
+	def test_a_failed_save_after_a_live_write_still_records_the_outcome(self):
+		set_single("Sales Engine Settings", {"live_writes": 1})
+		name = self.approved("list_product", OFFER)
+
+		def create_listing(sku, **kwargs):
+			frappe.db.set_value(PROPOSAL, name, "why", "edited while applying")
+			return {"status": "ACCEPTED"}
+
+		self.mocks["create_listing"].side_effect = create_listing
+		doc = self.applied(name)
+		self.assertEqual((doc.status, doc.dry_run, doc.error, doc.why), ("Applied", 0, None, "edited while applying"))
+		self.assertEqual(frappe.parse_json(doc.result)["returned"], {"status": "ACCEPTED"})
+		self.assertTrue(frappe.parse_json(doc.checks_at_apply))
+		self.assertEqual(doc.gates_version_at_apply, gates_version())
+
+	def test_resume_on_a_sourced_sku_with_no_stock_uses_the_last_pause(self):
+		self.listing(self.sku, asin="B0RED", quantity=9)
+		self.applied(self.approved("pause", {}))
+		no_stock = {"id": "2001", "variants": [{"id": "21", "stock": None}]}
+		with patch("sales_engine.sourcing.nayaglobal.product_detail", return_value=no_stock) as detail:
+			doc = self.applied(self.approved("resume", {}))
+		detail.assert_called_once_with("2001")
+		self.assertEqual((doc.status, frappe.parse_json(doc.result)["args"]), ("Applied", {"sku": self.sku, "changes": {"quantity": 9}}))

@@ -12,6 +12,8 @@ PROPOSAL = "Sales Engine Proposal"
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
 AS_ADMINISTRATOR = (f"{LISTINGS}.create_asin",)
 OFFER_FIELDS = ("asin", "product_type", "price", "quantity", "condition", "fulfillment_channel")
+NG_ORDER = "POST /v1/orders"
+OUTCOME = ("status", "result", "error", "dry_run", "checks_at_apply", "gates_version_at_apply", "payload")
 
 
 def update_listing(sku, changes):
@@ -56,10 +58,16 @@ def build_call(proposal):
 		if not preview["ready"]:
 			frappe.throw("; ".join(preview["blockers"]))
 		return {"function": f"{LISTINGS}.create_asin", "args": {"sku": sku}, "body": preview["attributes"]}
+	if kind in ("place_ng_order", "restock_po"):
+		key = proposal.sales_order_item if kind == "place_ng_order" else proposal.name
+		body = nayaglobal.order_body(payload["product_id"], payload["variant_id"], payload["quantity"], payload["shipping_mode"])
+		return {"function": NG_ORDER, "headers": {"Idempotency-Key": key}, "body": body}
 	frappe.throw(f"Applying a {kind} proposal is not built yet")
 
 
 def send(call):
+	if call["function"] == NG_ORDER:
+		return nayaglobal.place_order(call["body"], call["headers"]["Idempotency-Key"])
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "store_connection")
 	function = frappe.get_attr(call["function"])
@@ -78,6 +86,10 @@ def apply(proposal, settings):
 		proposal.status, proposal.error = "Failed", f"{proposal.decided_by} may no longer decide this {proposal.decider_role} proposal"
 		return
 	failed = [c["reason"] for c in results if c["result"] != "pass"]
+	if proposal.kind == "place_ng_order":
+		ng_order_id = frappe.db.get_value("Sales Order Item", proposal.sales_order_item, "ng_order_id")
+		if ng_order_id:
+			failed.append(f"order item {proposal.sales_order_item} already has NayaGlobal order {ng_order_id}")
 	if failed:
 		proposal.status, proposal.error = "Failed", "; ".join(failed)
 		return
@@ -87,6 +99,8 @@ def apply(proposal, settings):
 		call["returned"] = send(call)
 	proposal.result = frappe.as_json(call)
 	proposal.dry_run = 0 if settings.live_writes else 1
+	if settings.live_writes and proposal.kind == "place_ng_order":
+		frappe.db.set_value("Sales Order Item", proposal.sales_order_item, "ng_order_id", call["returned"]["id"])
 	proposal.status, proposal.error = "Applied", None
 
 
@@ -101,10 +115,10 @@ def run(proposal):
 			required(settings, "apply_user")
 			frappe.set_user(settings.apply_user)
 			apply(doc, settings)
-		except Exception:
-			frappe.log_error(f"Apply {PROPOSAL} {doc.name}")
-			doc.status, doc.error = "Failed", frappe.get_traceback().strip().splitlines()[-1]
-		doc.save(ignore_permissions=True)
+		except Exception as e:
+			frappe.log_error(f"Apply {PROPOSAL} {doc.name}", frappe.get_traceback())
+			doc.status, doc.error = "Failed", str(e) or type(e).__name__
+		frappe.db.set_value(PROPOSAL, doc.name, {field: doc.get(field) for field in OUTCOME})
 		frappe.db.commit()
 	finally:
 		frappe.set_user(previous)
