@@ -37,14 +37,23 @@ def resume_quantity(sku):
 	return quantity
 
 
+def listed(row):
+	return row.kept or (row.item and frappe.db.exists(PROPOSAL, {"kind": "list_product", "sku": row.item, "status": ("!=", "Rejected")}))
+
+
 def add_variants(proposal, variant_ids):
 	candidate = frappe.get_doc("Sourcing Candidate", proposal.sourcing_candidate)
+	if candidate.new_listing:
+		frappe.throw(f"{candidate.name} is a new listing; its variants are drafted together, not added one by one")
 	gates, rates = price.price_gates()
 	required(gates, "stock_buffer", "max_listed_qty", "fulfillment_channel")
 	rows = {row.variant_id: row for row in candidate.variants}
+	outcome = {variant_id: {"result": "skipped", "reason": "already kept or listed"} for variant_id in variant_ids if listed(rows[variant_id])}
+	to_price = [variant_id for variant_id in variant_ids if variant_id not in outcome]
+	candidate.checks = [c for c in candidate.checks if not (c.step == "price" and c.variant_id in to_price)]
 	stock = {variant["id"]: variant.get("stock") for variant in nayaglobal.product_detail(candidate.offer_id)["variants"]}
-	outcome, offers = {}, {}
-	for variant_id in variant_ids:
+	offers = {}
+	for variant_id in to_price:
 		result, reason = price.price_variant(candidate, rows[variant_id], gates, rates.get(candidate.category))
 		outcome[variant_id] = {"result": result, "reason": reason}
 		if result == "pass":
@@ -62,7 +71,7 @@ def add_variants(proposal, variant_ids):
 def draft_new_asin(proposal):
 	draft.run(proposal.sourcing_candidate)
 	proposal.result, proposal.follow_up = frappe.db.get_value(PROPOSAL, proposal.name, ["result", "follow_up"])
-	return frappe.db.get_value("Sourcing Candidate", proposal.sourcing_candidate, "listing_error")
+	return frappe.parse_json(proposal.result)["runs"][-1]["error"]
 
 
 def build_call(proposal):
@@ -125,7 +134,12 @@ def apply(proposal, settings):
 
 	payload = frappe.parse_json(proposal.payload or "{}")
 	if proposal.kind == "add_variants":
-		add_variants(proposal, payload["variant_ids"])
+		frappe.db.savepoint("add_variants")
+		try:
+			add_variants(proposal, payload["variant_ids"])
+		except Exception:
+			frappe.db.rollback(save_point="add_variants")
+			raise
 		proposal.dry_run, proposal.status, proposal.error = 0, "Applied", None
 		return
 	if proposal.kind == "list_product" and payload.get("new_asin"):

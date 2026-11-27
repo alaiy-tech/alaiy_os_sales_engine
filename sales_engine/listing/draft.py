@@ -61,15 +61,19 @@ def record(candidate, skus, run_log):
 	), None)
 	if not proposal:
 		return
-	result = frappe.parse_json(proposal.result or "{}")
-	result.setdefault("runs", []).append(run_log)
 	customer = frappe.db.get_value("Sourcing Candidate", candidate, "customer")
 	follow_ups = []
-	for sku in skus:
-		name = frappe.db.get_value(PROPOSAL, {"kind": "publish_listing", "sku": sku, "status": "Open"}, "name")
-		if not name:
-			name = create.create("publish_listing", customer, "apply", {}, f"Drafted for {candidate}; review the draft and publish it", sku=sku, sourcing_candidate=candidate).name
-		follow_ups.append(name)
+	try:
+		for sku in skus:
+			name = frappe.db.get_value(PROPOSAL, {"kind": "publish_listing", "sku": sku, "status": "Open"}, "name")
+			if not name:
+				name = create.create("publish_listing", customer, "apply", {}, f"Drafted for {candidate}; review the draft and publish it", sku=sku, sourcing_candidate=candidate).name
+			follow_ups.append(name)
+	except Exception as e:
+		frappe.log_error(f"Publish listing for {candidate} failed", frappe.get_traceback())
+		run_log["error"] = f"publish_listing for {sku} could not be made: {str(e) or type(e).__name__}"
+	result = frappe.parse_json(proposal.result or "{}")
+	result.setdefault("runs", []).append(run_log)
 	values = {"result": frappe.as_json(result)}
 	if follow_ups:
 		values["follow_up"] = follow_ups[0]

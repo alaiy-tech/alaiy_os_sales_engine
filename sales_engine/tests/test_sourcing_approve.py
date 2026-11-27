@@ -36,6 +36,9 @@ class TestSourcingApprove(IntegrationTestCase):
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.pricing.competitive_summary", return_value={}),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_listing", side_effect=AssertionError("published")),
+			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.update_listing", side_effect=AssertionError("published")),
+			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_asin", side_effect=AssertionError("published")),
+			patch("sales_engine.sourcing.nayaglobal.requests.request", side_effect=AssertionError("sent")),
 		]
 		for p in self.patches:
 			p.start()

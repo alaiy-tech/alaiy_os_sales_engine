@@ -4,7 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.listing import draft
-from sales_engine.proposals import apply, decide, sources
+from sales_engine.proposals import apply, create, decide, sources
 from sales_engine.sourcing import approve
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, no_commit, set_single, set_up_store
 from sales_engine.tests.test_sourcing_approve import APPLY_USER, DETAIL, PROPOSAL, shown
@@ -88,10 +88,21 @@ class TestProposalSourcing(IntegrationTestCase):
 		self.assertEqual(self.publish_listings(), [])
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Failed")
 
-	def test_add_variants_makes_list_product_for_passing_variants_only(self):
+	def gst(self):
 		gates = frappe.get_single("Sourcing Gates")
 		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
 		gates.save(ignore_permissions=True)
+
+	def add_variants(self, variant_ids):
+		proposal = sources.propose_variants(self.candidate.name, variant_ids)
+		decide.decide(proposal.name, "approve")
+		return proposal
+
+	def test_add_variants_makes_list_product_for_passing_variants_only(self):
+		self.gst()
+		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		candidate.append("checks", {"step": "price", "check": "Price", "result": "fail", "reason": "stale", "variant_id": "21"})
+		candidate.save(ignore_permissions=True)
 		proposal = sources.propose_variants(self.candidate.name, ["21", "22"])
 		self.assertEqual((proposal.kind, proposal.status, proposal.created_by_kind, proposal.sourcing_candidate), ("add_variants", "Open", "rules", self.candidate.name))
 		self.assertEqual(frappe.parse_json(proposal.payload), {"variant_ids": ["21", "22"]})
@@ -115,6 +126,63 @@ class TestProposalSourcing(IntegrationTestCase):
 		self.assertEqual((rows["21"].kept, rows["22"].kept), (1, 0))
 		self.assertFalse(rows["22"].item)
 		self.mocks["create_listing"].assert_not_called()
+		reasons = [c.reason for c in frappe.get_doc("Sourcing Candidate", self.candidate.name).checks if c.step == "price" and c.variant_id == "21"]
+		self.assertEqual(len(reasons), 2)
+		self.assertNotIn("stale", reasons)
+
+	def test_a_partway_failure_leaves_nothing_behind_and_approving_again_makes_one(self):
+		self.gst()
+		self.mocks["estimate"].side_effect = lambda product_id, variant_id, mode: {"unit": {"total": 230.0}, "duty": None}
+		self.mocks["detail"].return_value = {"id": "2001", "variants": [{"id": "21", "stock": 50}, {"id": "22", "stock": None}]}
+		items_before = frappe.db.count("Item")
+		proposal = self.add_variants(["21", "22"])
+		apply.run(proposal.name)
+		proposal.reload()
+		self.assertEqual(proposal.status, "Failed")
+		self.assertIn("no stock for variant 22", proposal.error)
+		self.assertEqual(frappe.db.count("Item"), items_before)
+		self.assertEqual(frappe.db.count(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}), 0)
+		self.assertFalse(any(row.kept or row.item for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants))
+
+		self.mocks["detail"].return_value = DETAIL
+		decide.decide(proposal.name, "approve")
+		apply.run(proposal.name)
+		self.assertEqual(frappe.db.get_value(PROPOSAL, proposal.name, "status"), "Applied")
+		self.assertEqual(frappe.db.count(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}), 2)
+
+	def test_add_variants_skips_a_variant_kept_since_it_was_proposed(self):
+		self.gst()
+		proposal = self.add_variants(["21"])
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "21"}, "kept", 1)
+		apply.run(proposal.name)
+		outcome = frappe.parse_json(frappe.db.get_value(PROPOSAL, proposal.name, "result"))["variants"]
+		self.assertEqual(outcome["21"]["result"], "skipped")
+		self.assertEqual(frappe.db.count(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}), 0)
+		self.assertRaises(frappe.ValidationError, sources.propose_variants, self.candidate.name, ["21"])
+
+	def test_add_variants_refuses_a_new_listing(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
+		self.assertRaises(frappe.ValidationError, sources.propose_variants, self.candidate.name, ["21"])
+		name = create.create("add_variants", CUSTOMER, "rules", {"variant_ids": ["21"]}, "test", status="Approved", decided_by="Administrator", sourcing_candidate=self.candidate.name).name
+		apply.run(name)
+		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "status"), "Failed")
+		self.assertIn("new listing", frappe.db.get_value(PROPOSAL, name, "error"))
+		self.assertEqual(frappe.db.count(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}), 0)
+
+	def test_a_publish_listing_that_cannot_be_made_is_logged_and_draft_never_raises(self):
+		name = self.new_listing()["proposals"][0]
+		self.mocks["preview"].side_effect = RuntimeError("definitions down")
+		apply.run(name)
+		proposal = frappe.get_doc(PROPOSAL, name)
+		self.assertEqual(proposal.status, "Failed")
+		self.assertIn("definitions down", proposal.error)
+		runs = frappe.parse_json(proposal.result)["runs"]
+		self.assertIn("definitions down", runs[0]["error"])
+		self.assertEqual(len(runs[0]["skus"]), 2)
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafted")
+
+		draft.run(self.candidate.name)
+		self.assertEqual(len(frappe.parse_json(frappe.db.get_value(PROPOSAL, name, "result"))["runs"]), 2)
 
 	def test_propose_variants_refuses_an_unknown_variant(self):
 		self.assertRaises(frappe.ValidationError, sources.propose_variants, self.candidate.name, ["99"])

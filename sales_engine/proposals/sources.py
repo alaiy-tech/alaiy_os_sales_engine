@@ -33,9 +33,11 @@ def propose_ng_order(sales_order_item):
 
 def propose_variants(candidate, variant_ids):
 	candidate = frappe.get_doc("Sourcing Candidate", candidate)
-	known = {row.variant_id for row in candidate.variants}
-	if not variant_ids or any(variant_id not in known for variant_id in variant_ids):
-		frappe.throw(f"Name variants of {candidate.name}; it has {', '.join(sorted(known))}")
+	if candidate.new_listing:
+		frappe.throw(f"{candidate.name} is a new listing; its variants are drafted together, not added one by one")
+	unlisted = {row.variant_id for row in candidate.variants if not row.kept}
+	if not variant_ids or any(variant_id not in unlisted for variant_id in variant_ids):
+		frappe.throw(f"Name variants of {candidate.name} that are not kept yet: {', '.join(sorted(unlisted)) or 'none'}")
 	return create.create(
 		"add_variants",
 		candidate.customer,
