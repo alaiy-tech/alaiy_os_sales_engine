@@ -264,6 +264,22 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertEqual(status, "Failed")
 		self.assertIn("listing_model", error)
 
+	def test_error_logs_carry_the_traceback_without_frame_values(self):
+		def leaky(*args, **kwargs):
+			headers = {"Authorization": "Bearer SECRET-LWA"}
+			raise RuntimeError(f"failed with {len(headers)} header")
+
+		self.mocks["edit"].side_effect = leaky
+		self.mocks["write"].return_value = (reply(photos=[{"photo": 1, "use": "variant_main", "action": "keep", "remove": ""}]), [])
+		draft.draft(self.candidate)
+		self.mocks["write"].side_effect = leaky
+		draft.run(self.candidate.name)
+		logs = frappe.get_all("Error Log", {"method": ("in", [f"Listing photo 1 failed for {self.candidate.name}", f"Listing draft failed for {self.candidate.name}"])}, pluck="error")
+		self.assertEqual(len(logs), 2)
+		for error in logs:
+			self.assertIn("failed with 1 header", error)
+			self.assertNotIn("SECRET-LWA", error)
+
 	def test_run_marks_drafted(self):
 		draft.run(self.candidate.name)
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafted")

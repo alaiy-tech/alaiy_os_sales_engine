@@ -1,6 +1,10 @@
+from unittest.mock import patch
+
 import frappe
+import requests
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, now_datetime
+from frappe.utils.password import set_encrypted_password
 
 from sales_engine.sourcing import nayaglobal, pull
 from sales_engine.tests.sourcing_fixtures import (
@@ -38,6 +42,33 @@ class TestSourcingPull(IntegrationTestCase):
 		with patched_api(api):
 			self.assertEqual(nayaglobal.categories(), ["pet-supplies"])
 		self.assertEqual([path for path, _ in api.calls], ["/v1/categories", "/v1/categories"])
+
+	def test_429s_are_bounded_and_a_missing_retry_after_waits_a_second(self):
+		api = FakeBuyerApi()
+		api.queued = [Reply(429, {"success": False}) for _ in range(6)]
+		with patched_api(api), patch("sales_engine.sourcing.nayaglobal.time.sleep") as slept:
+			self.assertRaisesRegex(frappe.ValidationError, "^NayaGlobal /v1/categories: rate limited$", nayaglobal.categories)
+		self.assertEqual([c.args for c in slept.call_args_list], [(1,)] * 5)
+		self.assertEqual(len(api.calls), 6)
+
+	def test_a_timeout_is_named_without_the_request(self):
+		with patch("sales_engine.sourcing.nayaglobal.requests.request", side_effect=requests.Timeout("read timed out")):
+			with self.assertRaises(frappe.ValidationError) as caught:
+				nayaglobal.categories()
+		self.assertEqual(str(caught.exception), "NayaGlobal /v1/categories: Timeout")
+
+	def test_the_buyer_key_is_stripped(self):
+		set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", " ng_live_test\n", "buyer_api_key")
+		sent = []
+		api = FakeBuyerApi()
+
+		def request(method, url, headers=None, json=None, timeout=None):
+			sent.append(headers["Authorization"])
+			return api(method, url, headers=headers, json=json, timeout=timeout)
+
+		with patched_api(request):
+			nayaglobal.categories()
+		self.assertEqual(sent, ["Bearer ng_live_test"])
 
 	def test_an_api_error_names_its_code(self):
 		api = FakeBuyerApi()

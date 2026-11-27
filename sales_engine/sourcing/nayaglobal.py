@@ -5,19 +5,28 @@ import requests
 
 from sales_engine.sourcing.common import NotSet, required
 
+MAX_WAITS = 5
+
 
 def call(path, body=None, method="POST", headers=None):
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "buyer_api_url", "destination_country", "request_timeout_s")
-	key = settings.get_password("buyer_api_key", raise_exception=False)
+	key = (settings.get_password("buyer_api_key", raise_exception=False) or "").strip()
 	if not key:
 		raise NotSet("not set: buyer_api_key")
 	url = settings.buyer_api_url.rstrip("/") + path
 	headers = {"Authorization": "Bearer " + key, **(headers or {})}
+	waits = 0
 	while True:
-		response = requests.request(method, url, headers=headers, json=body, timeout=settings.request_timeout_s)
+		try:
+			response = requests.request(method, url, headers=headers, json=body, timeout=settings.request_timeout_s)
+		except requests.RequestException as e:
+			frappe.throw(f"NayaGlobal {path}: {type(e).__name__}")
 		if response.status_code == 429:
-			time.sleep(int(response.headers["Retry-After"]))
+			if waits == MAX_WAITS:
+				frappe.throw(f"NayaGlobal {path}: rate limited")
+			waits += 1
+			time.sleep(int(response.headers.get("Retry-After") or 1))
 			continue
 		if response.status_code == 502:
 			frappe.throw(f"NayaGlobal {path}: outcome unknown (HTTP 502)")

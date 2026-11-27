@@ -48,7 +48,7 @@ def run(candidate):
 		values = {"listing_status": "Drafted", "listing_error": None}
 	except Exception:
 		frappe.db.rollback(save_point="listing_draft")
-		frappe.log_error(f"Listing draft failed for {candidate}")
+		frappe.log_error(f"Listing draft failed for {candidate}", frappe.get_traceback())
 		values = {"listing_status": "Failed", "listing_error": frappe.get_traceback().strip().splitlines()[-1]}
 	frappe.db.set_value("Sourcing Candidate", candidate, values)
 	record(candidate, skus, {"at": str(now_datetime()), "error": values["listing_error"], "skus": log})
@@ -146,7 +146,7 @@ def draft(candidate):
 			except NotSet:
 				raise
 			except Exception as e:
-				frappe.log_error(f"Listing photo {n} failed for {candidate.name}")
+				frappe.log_error(f"Listing photo {n} failed for {candidate.name}", frappe.get_traceback())
 				ok, reason = False, str(e)
 			if not ok:
 				photo_notes.append(f"Photo {n} dropped: {reason}")
