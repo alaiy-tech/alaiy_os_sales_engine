@@ -11,7 +11,9 @@ FIELDS = ["name", "kind", "status", "decider_role", "customer", "sku", "sourcing
 
 
 def money(value):
-	return "—" if value is None else f"₹{float(value):g}"
+	if value is None:
+		return "—"
+	return "₹" + frappe.utils.fmt_money(value, precision=0 if float(value).is_integer() else 2, format="#,##,###.##")
 
 
 def words(proposal):
@@ -19,26 +21,28 @@ def words(proposal):
 	kind, sku = proposal.kind, proposal.sku
 	listing = (frappe.db.get_value("Amazon Product Listing", sku, ["asin", "price", "quantity"], as_dict=True) if sku else None) or frappe._dict()
 	if kind == "price_change":
-		return f"Price {money(listing.price)} → {money(payload['price'])}"
+		before = payload["price_before"] if "price_before" in payload else listing.price
+		return f"Price {money(before)} → {money(payload.get('price'))}"
 	if kind == "list_product" and payload.get("new_asin"):
 		return f"Draft a new Amazon listing for {proposal.sourcing_candidate}"
 	if kind == "list_product":
-		return f"List {sku} on {payload['asin']} at {money(payload['price'])}, quantity {payload['quantity']}"
+		return f"List {sku} on {payload.get('asin')} at {money(payload.get('price'))}, quantity {payload.get('quantity')}"
 	if kind == "pause":
-		before = payload.get("quantity_before", listing.quantity)
+		before = payload["quantity_before"] if "quantity_before" in payload else listing.quantity
 		return f"Pause {listing.asin or sku} (quantity {'—' if before is None else before} → 0)"
 	if kind == "resume":
 		return f"Resume {listing.asin or sku}"
-	if kind == "publish_listing" and listing.asin:
-		return f"Update {listing.asin}: {', '.join(payload.get('fields') or {}) or 'no fields'}"
 	if kind == "publish_listing":
+		asin = payload["had_asin"] if "had_asin" in payload else listing.asin
+		if asin:
+			return f"Update {asin}: {', '.join(payload.get('fields') or {}) or 'no fields'}"
 		return f"Create a new ASIN for {sku}"
 	if kind == "place_ng_order":
-		return f"NayaGlobal order: {payload['quantity']} × variant {payload['variant_id']}"
+		return f"NayaGlobal order: {payload.get('quantity')} × variant {payload.get('variant_id')}"
 	if kind == "restock_po":
-		return f"NayaGlobal restock: {payload['quantity']} × variant {payload['variant_id']}"
+		return f"NayaGlobal restock: {payload.get('quantity')} × variant {payload.get('variant_id')}"
 	if kind == "add_variants":
-		return f"Add variants {', '.join(payload['variant_ids'])} of {proposal.sourcing_candidate}"
+		return f"Add variants {', '.join(payload.get('variant_ids') or [])} of {proposal.sourcing_candidate}"
 	return kind
 
 

@@ -3,7 +3,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from sales_engine.proposals import create, queue
+from sales_engine.proposals import apply, create, queue
 from sales_engine.sourcing import page
 from sales_engine.tests.sourcing_fixtures import CATEGORY, CUSTOMER, STORE, no_commit, set_single, set_up_store
 from sales_engine.tests.test_proposal_apply import OFFER
@@ -15,6 +15,7 @@ from sales_engine.tests.test_sourcing_records import make_user
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
 OTHER_CUSTOMER = "_Test Queue Other Retailer"
 OTHER_RETAILER = "_test_queue_other@example.com"
+APPLY_USER = "_test_proposal_apply@example.com"
 
 
 def keys(value):
@@ -104,6 +105,36 @@ class TestProposalQueue(IntegrationTestCase):
 		self.assertNotIn(other_rejected, recent)
 		self.assertFalse(recent[price_rejected]["can_reapprove"])
 		self.assertTrue(recent[failed]["can_reapprove"])
+
+	def test_system_manager_decides_admin_and_operations_kinds(self):
+		pause = self.make("pause")
+		price = self.make("price_change", {"price": 599})
+		frappe.set_user(make_user("System Manager"))
+		names = [c["name"] for c in queue.changes()]
+		self.assertIn(pause, names)
+		self.assertIn(price, names)
+
+	def test_applied_proposals_read_from_what_was_saved_at_apply(self):
+		if not frappe.db.exists("User", APPLY_USER):
+			frappe.get_doc({"doctype": "User", "email": APPLY_USER, "first_name": "Apply", "send_welcome_email": 0}).insert(ignore_permissions=True)
+		set_single("Sales Engine Settings", {"apply_user": APPLY_USER, "live_writes": 0})
+		self.listing(self.sku, asin="B0RED", price=609, quantity=30)
+		self.listing(self.unlisted)
+		price = self.make("price_change", {"price": 649}, status="Approved", decided_by=self.admin)
+		publish = self.make("publish_listing", {"fields": {}}, sku=self.unlisted, status="Approved", decided_by=self.retailer)
+		apply.run(price)
+		apply.run(publish)
+		frappe.db.set_value("Amazon Product Listing", self.sku, "price", 649)
+		frappe.db.set_value("Amazon Product Listing", self.unlisted, "asin", "B0NEW")
+
+		recent = {r["name"]: r for r in queue.recent()}
+		self.assertEqual((recent[price]["status"], recent[price]["words"]), ("Applied", "Price ₹609 → ₹649"))
+		self.assertEqual((recent[publish]["status"], recent[publish]["words"]), ("Applied", f"Create a new ASIN for {self.unlisted}"))
+		self.assertEqual(queue.words(frappe._dict(kind="price_change", sku=self.sku, payload='{"price": 599}')), "Price ₹649 → ₹599")
+
+	def test_a_malformed_payload_still_reads(self):
+		self.assertEqual(queue.words(frappe._dict(kind="place_ng_order", sku=None, payload="{}")), "NayaGlobal order: None × variant None")
+		self.assertEqual(queue.money(1234567), "₹12,34,567")
 
 	def test_admin_sees_admin_kinds(self):
 		pause = self.make("pause")

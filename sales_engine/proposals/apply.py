@@ -81,6 +81,8 @@ def build_call(proposal):
 	if kind == "list_product" and not payload.get("new_asin"):
 		return {"function": f"{LISTINGS}.create_listing", "args": {"sku": sku, **{field: payload[field] for field in OFFER_FIELDS}}}
 	if kind == "price_change":
+		payload["price_before"] = frappe.db.get_value("Amazon Product Listing", sku, "price")
+		proposal.payload = frappe.as_json(payload)
 		return update_listing(sku, {"price": payload["price"]})
 	if kind == "pause":
 		payload["quantity_before"] = frappe.db.get_value("Amazon Product Listing", sku, "quantity")
@@ -89,7 +91,9 @@ def build_call(proposal):
 	if kind == "resume":
 		return update_listing(sku, {"quantity": resume_quantity(sku)})
 	if kind == "publish_listing":
-		if frappe.db.get_value("Amazon Product Listing", sku, "asin"):
+		payload["had_asin"] = frappe.db.get_value("Amazon Product Listing", sku, "asin") or None
+		proposal.payload = frappe.as_json(payload)
+		if payload["had_asin"]:
 			return update_listing(sku, payload["fields"])
 		with as_administrator():
 			preview = listings.preview_asin_creation(sku)
