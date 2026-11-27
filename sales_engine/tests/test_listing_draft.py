@@ -18,6 +18,7 @@ def reply(**changes):
 		"title_per_variant": {"31": "Cat Ball Red", "32": "Cat Ball Blue"},
 		"bullets": [f"POINT {n} - text" for n in range(1, 6)],
 		"description": "A ball that rolls.",
+		"hazardous": "no",
 		"keywords": "kitten toy rolling",
 		"photos": [
 			{"photo": 1, "use": "variant_main", "action": "keep", "remove": ""},
@@ -192,6 +193,39 @@ class TestListingDraft(IntegrationTestCase):
 		draft.draft(self.candidate)
 		self.assertEqual(self.rows()["31"].brand, "Naya")
 		self.assertEqual(self.mocks["write"].call_args.args[0]["brand"], "Naya")
+
+	def test_country_of_origin_is_written(self):
+		draft.draft(self.candidate)
+		extra = frappe.parse_json(self.rows()["31"].extra_attributes)
+		self.assertEqual(extra["country_of_origin"], [{"value": "CN", "marketplace_id": "A21TJRUUN4KGV"}])
+
+	def test_extra_attributes_a_person_added_are_kept(self):
+		draft.draft(self.candidate)
+		row = self.rows()["31"]
+		row.extra_attributes = frappe.as_json({"material": [{"value": "silicone"}], "country_of_origin": [{"value": "IN"}]})
+		row.save(ignore_permissions=True)
+		draft.draft(self.candidate)
+		extra = frappe.parse_json(self.rows()["31"].extra_attributes)
+		self.assertEqual(extra["material"], [{"value": "silicone"}])
+		self.assertEqual(extra["country_of_origin"][0]["value"], "CN")
+
+	def test_no_hazard_writes_not_applicable(self):
+		draft.draft(self.candidate)
+		extra = frappe.parse_json(self.rows()["31"].extra_attributes)
+		self.assertEqual(extra["supplier_declared_dg_hz_regulation"], [{"value": "not_applicable", "marketplace_id": "A21TJRUUN4KGV"}])
+
+	def test_unsure_leaves_the_field_empty(self):
+		for answer in ("unsure", "yes"):
+			self.mocks["write"].return_value = (reply(hazardous=answer), [])
+			draft.draft(self.candidate)
+			self.assertNotIn("supplier_declared_dg_hz_regulation", frappe.parse_json(self.rows()["31"].extra_attributes))
+
+	def test_empty_brand_or_country_stops_with_not_set(self):
+		for field in ("listing_brand", "listing_country_of_origin"):
+			set_single("Sales Engine Settings", {field: None})
+			self.assertRaisesRegex(NotSet, field, draft.draft, self.candidate)
+			frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+			set_single("Sales Engine Settings", {field: "Naya"})
 
 	def test_single_photo_product(self):
 		frappe.db.delete("Supplier Product Image", {"parent": ("in", [row.supplier_product for row in self.candidate.variants]), "idx": (">", 1)})

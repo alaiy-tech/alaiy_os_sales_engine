@@ -30,7 +30,8 @@ SETTINGS = {
 	"listing_max_tokens": 4000,
 	"listing_max_images": 6,
 	"image_model": "gemini-test-image",
-	"listing_brand": None,
+	"listing_brand": "Naya",
+	"listing_country_of_origin": "CN",
 }
 GATES = {
 	"min_stock": 20,

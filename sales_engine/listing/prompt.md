@@ -148,6 +148,10 @@ labelled with its variant id. Return one entry in `photos` for every photo, with
   - `brand_on_product`: another brand's logo or trademark is printed on the product or its packaging. Do not ask for it to be removed; it would still be there when the product arrives.
 - `remove`: for `clean`, what to remove, in plain words and where it is, for example "the Chinese text across the top and the watermark in the bottom-right corner". Empty otherwise.
 
+## HAZARDOUS
+
+Set `hazardous` to "yes" if the product has a battery, liquid, aerosol, magnet or any other hazardous part, "no" if it clearly has none, and "unsure" if the product data and photos do not settle it.
+
 ## REPLY
 
 Reply with JSON only, nothing before or after it:
@@ -158,10 +162,12 @@ Reply with JSON only, nothing before or after it:
   "bullets": ["<bullet 1>", "<bullet 2>", "<bullet 3>", "<bullet 4>", "<bullet 5>"],
   "description": "<description>",
   "keywords": "<backend search terms, separated by spaces>",
+  "hazardous": "no",
   "photos": [{"photo": 1, "use": "variant_main", "action": "clean", "remove": "<what to remove>"}],
   "needs_review": ["<a field or fact a person should check>"],
   "notes": ["<anything the reviewer should know, including what backs any restricted claim you used>"]
 }
 ```
 
+`hazardous` is one of "no", "yes", "unsure".
 `title_per_variant` has every variant id from the product data.
