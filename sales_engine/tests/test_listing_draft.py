@@ -212,13 +212,32 @@ class TestListingDraft(IntegrationTestCase):
 	def test_no_hazard_writes_not_applicable(self):
 		draft.draft(self.candidate)
 		extra = frappe.parse_json(self.rows()["31"].extra_attributes)
-		self.assertEqual(extra["supplier_declared_dg_hz_regulation"], [{"value": "not_applicable", "marketplace_id": "A21TJRUUN4KGV"}])
+		self.assertEqual(extra["supplier_declared_dg_hz_regulation"], [{"value": "not_applicable"}])
 
 	def test_unsure_leaves_the_field_empty(self):
 		for answer in ("unsure", "yes"):
 			self.mocks["write"].return_value = (reply(hazardous=answer), [])
 			draft.draft(self.candidate)
 			self.assertNotIn("supplier_declared_dg_hz_regulation", frappe.parse_json(self.rows()["31"].extra_attributes))
+
+	def test_a_later_unsure_draft_drops_our_not_applicable(self):
+		draft.draft(self.candidate)
+		self.mocks["write"].return_value = (reply(hazardous="unsure"), [])
+		draft.draft(self.candidate)
+		self.assertNotIn("supplier_declared_dg_hz_regulation", frappe.parse_json(self.rows()["31"].extra_attributes))
+
+	def test_a_person_entered_dangerous_goods_value_survives_an_unsure_draft(self):
+		draft.draft(self.candidate)
+		row = self.rows()["31"]
+		row.extra_attributes = frappe.as_json({"supplier_declared_dg_hz_regulation": [{"value": "ghs"}]})
+		row.save(ignore_permissions=True)
+		self.mocks["write"].return_value = (reply(hazardous="unsure"), [])
+		draft.draft(self.candidate)
+		self.assertEqual(frappe.parse_json(self.rows()["31"].extra_attributes)["supplier_declared_dg_hz_regulation"], [{"value": "ghs"}])
+
+	def test_no_primary_marketplace_stops_the_draft(self):
+		frappe.db.set_value("Amazon Connection", STORE, "primary_marketplace", None)
+		self.assertRaisesRegex(ValueError, "primary marketplace", draft.draft, self.candidate)
 
 	def test_empty_brand_or_country_stops_with_not_set(self):
 		for field in ("listing_brand", "listing_country_of_origin"):

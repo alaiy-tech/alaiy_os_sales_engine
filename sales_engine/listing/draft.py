@@ -9,6 +9,7 @@ from sales_engine.sourcing import amazon, claude
 from sales_engine.sourcing.common import NotSet, required
 
 PROPOSAL = "Sales Engine Proposal"
+NOT_APPLICABLE = [{"value": "not_applicable"}]
 
 
 def label(n, variants):
@@ -174,7 +175,9 @@ def draft(candidate):
 				type_note = "Product type suggested by Amazon from the title"
 
 	marketplace = frappe.db.get_value("Amazon Connection", settings.store_connection, "primary_marketplace")
-	marketplace_id = frappe.db.get_value("Amazon Marketplace", marketplace, "marketplace_id")
+	marketplace_id = frappe.db.get_value("Amazon Marketplace", marketplace, "marketplace_id") if marketplace else None
+	if not marketplace_id:
+		raise ValueError(f"{settings.store_connection} has no primary marketplace")
 
 	skus, log = [], {}
 	for row in rows:
@@ -202,7 +205,9 @@ def draft(candidate):
 		extra = frappe.parse_json(listing.extra_attributes or "{}")
 		extra["country_of_origin"] = [{"value": settings.listing_country_of_origin, "marketplace_id": marketplace_id}]
 		if reply.get("hazardous") == "no":
-			extra["supplier_declared_dg_hz_regulation"] = [{"value": "not_applicable", "marketplace_id": marketplace_id}]
+			extra["supplier_declared_dg_hz_regulation"] = NOT_APPLICABLE
+		elif extra.get("supplier_declared_dg_hz_regulation") == NOT_APPLICABLE:
+			del extra["supplier_declared_dg_hz_regulation"]
 		listing.extra_attributes = frappe.as_json(extra)
 		listing.review_notes = "\n".join(notes)
 		listing.not_listable = 1 if not_listable else 0
