@@ -72,9 +72,7 @@ class TestSourcingPage(IntegrationTestCase):
 	def test_cards_are_in_rank_order(self):
 		shown("3003", 2)
 		shown("3004", 1)
-		show_fields("amazon_family")
 		self.assertEqual([card["offer_id"] for card in page.cards()], ["3004", "3003"])
-		self.assertEqual(page.cards()[0]["amazon_family"]["url"], "https://www.amazon.in/dp/B0PARENT")
 
 	def test_store_agent_cannot_read_cards(self):
 		frappe.set_user(make_user("Store Agent"))
@@ -86,11 +84,29 @@ class TestSourcingPage(IntegrationTestCase):
 		show_fields("variant_stock")
 		self.assertIsNone(page.cards()[0]["variants"][0]["stock"])
 
-	def test_a_new_listing_card_says_so_and_links_the_similar_item(self):
+	def test_a_card_lists_each_design_with_its_amazon_links(self):
 		candidate = shown("3006", 1)
-		frappe.db.set_value("Sourcing Candidate", candidate.name, "new_listing", 1)
-		frappe.db.set_value("Sourcing Candidate Variant", {"parent": candidate.name}, {"asin": "", "similar_asin": "B0SIMB"})
+		candidate.append("variants", {"variant_id": "3006-2", "passed": 1, "similar_asin": "B0SIMB"})
+		candidate.append("variants", {"variant_id": "3006-3", "passed": 0})
+		candidate.update({"new_listing": 1, "designs": [
+			{"design": "D1", "label": "Red ball", "outcome": "Matched", "outcome_reason": "same shell", "parent_asin": "B0PARENT", "phrases": '["red cat ball"]'},
+			{"design": "D2", "label": "Chicken", "outcome": "Gap", "outcome_reason": "the item is sold only inside a bundle", "evidence_asin": "B0BUNDLE", "decision": "Rejected", "reject_reason": "No"},
+		]})
+		for row, design in zip(candidate.variants, ("D1", "D2", "D2")):
+			row.design = design
+		candidate.save(ignore_permissions=True)
 		show_fields("variant_amazon")
 		card = page.cards()[0]
 		self.assertTrue(card["new_listing"])
-		self.assertEqual(card["variants"][0]["similar_url"], "https://www.amazon.in/dp/B0SIMB")
+		self.assertNotIn("amazon_family", card)
+		d1, d2 = card["designs"]
+		self.assertEqual((d1["design"], d1["label"], d1["outcome"], d1["reason"], d1["phrases"]), ("D1", "Red ball", "Matched", "same shell", ["red cat ball"]))
+		self.assertEqual((d1["family_url"], d1["evidence_url"], d1["variant_ids"]), ("https://www.amazon.in/dp/B0PARENT", None, ["3006-1"]))
+		self.assertEqual((d2["evidence_asin"], d2["evidence_url"], d2["family_url"]), ("B0BUNDLE", "https://www.amazon.in/dp/B0BUNDLE", None))
+		self.assertEqual((d2["decision"], d2["reject_reason"], d2["variant_ids"]), ("Rejected", "No", ["3006-2"]))
+		self.assertEqual([v["design"] for v in card["variants"]], ["D1", "D2"])
+		self.assertEqual(card["variants"][1]["similar_url"], "https://www.amazon.in/dp/B0SIMB")
+
+	def test_a_card_without_designs_has_an_empty_list(self):
+		shown("3007", 1)
+		self.assertEqual(page.cards()[0]["designs"], [])

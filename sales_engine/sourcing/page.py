@@ -4,6 +4,7 @@ import frappe
 from alaiy_os import image_store
 from alaiy_os_commerce.permissions import allowed_customers
 
+from sales_engine.sourcing import match
 from sales_engine.sourcing.common import missing, retailer
 
 ROLES = ["Operations", "Retailer", "Admin", "System Manager"]
@@ -60,14 +61,32 @@ def card(candidate, chosen, net_gate, rates):
 		out["ng_supplier_scores"] = {"rating": first.supplier_rating if first else None}
 	if "ng_monthly_sales" in chosen:
 		out["ng_monthly_sales"] = first.monthly_sales if first else None
-	if "amazon_family" in chosen and candidate.parent_asin:
-		out["amazon_family"] = {"parent_asin": candidate.parent_asin, "reason": candidate.family_reason, "url": amazon_url(candidate.parent_asin)}
+	out["designs"] = [design(d, [row for row in passing if row.design == d.design]) for d in candidate.designs]
 	if "checks" in chosen:
 		out["checks"] = [{"step": c.step, "check": c.check, "variant_id": c.variant_id, "result": c.result, "reason": c.reason} for c in candidate.checks]
 	out["variants"] = [variant(row, chosen, net_gate) for row in passing]
 	if candidate.new_listing:
 		out.update(listing_status=candidate.listing_status or None, listing_error=candidate.listing_error, drafts=drafts(passing))
 	return out
+
+
+def design(row, members):
+	photo = (match.images(members[0].supplier_product) or [None])[0] if members and members[0].supplier_product else None
+	return {
+		"design": row.design,
+		"label": row.label,
+		"image_url": photo,
+		"phrases": frappe.parse_json(row.phrases or "[]"),
+		"outcome": row.outcome,
+		"reason": row.outcome_reason,
+		"parent_asin": row.parent_asin,
+		"family_url": amazon_url(row.parent_asin) if row.parent_asin else None,
+		"evidence_asin": row.evidence_asin,
+		"evidence_url": amazon_url(row.evidence_asin) if row.evidence_asin else None,
+		"decision": row.decision or None,
+		"reject_reason": row.reject_reason,
+		"variant_ids": [member.variant_id for member in members],
+	}
 
 
 def drafts(rows):
@@ -90,7 +109,7 @@ def drafts(rows):
 
 
 def variant(row, chosen, net_gate):
-	out = {"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}")}
+	out = {"variant_id": row.variant_id, "design": row.design, "options": frappe.parse_json(row.options or "{}")}
 	if "variant_stock" in chosen:
 		out.update(stock=None if "stock" in missing(row) else row.stock, stock_read_at=row.stock_read_at)
 	if "variant_amazon" in chosen:
