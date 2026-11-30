@@ -26,10 +26,6 @@ SETTINGS = {
 	"match_model": "claude-test",
 	"match_max_tokens": 1000,
 	"match_max_images": 20,
-	"match_max_designs": 20,
-	"match_phrases": 3,
-	"phrase_model": "claude-phrase-test",
-	"phrase_max_tokens": 500,
 	"listing_model": "claude-listing-test",
 	"listing_max_tokens": 4000,
 	"listing_max_images": 6,
@@ -195,20 +191,6 @@ def gated(item):
 	name = pulled(item).name
 	gates.run(new_run())
 	return frappe.get_doc("Sourcing Candidate", name)
-
-
-def designed(candidate, designs):
-	candidate.designs = []
-	owner = {}
-	for design_id, label, outcome, variant_ids in designs:
-		candidate.append("designs", {"design": design_id, "label": label, "outcome": outcome})
-		owner.update({variant_id: design_id for variant_id in variant_ids})
-	for row in candidate.variants:
-		row.design = owner.get(row.variant_id)
-	if any(outcome == "Gap" for _, _, outcome, _ in designs):
-		candidate.new_listing = 1
-	candidate.save(ignore_permissions=True)
-	return candidate
 
 
 def mariadb_commit():

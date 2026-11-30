@@ -19,7 +19,7 @@ from sales_engine.tests.sourcing_fixtures import (
 	variant,
 )
 from sales_engine.tests.test_sourcing_demand import keepa_product
-from sales_engine.tests.test_sourcing_match import CHOSEN, FAMILY, PHRASES, RESULTS, pairs
+from sales_engine.tests.test_sourcing_match import CHOSEN, FAMILY, RESULTS, pairs
 from sales_engine.tests.test_sourcing_records import make_user
 
 
@@ -73,7 +73,7 @@ class TestSourcingRun(IntegrationTestCase):
 			patch("sales_engine.sourcing.amazon.family", return_value=FAMILY),
 			patch("sales_engine.sourcing.amazon.buy_box", return_value={"B0RED": 693.0, "B0GRN": 649.0}),
 			patch("sales_engine.sourcing.amazon.already_sold", return_value=False),
-			patch("sales_engine.sourcing.claude.ask", side_effect=[{"designs": [{"label": "Cat ball", "variant_ids": ["41", "42"]}]}, PHRASES, CHOSEN, pairs(("41", "B0RED"), ("42", "B0GRN"))]),
+			patch("sales_engine.sourcing.claude.ask", side_effect=[CHOSEN, pairs(("41", "B0RED"), ("42", "B0GRN"))]),
 		)
 		with patched_api(FakeBuyerApi([item])), match_patches[0], match_patches[1], match_patches[2], match_patches[3], match_patches[4]:
 			with patch("sales_engine.sourcing.demand.get_products", side_effect=RuntimeError("Keepa down")):

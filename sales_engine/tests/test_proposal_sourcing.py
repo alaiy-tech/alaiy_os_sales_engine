@@ -4,7 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import apply, create, decide, sources
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, designed, no_commit, set_single, set_up_store
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, no_commit, set_single, set_up_store
 from sales_engine.tests.test_sourcing_approve import APPLY_USER, DETAIL, PROPOSAL, shown
 
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
@@ -119,14 +119,13 @@ class TestProposalSourcing(IntegrationTestCase):
 		self.assertEqual(frappe.db.count(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}), 0)
 		self.assertRaises(frappe.ValidationError, sources.propose_variants, self.candidate.name, ["21"])
 
-	def test_add_variants_refuses_only_gap_design_variants(self):
-		designed(frappe.get_doc("Sourcing Candidate", self.candidate.name), [("D1", "Red ball", "Gap", ["21"]), ("D2", "Green ball", "Matched", ["22"])])
-		self.assertRaisesRegex(frappe.ValidationError, "new-listing design", sources.propose_variants, self.candidate.name, ["21"])
-		self.assertEqual(sources.propose_variants(self.candidate.name, ["22"]).kind, "add_variants")
+	def test_add_variants_refuses_a_new_listing(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
+		self.assertRaises(frappe.ValidationError, sources.propose_variants, self.candidate.name, ["21"])
 		name = create.create("add_variants", CUSTOMER, "rules", {"variant_ids": ["21"]}, "test", status="Approved", decided_by="Administrator", sourcing_candidate=self.candidate.name).name
 		apply.run(name)
 		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "status"), "Failed")
-		self.assertIn("new-listing design", frappe.db.get_value(PROPOSAL, name, "error"))
+		self.assertIn("new listing", frappe.db.get_value(PROPOSAL, name, "error"))
 		self.assertEqual(frappe.db.count(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}), 0)
 
 	def test_propose_variants_refuses_an_unknown_variant(self):

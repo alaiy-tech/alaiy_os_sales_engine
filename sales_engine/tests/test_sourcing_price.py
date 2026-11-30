@@ -4,7 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.sourcing import price
-from sales_engine.tests.sourcing_fixtures import designed, gated, new_run, no_commit, product, set_single, set_up_store, variant
+from sales_engine.tests.sourcing_fixtures import gated, new_run, no_commit, product, set_single, set_up_store, variant
 from sales_engine.tests.test_sourcing_records import make_user
 
 LANDED = 270.30
@@ -136,17 +136,15 @@ class TestSourcingPrice(IntegrationTestCase):
 		candidate.reload()
 		self.assertIn("not enough data: competitor price", [row.reason for row in candidate.checks if row.step == "price"])
 
-	def test_a_gap_design_is_priced_at_the_floor_with_fees_from_the_similar_item(self):
+	def test_a_new_listing_is_priced_at_the_floor_with_fees_from_the_similar_item(self):
 		gates = frappe.get_single("Sourcing Gates")
 		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
 		gates.save(ignore_permissions=True)
 		set_single("Sourcing Gates", {"globali_per_unit": 40.30})
-		candidate = gated(product("5004", [variant("54", "Red"), variant("55", "Blue")]))
-		candidate = designed(candidate, [("D1", "Red ball", "Gap", ["54"]), ("D2", "Blue ball", "Matched", ["55"])])
+		candidate = gated(product("5004", [variant("54", "Red")]))
 		candidate.status = "Demand checked"
-		rows = {row.variant_id: row for row in candidate.variants}
-		rows["54"].update({"similar_asin": "B0SIMB", "missing": '["buy_box", "lowest_new"]', "offers": 3})
-		rows["55"].update({"asin": "B0BLUE", "buy_box": 693, "lowest_new": 693, "offers": 3})
+		candidate.new_listing = 1
+		candidate.variants[0].update({"similar_asin": "B0SIMB", "missing": '["buy_box", "lowest_new"]', "offers": 3})
 		candidate.save(ignore_permissions=True)
 		with (
 			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
@@ -154,10 +152,8 @@ class TestSourcingPrice(IntegrationTestCase):
 		):
 			price.run(new_run())
 		candidate.reload()
-		rows = {row.variant_id: row for row in candidate.variants}
-		self.assertEqual((candidate.status, rows["54"].launch_price), ("Priced", 529))
-		self.assertEqual({call.args[0] for call in fee.call_args_list}, {"B0SIMB", "B0BLUE"})
-		self.assertIn("undercuts ₹693", [c.reason for c in candidate.checks if c.step == "price" and c.variant_id == "55"][0])
+		self.assertEqual((candidate.status, candidate.variants[0].launch_price), ("Priced", 529))
+		self.assertEqual(fee.call_args.args[0], "B0SIMB")
 
 	def amazon_store(self):
 		from sales_engine.tests.sourcing_fixtures import STORE

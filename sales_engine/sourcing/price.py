@@ -4,7 +4,7 @@ import frappe
 from frappe.utils import flt
 
 from sales_engine.sourcing import amazon, nayaglobal
-from sales_engine.sourcing.common import check, each, gap, missing, required, stop
+from sales_engine.sourcing.common import check, each, missing, required, stop
 from sales_engine.sourcing.gates import chargeable_kg
 
 NO_FEES = "not enough data: Amazon fees"
@@ -220,12 +220,11 @@ def price_variant(candidate, row, gates, gst_pct):
 	kg = chargeable_kg(frappe.get_doc("Supplier Product", row.supplier_product), gates)
 	absent = missing(row)
 	competitor = row.buy_box if "buy_box" not in absent else (row.lowest_new if "lowest_new" not in absent else None)
-	new = gap(candidate, row)
-	if new:
+	if candidate.new_listing:
 		competitor = None
 	elif competitor is None and ("offers" in absent or row.offers):
 		return fail("not enough data", "not enough data: competitor price")
-	fee_asin = row.similar_asin if new else row.asin
+	fee_asin = row.similar_asin if candidate.new_listing else row.asin
 
 	def fee_at(at):
 		return amazon_fee(fee_asin, at, kg, gates)

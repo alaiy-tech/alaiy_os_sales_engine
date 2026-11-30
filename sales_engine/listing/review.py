@@ -84,10 +84,6 @@ def redraft(sku):
 	candidate = candidate_of(row)
 	if not candidate:
 		frappe.throw("This draft did not come from Sourcing, so it can't be drafted again.")
-	design_id = frappe.db.get_value("Sourcing Candidate Variant", {"item": row.product, "parent": candidate}, "design")
-	decision = frappe.db.get_value("Sourcing Candidate Design", {"parent": candidate, "design": design_id}, "decision") if design_id else None
-	if decision:
-		frappe.throw(f"Design {design_id} is already {decision.lower()}, so its draft is not drafted again.")
 	draft.queue(candidate)
 	return {"queued": True}
 

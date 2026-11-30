@@ -6,7 +6,7 @@ from frappe.utils import now_datetime
 
 from sales_engine.listing import copy, images
 from sales_engine.sourcing import amazon, claude
-from sales_engine.sourcing.common import NotSet, design, required
+from sales_engine.sourcing.common import NotSet, required
 
 NOT_APPLICABLE = [{"value": "not_applicable"}]
 
@@ -25,11 +25,6 @@ def keyword_rows(text, limit=140):
 		else:
 			rows.append(word[:limit])
 	return rows
-
-
-def draftable(candidate, row):
-	found = design(candidate, row.design) if row.design else None
-	return bool(found and found.outcome == "Gap" and not found.decision and row.passed)
 
 
 def queue(candidate):
@@ -70,7 +65,7 @@ def draft(candidate):
 	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_brand", "listing_country_of_origin")
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "fulfillment_channel")
-	rows = [row for row in candidate.variants if draftable(candidate, row)]
+	rows = [row for row in candidate.variants if (row.kept if candidate.status == "Approved" else row.passed)]
 	if not rows:
 		raise ValueError(f"{candidate.name} has no variants to draft")
 	for row in rows:
@@ -104,7 +99,7 @@ def draft(candidate):
 		"bullets": (first.bullet_points or "").splitlines(),
 		"specs": frappe.parse_json(first.specs or "{}"),
 		"brand": settings.listing_brand,
-		"variants": [{"variant_id": row.variant_id, "options": {**frappe.parse_json(row.options or "{}"), "Style": design(candidate, row.design).label}} for row in rows],
+		"variants": [{"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}")} for row in rows],
 	}
 	labels = [label(n, p["variants"]) for n, p in enumerate(photos, 1)]
 	reply, problems = copy.write(product, list(zip(labels, [p["url"] for p in photos])))

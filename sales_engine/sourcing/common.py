@@ -34,26 +34,15 @@ def stop(candidate, step, reason, retry):
 	candidate.retry = 1 if retry else 0
 
 
-def count(run, step, key, n=1):
+def count(run, step, key):
 	summary = frappe.parse_json(run.summary or "{}")
 	summary.setdefault(step, {})
-	summary[step][key] = summary[step].get(key, 0) + n
+	summary[step][key] = summary[step].get(key, 0) + 1
 	run.summary = frappe.as_json(summary)
 
 
 def note_error(run, text):
 	run.errors = (run.errors or "") + text + "\n"
-
-
-def design(candidate, design_id):
-	return next((row for row in candidate.designs if row.design == design_id), None)
-
-
-def gap(candidate, row):
-	if not candidate.designs:
-		return bool(candidate.new_listing)
-	found = design(candidate, row.design) if row.design else None
-	return bool(found and found.outcome == "Gap")
 
 
 def missing(row):

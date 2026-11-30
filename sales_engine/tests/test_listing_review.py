@@ -140,10 +140,6 @@ class TestListingReview(IntegrationTestCase):
 			self.assertTrue(review.preview_create(self.sku)["ready"])
 		self.assertEqual(preview.call_args.args[0], self.sku)
 
-	def test_a_draft_of_a_decided_design_is_not_drafted_again(self):
-		frappe.db.set_value("Sourcing Candidate Design", {"parent": self.candidate.name, "design": "D1"}, "decision", "Approved")
-		self.assertRaisesRegex(frappe.ValidationError, "already approved", review.redraft, self.sku)
-
 	def test_redraft_queues_the_job(self):
 		with patch("sales_engine.listing.review.frappe.enqueue") as enqueue:
 			self.assertEqual(review.redraft(self.sku), {"queued": True})

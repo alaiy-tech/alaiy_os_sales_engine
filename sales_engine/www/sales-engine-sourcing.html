@@ -52,7 +52,6 @@ main > h2 { margin: 12px 0 0; font-size: 15px; font-weight: 700; }
 .badge.live { color: var(--good); border-color: var(--good); }
 .words { font-weight: 600; }
 pre { margin: 6px 0 0; padding: 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
-.design { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -94,11 +93,11 @@ async function call(method, args, post) {
 	return body.message;
 }
 
-function variantTable(variants) {
+function variantTable(card) {
 	const t = el("table");
 	const head = el("tr");
 	const cols = ["Keep", "Variant"];
-	const v0 = variants[0] || {};
+	const v0 = card.variants[0] || {};
 	if ("stock" in v0) cols.push("Stock");
 	if ("asin" in v0) cols.push("Amazon variant", "Buy Box", "Offers");
 	if ("monthly_sold" in v0) cols.push("Sold / month", "BSR", "Rating", "Lane");
@@ -106,7 +105,7 @@ function variantTable(variants) {
 	if ("net_margin" in v0) cols.push("Net margin");
 	cols.forEach((c) => head.appendChild(el("th", null, c)));
 	t.appendChild(head);
-	for (const v of variants) {
+	for (const v of card.variants) {
 		const tr = el("tr");
 		tr.dataset.variant = v.variant_id;
 		const keep = el("input"); keep.type = "checkbox"; keep.checked = true; keep.className = "keep";
@@ -170,16 +169,14 @@ function render(card) {
 	const facts = el("div", "facts");
 	facts.appendChild(el("div", null, "NayaGlobal product " + card.offer_id));
 	facts.appendChild(el("div", null, "HS code " + (card.hs_code || "not set") + " · GST " + (card.gst_rate == null ? "not set" : card.gst_rate + "%")));
-	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing: at least one design is a gap in the market. Its demand and Amazon fees are judged on the closest similar item. The listing agent drafts the gap designs before you decide; approving a gap design publishes the variants you keep."));
+	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing: no Amazon listing is the same product (a gap in the market). Demand and Amazon fees are judged on the closest similar item. The listing agent drafts the listing before you decide; approving publishes the variants you keep."));
 	if ("ng_monthly_sales" in card) facts.appendChild(el("div", null, "Sold a month at NayaGlobal: " + num(card.ng_monthly_sales)));
 	if (card.ng_supplier_scores) facts.appendChild(el("div", null, "Supplier rating: " + (card.ng_supplier_scores.rating ?? "—")));
-	facts.appendChild(el("div", null, "Designs: " + card.designs.length));
+	if (card.amazon_family) { const f = el("div", null, "Amazon family: "); f.appendChild(link(card.amazon_family.url, card.amazon_family.parent_asin)); f.appendChild(document.createTextNode(" — " + (card.amazon_family.reason || ""))); facts.appendChild(f); }
 	top.appendChild(facts);
 	box.appendChild(top);
+	box.appendChild(variantTable(card));
 	if (card.new_listing) box.appendChild(draftBlock(card));
-	const notSearched = card.designs.filter((d) => d.outcome === "Not searched").length;
-	card.designs.filter((d) => d.outcome !== "Not searched").forEach((d) => box.appendChild(designBlock(card, d)));
-	if (notSearched) box.appendChild(el("div", "nodata", notSearched + " more designs not searched (over the design cap)."));
 	if (card.checks) {
 		const d = el("details"); d.appendChild(el("summary", null, "Every check (" + card.checks.length + ")"));
 		const t = el("table");
@@ -192,38 +189,20 @@ function render(card) {
 		}
 		d.appendChild(t); box.appendChild(d);
 	}
-	return box;
-}
-
-function designBlock(card, d) {
-	const box = el("div", "design");
-	const gap = d.outcome === "Gap";
-	box.appendChild(el("h3", null, d.design + " " + d.label + " — " + (gap ? "Gap: new listing" : d.outcome) + (d.decision ? " · " + d.decision : "")));
-	const facts = el("div", "facts");
-	if (d.family_url) { const f = el("div", null, "Amazon family: "); f.appendChild(link(d.family_url, d.parent_asin)); facts.appendChild(f); }
-	if (d.evidence_url) { const f = el("div", null, "Evidence: "); f.appendChild(link(d.evidence_url, d.evidence_asin)); facts.appendChild(f); }
-	if (d.reason) facts.appendChild(el("div", null, d.reason));
-	if (d.phrases.length) facts.appendChild(el("div", "nodata", "Searched: " + d.phrases.map((p) => "“" + p + "”").join(" · ")));
-	if (d.reject_reason) facts.appendChild(el("div", "fail", "Rejected because: " + d.reject_reason));
-	box.appendChild(facts);
-	const variants = card.variants.filter((v) => v.design === d.design);
-	if (variants.length) box.appendChild(variantTable(variants));
-	if (d.decision || !(d.outcome === "Matched" || gap) || !variants.length) return box;
-
 	const decide = el("div", "decide");
 	const tick = (text) => { const l = el("label"); const c = el("input"); c.type = "checkbox"; l.appendChild(c); l.appendChild(document.createTextNode(" " + text)); decide.appendChild(l); return c; };
-	const paired = tick(gap ? "Nothing on Amazon is the same product" : "Each variant is paired with the right Amazon variant");
+	const paired = tick(card.new_listing ? "Nothing on Amazon is the same product" : "Each variant is paired with the right Amazon variant");
 	const noApproval = tick("This product needs no Amazon approval");
-	const approve = el("button", "btn", "Approve " + d.label);
+	const approve = el("button", "btn", "Approve");
 	const reason = el("input"); reason.type = "text"; reason.placeholder = "Reason, to reject";
-	const reject = el("button", "btn ghost", "Reject " + d.label);
+	const reject = el("button", "btn ghost", "Reject");
 	const msg = el("span", "msg");
 	[approve, reason, reject, msg].forEach((n) => decide.appendChild(n));
-	if (gap && card.listing_status !== "Drafted") {
+	if (card.new_listing && card.listing_status !== "Drafted") {
 		approve.disabled = true;
 		approve.title = card.listing_status === "Drafting" ? "Wait for the draft" : "Draft the listing first";
 	}
-	if (gap && card.listing_status !== "Drafting") {
+	if (card.new_listing && card.listing_status !== "Drafting") {
 		const again = el("button", "btn plain", card.listing_status ? "Draft again" : "Draft the listing");
 		decide.insertBefore(again, msg);
 		again.onclick = async () => {
@@ -242,14 +221,14 @@ function designBlock(card, d) {
 		const prices = {};
 		rows.forEach((r) => { const p = r.querySelector(".price"); if (p && Number(p.value) !== Number(p.dataset.launch)) prices[r.dataset.variant] = Number(p.value); });
 		try {
-			const done = await call("sourcing.approve.approve", { candidate: card.name, design: d.design, keep, prices, paired_ok: paired.checked ? 1 : 0, no_approval_needed: noApproval.checked ? 1 : 0 }, true);
-			box.replaceChildren(el("div", "pass", "Approved " + d.label + ": Items " + done.items.join(", ") + (gap ? ". Publishing the drafts now (a dry run unless live writes are on)." : ". The Amazon offers are prepared, not published.")));
+			const done = await call("sourcing.approve.approve", { candidate: card.name, keep, prices, paired_ok: paired.checked ? 1 : 0, no_approval_needed: noApproval.checked ? 1 : 0 }, true);
+			box.replaceChildren(el("div", "pass", "Approved: Items " + done.items.join(", ") + (card.new_listing ? ". Publishing the drafts now (a dry run unless live writes are on)." : ". The Amazon offers are prepared, not published.")));
 		} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
 	};
 	reject.onclick = async () => {
 		try {
-			await call("sourcing.approve.reject", { candidate: card.name, design: d.design, reason: reason.value }, true);
-			box.replaceChildren(el("div", "facts", "Rejected " + d.label + ": " + reason.value));
+			await call("sourcing.approve.reject", { candidate: card.name, reason: reason.value }, true);
+			box.replaceChildren(el("div", "facts", "Rejected: " + reason.value));
 		} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
 	};
 	return box;

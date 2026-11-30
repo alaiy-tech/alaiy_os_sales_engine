@@ -6,7 +6,7 @@ from alaiy_os_connector_amazon_sp_api.spapi import listings
 from sales_engine.proposals import checks, create, gates_version
 from sales_engine.proposals.decide import may_decide
 from sales_engine.sourcing import approve, nayaglobal, price
-from sales_engine.sourcing.common import gap, required
+from sales_engine.sourcing.common import required
 
 PROPOSAL = "Sales Engine Proposal"
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
@@ -43,10 +43,8 @@ def listed(row):
 
 def add_variants(proposal, variant_ids):
 	candidate = frappe.get_doc("Sourcing Candidate", proposal.sourcing_candidate)
-	rows = {row.variant_id: row for row in candidate.variants}
-	for variant_id in variant_ids:
-		if variant_id in rows and gap(candidate, rows[variant_id]):
-			frappe.throw(f"{variant_id} is in a new-listing design; its variants are drafted together, not added one by one")
+	if candidate.new_listing:
+		frappe.throw(f"{candidate.name} is a new listing; its variants are drafted together, not added one by one")
 	gates, rates = price.price_gates()
 	required(gates, "stock_buffer", "max_listed_qty", "fulfillment_channel")
 	rows = {row.variant_id: row for row in candidate.variants}
