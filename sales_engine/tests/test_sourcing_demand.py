@@ -90,21 +90,47 @@ class TestSourcingDemand(IntegrationTestCase):
 		self.assertIn("monthly sold not given: judged on BSR only", row.reason)
 		self.assertEqual(candidate.status, "Demand checked")
 
-	def test_a_new_listing_is_judged_on_the_best_similar_item(self):
+	def test_a_gap_design_is_judged_on_its_own_best_similar_item(self):
 		candidate = frappe.get_doc({
 			"doctype": "Sourcing Candidate",
 			"customer": CUSTOMER,
 			"offer_id": "6006",
 			"status": "Matched",
 			"new_listing": 1,
-			"matches": [{"asin": "B0SIMA"}, {"asin": "B0SIMB"}],
-			"variants": [{"variant_id": "6006-1", "passed": 1}],
+			"designs": [{"design": "D1", "label": "Chicken", "outcome": "Gap"}, {"design": "D2", "label": "Duck", "outcome": "Gap"}],
+			"matches": [{"asin": "B0SIMA", "design": "D1"}, {"asin": "B0SIMB", "design": "D1"}, {"asin": "B0SIMC", "design": "D2"}],
+			"variants": [{"variant_id": "6006-1", "design": "D1", "passed": 1}, {"variant_id": "6006-2", "design": "D2", "passed": 1}],
 		}).insert(ignore_permissions=True)
-		products = {"B0SIMA": keepa_product(monthly_sold=150, bsr=30000), "B0SIMB": keepa_product(monthly_sold=400, bsr=5000)}
+		products = {
+			"B0SIMA": keepa_product(monthly_sold=150, bsr=30000),
+			"B0SIMB": keepa_product(monthly_sold=400, bsr=5000),
+			"B0SIMC": keepa_product(monthly_sold=250, bsr=2000),
+		}
 		with patch("sales_engine.sourcing.demand.get_products", return_value=products) as keepa:
 			demand.run(new_run())
-		self.assertEqual(sorted(keepa.call_args.args[0]), ["B0SIMA", "B0SIMB"])
+		self.assertEqual(sorted(keepa.call_args.args[0]), ["B0SIMA", "B0SIMB", "B0SIMC"])
 		candidate.reload()
-		row = candidate.variants[0]
-		self.assertEqual((row.similar_asin, row.bsr, row.monthly_sold, row.lane), ("B0SIMB", 5000, 400, "new"))
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual((rows["6006-1"].similar_asin, rows["6006-1"].bsr, rows["6006-1"].lane), ("B0SIMB", 5000, "new"))
+		self.assertEqual((rows["6006-2"].similar_asin, rows["6006-2"].bsr, rows["6006-2"].lane), ("B0SIMC", 2000, "new"))
 		self.assertEqual(candidate.status, "Demand checked")
+
+	def test_a_mixed_card_reads_matched_variants_on_their_own_asin(self):
+		candidate = frappe.get_doc({
+			"doctype": "Sourcing Candidate",
+			"customer": CUSTOMER,
+			"offer_id": "6007",
+			"status": "Matched",
+			"new_listing": 1,
+			"designs": [{"design": "D1", "label": "Ball", "outcome": "Matched"}, {"design": "D2", "label": "Duck", "outcome": "Gap"}],
+			"matches": [{"asin": "B0OWN", "design": "D1"}, {"asin": "B0SIMA", "design": "D2"}],
+			"variants": [{"variant_id": "6007-1", "design": "D1", "asin": "B0OWN", "passed": 1}, {"variant_id": "6007-2", "design": "D2", "passed": 1}],
+		}).insert(ignore_permissions=True)
+		products = {"B0OWN": keepa_product(monthly_sold=300), "B0SIMA": keepa_product(monthly_sold=150, bsr=20000)}
+		with patch("sales_engine.sourcing.demand.get_products", return_value=products) as keepa:
+			demand.run(new_run())
+		self.assertEqual(sorted(keepa.call_args.args[0]), ["B0OWN", "B0SIMA"])
+		candidate.reload()
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual((rows["6007-1"].lane, rows["6007-1"].similar_asin), ("proven", None))
+		self.assertEqual((rows["6007-2"].lane, rows["6007-2"].similar_asin), ("new", "B0SIMA"))
