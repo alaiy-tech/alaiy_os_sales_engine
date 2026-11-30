@@ -242,3 +242,56 @@ class TestSourcingMatch(IntegrationTestCase):
 		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
 		self.assertIn("match reply rejected", candidate.stop_reason)
 		self.assertNotIn("pass", [c.result for c in candidate.checks if c.check == "Brand on product"])
+
+
+VARIANTS = [{"variant_id": v, "options": {"Color": c}, "image_url": f"https://x/{v}.jpg"} for v, c in (("61", "Red"), ("62", "Blue"), ("63", "Green"))]
+
+
+class TestMatchHelpers(IntegrationTestCase):
+	def setUp(self):
+		frappe.db.savepoint("before_test")
+		self.no_commit = no_commit()
+		self.no_commit.start()
+		set_up_store()
+
+	def tearDown(self):
+		self.no_commit.stop()
+		frappe.db.rollback(save_point="before_test")
+		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+
+	def test_group_designs_returns_claudes_designs(self):
+		reply = {"designs": [{"label": "Red ball", "variant_ids": ["61", "62"]}, {"label": "Duck", "variant_ids": ["63"]}]}
+		with patch("sales_engine.sourcing.claude.ask", return_value=reply):
+			self.assertEqual(match.group_designs("Toys", VARIANTS, 31), reply["designs"])
+
+	def test_group_designs_rejects_a_missing_or_repeated_variant(self):
+		for ids in (["61", "62"], ["61", "62", "63", "63"]):
+			with patch("sales_engine.sourcing.claude.ask", return_value={"designs": [{"label": "All", "variant_ids": ids}]}):
+				self.assertRaisesRegex(ValueError, "match reply rejected", match.group_designs, "Toys", VARIANTS, 31)
+
+	def test_group_designs_keeps_a_shared_photo_in_one_design(self):
+		shared = [dict(v, image_url="https://x/same.jpg") for v in VARIANTS[:2]] + VARIANTS[2:]
+		reply = {"designs": [{"label": "A", "variant_ids": ["61"]}, {"label": "B", "variant_ids": ["62", "63"]}]}
+		with patch("sales_engine.sourcing.claude.ask", return_value=reply):
+			self.assertRaisesRegex(ValueError, "same photo", match.group_designs, "Toys", shared, 31)
+
+	def test_group_designs_sends_distinct_photos_most_used_first_up_to_the_limit(self):
+		shared = [dict(VARIANTS[0], image_url="https://x/b.jpg"), dict(VARIANTS[1], image_url="https://x/a.jpg"), dict(VARIANTS[2], image_url="https://x/a.jpg")]
+		with patch("sales_engine.sourcing.claude.ask", return_value={"designs": [{"label": "A", "variant_ids": ["61", "62", "63"]}]}) as ask:
+			match.group_designs("Toys", shared, 1)
+		self.assertEqual([url for _, url in ask.call_args.args[2]], ["https://x/a.jpg"])
+
+	def test_write_phrases_uses_the_phrase_model_and_keeps_n(self):
+		with patch("sales_engine.sourcing.claude.ask", return_value={"phrases": ["chicken catnip", " ", "chicken catnip", "yellow chicken toy", "cat toy"]}) as ask:
+			self.assertEqual(match.write_phrases({"title": "Toys", "attributes": {}}, "Chicken", VARIANTS[:1], "https://x/c.jpg", 2), ["chicken catnip", "yellow chicken toy"])
+		self.assertEqual((ask.call_args.kwargs["model_field"], ask.call_args.kwargs["tokens_field"]), ("phrase_model", "phrase_max_tokens"))
+
+	def test_write_phrases_rejects_an_empty_reply(self):
+		with patch("sales_engine.sourcing.claude.ask", return_value={"phrases": [" "]}):
+			self.assertRaisesRegex(ValueError, "no phrases", match.write_phrases, {"title": "Toys", "attributes": {}}, "Chicken", VARIANTS[:1], None, 3)
+
+	def test_search_combines_results_by_asin_and_keeps_the_first_phrase(self):
+		by_phrase = {"a": [{"asin": "B1"}, {"asin": "B2"}], "b": [{"asin": "B2"}, {"asin": "B3"}]}
+		with patch("sales_engine.sourcing.amazon.search_catalog", side_effect=lambda q, **_: by_phrase[q]):
+			found = match.search(["a", "b"], 10, STORE)
+		self.assertEqual([(r["asin"], r["phrase"]) for r in found], [("B1", "a"), ("B2", "a"), ("B3", "b")])
