@@ -25,7 +25,8 @@ SETTINGS = {
 	"match_results": 5,
 	"match_model": "claude-test",
 	"match_max_tokens": 1000,
-	"match_max_images": 20,
+	"match_max_images": 31,
+	"lens_country": "in",
 	"listing_model": "claude-listing-test",
 	"listing_max_tokens": 4000,
 	"listing_max_images": 6,
@@ -86,6 +87,7 @@ def set_up_store():
 	set_single("Sales Engine Settings", SETTINGS)
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "ng_live_test", "buyer_api_key")
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "sk-ant-test", "anthropic_api_key")
+	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "serp-test", "serpapi_api_key")
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", json.dumps(VERTEX_KEY), "vertex_service_account_key")
 	set_single("Sourcing Gates", GATES)
 
