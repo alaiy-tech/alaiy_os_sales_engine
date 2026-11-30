@@ -6,7 +6,7 @@ from frappe.tests import IntegrationTestCase
 
 from sales_engine.listing import draft, images
 from sales_engine.sourcing.common import NotSet
-from sales_engine.tests.sourcing_fixtures import STORE, gated, no_commit, product, set_single, set_up_store, variant
+from sales_engine.tests.sourcing_fixtures import STORE, designed, gated, no_commit, product, set_single, set_up_store, variant
 
 CAT = product("3001", [variant("31", "Red"), variant("32", "Blue")])
 RED, BLUE, SHARED = "https://img.example.test/31.jpg", "https://img.example.test/32.jpg", "https://img.example.test/3001.jpg"
@@ -41,11 +41,9 @@ def store_connection():
 def shown_gap():
 	candidate = gated(CAT)
 	candidate.status = "Shown"
-	candidate.new_listing = 1
 	for row in candidate.variants:
 		row.update({"passed": 1, "similar_asin": "B0SIM", "launch_price": 649, "landed_cost": 270.3, "gst_rate": 18})
-	candidate.save(ignore_permissions=True)
-	return candidate
+	return designed(candidate, [("D1", "Red ball", "Gap", ["31"]), ("D2", "Blue ball", "Gap", ["32"])])
 
 
 def gap_with_items():
@@ -101,6 +99,30 @@ class TestListingDraft(IntegrationTestCase):
 			self.assertEqual([k.keyword for k in row.keywords], ["kitten toy rolling"])
 		self.assertEqual(self.rows()["31"].title, "Cat Ball Red")
 		self.assertIn("Material not given by the supplier", self.rows()["31"].review_notes)
+
+	def drafted_variants(self):
+		draft.draft(frappe.get_doc("Sourcing Candidate", self.candidate.name))
+		return {v["variant_id"]: v["options"] for v in self.mocks["write"].call_args.args[0]["variants"]}
+
+	def test_each_variant_carries_its_design_as_style(self):
+		options = self.drafted_variants()
+		self.assertEqual((options["31"]["Style"], options["32"]["Style"]), ("Red ball", "Blue ball"))
+		self.assertEqual(options["31"]["Color"], "Red")
+
+	def test_draft_skips_rejected_designs_and_unkept_variants(self):
+		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		candidate.designs[1].decision = "Rejected"
+		candidate.save(ignore_permissions=True)
+		self.assertEqual(list(self.drafted_variants()), ["31"])
+		candidate.reload()
+		candidate.designs[0].decision = "Approved"
+		candidate.designs[1].decision = None
+		candidate.save(ignore_permissions=True)
+		self.assertEqual(list(self.drafted_variants()), ["32"])
+
+	def test_a_matched_design_on_the_same_card_is_not_drafted(self):
+		designed(frappe.get_doc("Sourcing Candidate", self.candidate.name), [("D1", "Red ball", "Gap", ["31"]), ("D2", "Blue ball", "Matched", ["32"])])
+		self.assertEqual(list(self.drafted_variants()), ["31"])
 
 	def test_each_variant_leads_with_its_own_photo(self):
 		draft.draft(self.candidate)
@@ -290,6 +312,7 @@ class TestListingDraft(IntegrationTestCase):
 
 	def test_after_approval_only_kept_variants_are_drafted(self):
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "status", "Approved")
+		frappe.db.set_value("Sourcing Candidate Design", {"parent": self.candidate.name}, "decision", "Approved")
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "31"}, "kept", 1)
 		skus, _ = draft.draft(frappe.get_doc("Sourcing Candidate", self.candidate.name))
 		self.assertEqual(list(self.rows()), ["31"])
