@@ -1,4 +1,8 @@
+import hashlib
+import json
+
 import frappe
+from frappe.utils import add_days, now_datetime
 
 INPUT_STATUS = {"gates": "Pulled", "match": "Shortlisted", "demand": "Matched", "price": "Demand checked", "rank": "Priced"}
 OUTPUT_STATUS = {"gates": "Shortlisted", "match": "Matched", "demand": "Demand checked", "price": "Priced", "rank": "Shown"}
@@ -57,6 +61,32 @@ def add_missing(row, names):
 	row.missing = frappe.as_json(sorted(missing(row) | set(names)))
 
 
+CACHE_DAYS = 7
+
+
+def save_cache(name, kind, source, value):
+	if frappe.db.exists("Sourcing Cache", name):
+		frappe.db.set_value("Sourcing Cache", name, "value", json.dumps(value))
+	else:
+		frappe.get_doc({"doctype": "Sourcing Cache", "kind": kind, "source": source, "value": json.dumps(value)}).insert(set_name=name, ignore_permissions=True)
+
+
+def cached(kind, source, compute):
+	name = hashlib.sha1(f"{kind}\n{source}".encode()).hexdigest()
+	row = frappe.db.get_value("Sourcing Cache", name, ["value", "modified"], as_dict=True)
+	if row and row.modified >= add_days(now_datetime(), -CACHE_DAYS):
+		return json.loads(row.value)
+	value = compute()
+	save_cache(name, kind, source, value)
+	frappe.flags.sourcing_cache = (frappe.flags.sourcing_cache or []) + [(name, kind, source, value)]
+	return value
+
+
+def keep_cache():
+	for entry in frappe.flags.sourcing_cache or []:
+		save_cache(*entry)
+
+
 def each(run, step, work):
 	names = frappe.get_all(
 		"Sourcing Candidate",
@@ -66,6 +96,7 @@ def each(run, step, work):
 	)
 	for name in names:
 		frappe.db.savepoint("sourcing_candidate")
+		frappe.flags.sourcing_cache = []
 		candidate = frappe.get_doc("Sourcing Candidate", name)
 		try:
 			work(candidate)
@@ -73,9 +104,11 @@ def each(run, step, work):
 			candidate.save(ignore_permissions=True)
 		except NotSet:
 			frappe.db.rollback(save_point="sourcing_candidate")
+			keep_cache()
 			raise
 		except Exception as error:
 			frappe.db.rollback(save_point="sourcing_candidate")
+			keep_cache()
 			candidate = frappe.get_doc("Sourcing Candidate", name)
 			stop(candidate, step, str(error) or type(error).__name__, retry=True)
 			note_error(run, f"{step}: product {candidate.offer_id}: {frappe.get_traceback()}")

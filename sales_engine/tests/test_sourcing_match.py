@@ -78,6 +78,38 @@ class TestSourcingMatch(IntegrationTestCase):
 	def rows(self, candidate):
 		return {row.variant_id: row for row in candidate.variants}
 
+	def test_a_crash_late_in_a_card_keeps_its_searches_and_answers_for_the_retry(self):
+		results = {P61: RESULTS, P62: [found("B0BLU", by=P62)]}
+
+		def family(asin):
+			if asin == "B0BLU":
+				raise RuntimeError("SP-API is down")
+			return FAMILY
+
+		candidate = self.matched(results, [CHOSEN, pairs(("61", "B0RED")), judge("B0BLU")], family=family)
+		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 1))
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, {"status": "Shortlisted", "retry": 0})
+		blue = copy.deepcopy(FAMILY)
+		blue["children"].append({"asin": "B0BLU", "title": "Cat ball blue", "image_url": "https://x/u.jpg", "product_type": "PET_TOY", "attributes": {"color": "Blue"}})
+
+		def no_search(url):
+			raise AssertionError(f"searched {url} again")
+
+		candidate = self.matched(no_search, [pairs(("62", "B0BLU"))], family=lambda asin: blue if asin == "B0BLU" else FAMILY)
+		rows = self.rows(candidate)
+		self.assertEqual((candidate.status, rows["61"].asin, rows["62"].asin), ("Matched", "B0RED", "B0BLU"))
+		self.assertEqual(self.ask.call_count, 1)
+		self.assertNotIn("lens_searches", frappe.parse_json(self.run_doc.summary)["match"])
+		self.assertEqual(frappe.parse_json(self.run_doc.summary)["match"]["claude_calls"], 1)
+
+	def test_a_saved_search_older_than_a_week_is_searched_again(self):
+		self.matched({P61: RESULTS}, [CHOSEN, pairs(("61", "B0RED"))])
+		frappe.db.sql("update `tabSourcing Cache` set modified = date_sub(now(), interval 8 day)")
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "status", "Shortlisted")
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name}, "passed", 1)
+		self.matched({P61: RESULTS}, [CHOSEN, pairs(("61", "B0RED"))])
+		self.assertEqual(frappe.parse_json(self.run_doc.summary)["match"]["lens_searches"], 4)
+
 	def test_each_image_is_searched_once(self):
 		self.matched({})
 		self.assertEqual(sorted(call.args[0] for call in self.search.call_args_list), sorted([P61, P62, P63, GALLERY]))
@@ -211,6 +243,7 @@ class TestSourcingMatch(IntegrationTestCase):
 
 	def test_matching_again_starts_clean(self):
 		self.matched({P61: RESULTS}, [NOT_SAME])
+		frappe.db.delete("Sourcing Cache")
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "status", "Shortlisted")
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name}, "passed", 1)
 		candidate = self.matched({P61: RESULTS}, [CHOSEN, pairs(("61", "B0RED"))])

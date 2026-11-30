@@ -3,7 +3,7 @@ import json
 import frappe
 
 from sales_engine.sourcing import amazon, claude, lens
-from sales_engine.sourcing.common import NotSet, add_missing, check, count, each, note_error, required, retailer, stop
+from sales_engine.sourcing.common import NotSet, add_missing, cached, check, count, each, note_error, required, retailer, stop
 
 KINDS = ("same", "bundle", "other")
 FAMILY_SYSTEM = (
@@ -105,6 +105,17 @@ def run(run):
 		raise NotSet(f"SerpApi searches used up; {waiting} cards still waiting")
 
 
+def searched(run, url):
+	results = lens.search(url)
+	count(run, "match", "lens_searches")
+	return results
+
+
+def asked(run, call, *args):
+	count(run, "match", "claude_calls")
+	return call(*args)
+
+
 def allowed(settings):
 	return {"", "generic"} | ({settings.listing_brand.strip().lower()} if settings.listing_brand else set())
 
@@ -133,8 +144,7 @@ def match_candidate(candidate, settings, run):
 	for row in passing:
 		for url in photos[row.variant_id]:
 			if url not in found:
-				found[url] = lens.search(url)
-				count(run, "match", "lens_searches")
+				found[url] = cached("lens", url, lambda url=url: searched(run, url))
 	groups = {}
 	for row in passing:
 		if photos[row.variant_id]:
@@ -172,9 +182,9 @@ def match_group(candidate, rows, photo, candidates, product, settings, run, pair
 	if not candidates:
 		fail(candidate, rows, "Match", "no similar Amazon.in item to judge demand on")
 		return
-	count(run, "match", "claude_calls")
+	asked_for = json.dumps([product, [[c["asin"], c.get("title"), c.get("image_url")] for c in candidates]], sort_keys=True)
 	try:
-		chosen, verdicts, other_brand = choose_family(product, candidates, settings.match_max_images)
+		chosen, verdicts, other_brand = cached("photo check", asked_for, lambda: asked(run, choose_family, product, candidates, settings.match_max_images))
 	except ValueError as error:
 		if "reply rejected" not in str(error):
 			raise
@@ -226,9 +236,9 @@ def match_group(candidate, rows, photo, candidates, product, settings, run, pair
 			return
 	reason = by_asin[chosen].get("reason")
 	variants = [{"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}"), "image_url": first_photo(row)} for row in rows]
-	count(run, "match", "claude_calls")
+	asked_for = json.dumps([variants, family["children"]], sort_keys=True)
 	try:
-		pairs = pair_variants(variants, family["children"], settings.match_max_images)
+		pairs = cached("pairing", asked_for, lambda: asked(run, pair_variants, variants, family["children"], settings.match_max_images))
 	except ValueError as error:
 		if "reply rejected" not in str(error):
 			raise
