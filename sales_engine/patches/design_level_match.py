@@ -1,6 +1,7 @@
 import frappe
 
 from sales_engine.sourcing.approve import discard_drafts
+from sales_engine.sourcing.gates import OK
 from sales_engine.sourcing.common import missing
 
 CLEARED = ["design", "asin", "similar_asin", "asin_attributes", "asin_image", "product_type", "pair_reason", "lane", "offer", "cost_lines"]
@@ -27,7 +28,7 @@ def rematch():
 	for name in names:
 		candidate = frappe.get_doc("Sourcing Candidate", name)
 		discard_drafts(candidate.variants)
-		failed_gates = {c.variant_id for c in candidate.checks if c.step == "gates" and c.result != "pass" and c.variant_id}
+		failed_gates = {c.variant_id for c in candidate.checks if c.step == "gates" and c.result not in OK and c.variant_id}
 		candidate.checks = [c for c in candidate.checks if c.step == "gates"]
 		candidate.matches = []
 		candidate.designs = []

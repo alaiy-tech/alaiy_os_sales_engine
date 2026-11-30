@@ -50,6 +50,7 @@ class TestDesignLevelMatchPatch(IntegrationTestCase):
 	def test_a_variant_that_failed_the_gates_stays_out(self):
 		shown = self.cards()[0]
 		shown.append("checks", {"step": "gates", "check": "Stock", "result": "fail", "reason": "low", "variant_id": "81012"})
+		shown.append("checks", {"step": "gates", "check": "Stock", "result": "not checked", "reason": "not checked: NayaGlobal gives no stock", "variant_id": "81011"})
 		shown.save(ignore_permissions=True)
 		design_level_match.rematch()
 		shown.reload()
