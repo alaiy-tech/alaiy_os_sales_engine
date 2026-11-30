@@ -62,4 +62,9 @@ def ask(system, user, images=(), model_field="match_model", tokens_field="match_
 	try:
 		return json.loads(text)
 	except ValueError:
+		pass
+	start, end = text.find("{"), text.rfind("}")
+	try:
+		return json.loads(text[start:end + 1]) if 0 <= start < end else json.loads(text)
+	except ValueError:
 		raise ValueError(f"{step} reply rejected: not JSON")

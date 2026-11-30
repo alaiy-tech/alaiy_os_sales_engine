@@ -204,8 +204,17 @@ def match_group(candidate, rows, photo, candidates, product, settings, run, pair
 		new_listing(candidate, rows, "the item is sold only inside a pack" if bundle else "no Amazon.in listing is the same item", bundle)
 		return
 
-	chosen = generic_first(chosen, [asin for asin, v in by_asin.items() if v["kind"] == "same" and v.get("same_product")], settings)
-	family = amazon.family(chosen)
+	same = [asin for asin, v in by_asin.items() if v["kind"] == "same" and v.get("same_product")]
+	first = generic_first(chosen, same, settings)
+	family = None
+	for asin in [first] + [asin for asin in same if asin != first]:
+		family = amazon.family(asin)
+		if family:
+			chosen = asin
+			break
+	if not family:
+		new_listing(candidate, rows, "Amazon's catalogue cannot read this listing", first)
+		return
 	children = {child["asin"]: child for child in family["children"]}
 	prices = amazon.buy_box(list(children))
 	if all(price is None for price in prices.values()):

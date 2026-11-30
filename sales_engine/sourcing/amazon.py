@@ -56,12 +56,14 @@ def variation(item, key):
 
 
 def family(asin):
-	item = read_items([asin])[0]
-	parents = variation(item, "parentAsins")
-	if not parents:
-		return {"parent_asin": None, "children": [describe(item)]}
-	parent = read_items([parents[0]])[0]
-	children = variation(parent, "childAsins")
+	items = read_items([asin])
+	if not items:
+		return None
+	parents = variation(items[0], "parentAsins")
+	parent = read_items([parents[0]]) if parents else []
+	if not parent:
+		return {"parent_asin": None, "children": [describe(items[0])]}
+	children = variation(parent[0], "childAsins")
 	return {"parent_asin": parents[0], "children": [describe(child) for child in read_items(children)]}
 
 

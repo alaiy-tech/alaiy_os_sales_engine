@@ -66,7 +66,7 @@ class TestSourcingMatch(IntegrationTestCase):
 		search = by_photo if callable(by_photo) else (lambda url: list(by_photo.get(url, [])))
 		with (
 			patch("sales_engine.sourcing.lens.search", side_effect=search) as self.search,
-			patch("sales_engine.sourcing.amazon.family", return_value=family) as self.family,
+			patch("sales_engine.sourcing.amazon.family", side_effect=family if callable(family) else (lambda asin: family)) as self.family,
 			patch("sales_engine.sourcing.amazon.buy_box", return_value=buy_box),
 			patch("sales_engine.sourcing.amazon.offer_counts", return_value=offers or {}),
 			patch("sales_engine.sourcing.amazon.read_items", return_value=list(items)),
@@ -149,6 +149,17 @@ class TestSourcingMatch(IntegrationTestCase):
 		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 1))
 		self.assertIn("could not read the Amazon offers", candidate.stop_reason)
 		self.assertIn("could not read the Amazon offers", self.run_doc.errors)
+
+	def test_a_listing_amazon_cannot_read_falls_back_to_the_next_same_listing(self):
+		reply = {"results": [{"asin": "B0GONE", "same_product": True, "kind": "same", "reason": "gone"}, {"asin": "B0RED", "same_product": True, "kind": "same", "reason": "same shell"}], "chosen": "B0GONE", "other_brand": None}
+		self.matched({P61: [found("B0GONE"), found("B0RED")]}, [reply, pairs(("61", "B0RED"))], family=lambda asin: None if asin == "B0GONE" else FAMILY)
+		row = self.rows(frappe.get_doc("Sourcing Candidate", self.candidate.name))["61"]
+		self.assertEqual((row.asin, row.new_listing, row.match_reason), ("B0RED", 0, "same shell"))
+
+	def test_a_listing_amazon_cannot_read_at_all_is_a_new_listing_with_evidence(self):
+		candidate = self.matched({P61: RESULTS}, [CHOSEN], family=lambda asin: None)
+		row = self.rows(candidate)["61"]
+		self.assertEqual((row.passed, row.new_listing, row.evidence_asin, row.match_reason), (1, 1, "B0RED", "Amazon's catalogue cannot read this listing"))
 
 	def test_a_generic_same_listing_is_joined_before_a_branded_one(self):
 		reply = {"results": [{"asin": "B0ELB", "same_product": True, "kind": "same", "reason": "same"}, {"asin": "B0GEN", "same_product": True, "kind": "same", "reason": "same too"}], "chosen": "B0ELB", "other_brand": None}
@@ -291,6 +302,20 @@ class TestAmazonHelpers(IntegrationTestCase):
 		with patch("sales_engine.sourcing.amazon.SpApiClient") as client:
 			client.return_value.post.return_value = reply
 			self.assertEqual(amazon.offer_counts(["B0A", "B0B", "B0C"]), {"B0A": 3, "B0B": None, "B0C": None})
+
+	def test_family_is_none_when_amazon_returns_no_item(self):
+		with patch("sales_engine.sourcing.amazon.read_items", return_value=[]):
+			self.assertIsNone(amazon.family("B0GONE"))
+
+	def test_a_reply_with_text_around_the_json_is_read(self):
+		from types import SimpleNamespace
+
+		from sales_engine.sourcing import claude
+
+		wrapped = SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text='Here is my answer:\n{"results": [], "note": "a {brace} inside"}\nHope this helps.')])
+		with patch("sales_engine.sourcing.claude.anthropic.Anthropic") as client:
+			client.return_value.messages.create.return_value = wrapped
+			self.assertEqual(claude.ask("system", "user"), {"results": [], "note": "a {brace} inside"})
 
 	def test_describe_reads_the_brand(self):
 		self.assertEqual(amazon.describe({"asin": "B0X", "summaries": [{"itemName": "Ball", "brand": "Acme"}]})["brand"], "Acme")
