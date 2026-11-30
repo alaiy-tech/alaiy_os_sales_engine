@@ -435,24 +435,23 @@ class AmazonMerchantBackend(MerchantBackend):
 		return settled, {sku: quote["total_fee"] for sku, quote in quotes.items() if "error" not in quote}, False
 
 	def _unit_costs(self, skus: list[str]) -> dict[str, float | None]:
-		owner = self._store_owner()
-		if not skus or not owner:
+		if not skus:
 			return {}
-		listings = frappe.get_all(
-			"Retailer Listing",
-			filters=[["customer", "=", owner], ["marketplace", "=", "Amazon"], ["listing_id", "in", skus]],
-			fields=["listing_id", "item"],
-		)
+		item_of = dict(frappe.get_all(
+			"Amazon Product Listing",
+			filters=[["connection", "=", self._conn], ["sku", "in", skus], ["product", "is", "set"]],
+			fields=["sku", "product"],
+			as_list=True,
+		))
 		supplier_cost: dict[str, float] = {}
-		if listings:
+		if item_of:
 			for row in frappe.get_all(
 				"Supplier Product",
-				filters=[["item", "in", sorted({row["item"] for row in listings})]],
+				filters=[["item", "in", sorted(set(item_of.values()))]],
 				fields=["item", "cost_price", "currency"],
 			):
 				if row["cost_price"] and row["currency"] == self._marketplace["currency"]:
 					supplier_cost.setdefault(row["item"], row["cost_price"])
-		item_of = {row["listing_id"]: row["item"] for row in listings}
 		return {sku: supplier_cost.get(item_of.get(sku)) or (self._listings().get(sku) or {}).get("unit_cost") for sku in skus}
 
 	def _buy_box(self, start: date, end: date, segment: str | None, period: str) -> MetricSeries:
