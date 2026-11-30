@@ -136,15 +136,17 @@ class TestSourcingPrice(IntegrationTestCase):
 		candidate.reload()
 		self.assertIn("not enough data: competitor price", [row.reason for row in candidate.checks if row.step == "price"])
 
-	def test_a_new_listing_is_priced_at_the_floor_with_fees_from_the_similar_item(self):
+	def test_a_new_listing_variant_is_priced_at_the_floor_with_fees_from_the_similar_item(self):
 		gates = frappe.get_single("Sourcing Gates")
 		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
 		gates.save(ignore_permissions=True)
 		set_single("Sourcing Gates", {"globali_per_unit": 40.30})
-		candidate = gated(product("5004", [variant("54", "Red")]))
+		candidate = gated(product("5004", [variant("54", "Red"), variant("55", "Blue")]))
 		candidate.status = "Demand checked"
 		candidate.new_listing = 1
-		candidate.variants[0].update({"similar_asin": "B0SIMB", "missing": '["buy_box", "lowest_new"]', "offers": 3})
+		rows = {row.variant_id: row for row in candidate.variants}
+		rows["54"].update({"new_listing": 1, "similar_asin": "B0SIMB", "missing": '["buy_box", "lowest_new"]', "offers": 3})
+		rows["55"].update({"asin": "B0BLUE", "buy_box": 693, "lowest_new": 693, "offers": 3})
 		candidate.save(ignore_permissions=True)
 		with (
 			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
@@ -152,8 +154,9 @@ class TestSourcingPrice(IntegrationTestCase):
 		):
 			price.run(new_run())
 		candidate.reload()
-		self.assertEqual((candidate.status, candidate.variants[0].launch_price), ("Priced", 529))
-		self.assertEqual(fee.call_args.args[0], "B0SIMB")
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual((candidate.status, rows["54"].launch_price), ("Priced", 529))
+		self.assertEqual({call.args[0] for call in fee.call_args_list}, {"B0SIMB", "B0BLUE"})
 
 	def amazon_store(self):
 		from sales_engine.tests.sourcing_fixtures import STORE

@@ -5,7 +5,7 @@ from frappe.utils import cint, now_datetime
 from sales_engine.listing import draft
 from sales_engine.proposals import checks, create, decide
 from sales_engine.sourcing import nayaglobal
-from sales_engine.sourcing.common import required
+from sales_engine.sourcing.common import gap, required
 
 NOT_DRAFTED = {
 	"Drafting": "The listing is still being drafted; approve it once the draft is ready.",
@@ -33,14 +33,17 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	keep = frappe.parse_json(keep) if isinstance(keep, str) else keep
 	prices = frappe.parse_json(prices) if isinstance(prices, str) else (prices or {})
 	candidate = decidable(candidate)
-	if candidate.new_listing and candidate.listing_status != "Drafted":
-		frappe.throw(NOT_DRAFTED.get(candidate.listing_status, NOT_DRAFTED[None]))
+	if candidate.listing_status == "Drafting" and any(row.passed and gap(candidate, row) for row in candidate.variants):
+		frappe.throw(NOT_DRAFTED["Drafting"])
 	if not (cint(paired_ok) and cint(no_approval_needed)):
 		frappe.throw("Tick both boxes: the Amazon pairing is right, and the product needs no Amazon approval.")
 	rows = {row.variant_id: row for row in candidate.variants if row.passed}
 	if not keep or any(variant_id not in rows for variant_id in keep):
 		frappe.throw("Keep at least one of the product's passing variants.")
-	undrafted = [v for v in keep if candidate.new_listing and not (rows[v].item and frappe.db.exists("Amazon Product Listing", rows[v].item))]
+	new_kept = [v for v in keep if gap(candidate, rows[v])]
+	if new_kept and candidate.listing_status != "Drafted":
+		frappe.throw(NOT_DRAFTED.get(candidate.listing_status, NOT_DRAFTED[None]))
+	undrafted = [v for v in new_kept if not (rows[v].item and frappe.db.exists("Amazon Product Listing", rows[v].item))]
 	if undrafted:
 		frappe.throw(f"Variant {', '.join(undrafted)} has no listing draft; draft the listing again, then approve.")
 	gates = frappe.get_single("Sourcing Gates")
@@ -58,22 +61,18 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	candidate.decided_by = frappe.session.user
 	candidate.decided_on = now_datetime()
 	if candidate.new_listing:
-		discard_drafts(row for row in candidate.variants if not row.kept)
-		for offer in offers.values():
-			frappe.db.set_value("Amazon Product Listing", offer["sku"], {"price": offer["price"], "quantity": offer["quantity"]})
+		discard_drafts(row for row in candidate.variants if gap(candidate, row) and not row.kept)
+		for variant_id in new_kept:
+			frappe.db.set_value("Amazon Product Listing", offers[variant_id]["sku"], {"price": offers[variant_id]["price"], "quantity": offers[variant_id]["quantity"]})
 	candidate.save(ignore_permissions=True)
 
 	decision = {"status": "Approved", "decided_by": candidate.decided_by, "decided_on": candidate.decided_on, "sourcing_candidate": candidate.name}
-	if candidate.new_listing:
-		proposals = [
-			create.create("publish_listing", candidate.customer, "sourcing", {}, f"Draft approved on the sourcing card for {candidate.name}", sku=offer["sku"], variant_id=variant_id, **decision)
-			for variant_id, offer in offers.items()
-		]
-	else:
-		proposals = [
-			create.create("list_product", candidate.customer, "sourcing", offer, f"Approved on the sourcing card for {candidate.name}", sku=offer["sku"], variant_id=variant_id, **decision)
-			for variant_id, offer in offers.items()
-		]
+	proposals = [
+		create.create("publish_listing", candidate.customer, "sourcing", {}, f"Draft approved on the sourcing card for {candidate.name}", sku=offer["sku"], variant_id=variant_id, **decision)
+		if variant_id in new_kept else
+		create.create("list_product", candidate.customer, "sourcing", offer, f"Approved on the sourcing card for {candidate.name}", sku=offer["sku"], variant_id=variant_id, **decision)
+		for variant_id, offer in offers.items()
+	]
 	for proposal in proposals:
 		decide.queue_apply(proposal.name)
 	return {"items": [offer["sku"] for offer in offers.values()], "proposals": [proposal.name for proposal in proposals]}
@@ -98,7 +97,7 @@ def kept_offer(candidate, row, gates, stock):
 		"condition": "new_new",
 		"fulfillment_channel": gates.fulfillment_channel,
 	}
-	if not candidate.new_listing:
+	if not gap(candidate, row):
 		row.offer = frappe.as_json(offer)
 	return offer
 

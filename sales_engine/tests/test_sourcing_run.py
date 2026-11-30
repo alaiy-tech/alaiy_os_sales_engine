@@ -19,7 +19,7 @@ from sales_engine.tests.sourcing_fixtures import (
 	variant,
 )
 from sales_engine.tests.test_sourcing_demand import keepa_product
-from sales_engine.tests.test_sourcing_match import CHOSEN, FAMILY, RESULTS, pairs
+from sales_engine.tests.test_sourcing_match import CHOSEN, FAMILY, found, judge, pairs
 from sales_engine.tests.test_sourcing_records import make_user
 
 
@@ -58,7 +58,9 @@ class TestSourcingRun(IntegrationTestCase):
 		set_single("Sales Engine Settings", {"shown_per_night": 3})
 		gap, joins, drafted = priced("4701", 300, 30), priced("4702", 200, 30), priced("4703", 100, 30)
 		frappe.db.set_value("Sourcing Candidate", gap.name, "new_listing", 1)
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": gap.name}, "new_listing", 1)
 		frappe.db.set_value("Sourcing Candidate", drafted.name, {"new_listing": 1, "listing_status": "Drafted"})
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": drafted.name}, "new_listing", 1)
 		with patch("frappe.enqueue") as enqueue:
 			rank.run(new_run())
 		self.assertEqual([c.kwargs["candidate"] for c in enqueue.call_args_list], [gap.name])
@@ -66,14 +68,25 @@ class TestSourcingRun(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", gap.name, ["status", "listing_status"]), ("Shown", "Drafting"))
 		self.assertFalse(frappe.db.get_value("Sourcing Candidate", joins.name, "listing_status"))
 
+	def test_rank_clears_a_new_listing_flag_whose_variants_were_dropped(self):
+		stale = priced("4704", 300, 30)
+		stale.append("variants", {"variant_id": "4704-2", "passed": 0, "new_listing": 1})
+		stale.new_listing = 1
+		stale.save(ignore_permissions=True)
+		with patch("frappe.enqueue") as enqueue:
+			rank.run(new_run())
+		enqueue.assert_not_called()
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", stale.name, ["status", "new_listing"]), ("Shown", 0))
+		self.assertFalse(frappe.db.get_value("Sourcing Candidate", stale.name, "listing_status"))
+
 	def test_a_second_run_continues_without_redoing_work(self):
 		item = product("4101", [variant("41", "Red"), variant("42", "Green")])
 		match_patches = (
-			patch("sales_engine.sourcing.amazon.search_catalog", return_value=RESULTS),
+			patch("sales_engine.sourcing.lens.search", side_effect=lambda url: [found("B0RED", by=url)] if url.endswith("/41.jpg") else [found("B0GRN", by=url)] if url.endswith("/42.jpg") else []),
 			patch("sales_engine.sourcing.amazon.family", return_value=FAMILY),
 			patch("sales_engine.sourcing.amazon.buy_box", return_value={"B0RED": 693.0, "B0GRN": 649.0}),
 			patch("sales_engine.sourcing.amazon.already_sold", return_value=False),
-			patch("sales_engine.sourcing.claude.ask", side_effect=[CHOSEN, pairs(("41", "B0RED"), ("42", "B0GRN"))]),
+			patch("sales_engine.sourcing.claude.ask", side_effect=[CHOSEN, pairs(("41", "B0RED")), judge("B0GRN"), pairs(("42", "B0GRN"))]),
 		)
 		with patched_api(FakeBuyerApi([item])), match_patches[0], match_patches[1], match_patches[2], match_patches[3], match_patches[4]:
 			with patch("sales_engine.sourcing.demand.get_products", side_effect=RuntimeError("Keepa down")):

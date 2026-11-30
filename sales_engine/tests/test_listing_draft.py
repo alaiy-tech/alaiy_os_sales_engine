@@ -43,7 +43,7 @@ def shown_gap():
 	candidate.status = "Shown"
 	candidate.new_listing = 1
 	for row in candidate.variants:
-		row.update({"passed": 1, "similar_asin": "B0SIM", "launch_price": 649, "landed_cost": 270.3, "gst_rate": 18})
+		row.update({"passed": 1, "new_listing": 1, "similar_asin": "B0SIM", "launch_price": 649, "landed_cost": 270.3, "gst_rate": 18})
 	candidate.save(ignore_permissions=True)
 	return candidate
 
@@ -287,6 +287,12 @@ class TestListingDraft(IntegrationTestCase):
 	def test_run_marks_drafted(self):
 		draft.run(self.candidate.name)
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafted")
+
+	def test_only_new_listing_variants_are_drafted(self):
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, {"new_listing": 0, "asin": "B0BLUE"})
+		skus, _ = draft.draft(frappe.get_doc("Sourcing Candidate", self.candidate.name))
+		self.assertEqual(list(self.rows()), ["31"])
+		self.assertEqual(len(skus), 1)
 
 	def test_after_approval_only_kept_variants_are_drafted(self):
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "status", "Approved")

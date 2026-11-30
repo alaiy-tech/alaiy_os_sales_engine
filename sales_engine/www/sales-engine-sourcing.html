@@ -115,10 +115,13 @@ function variantTable(card) {
 		if ("asin" in v) {
 			const a = el("td");
 			if (v.asin_image) { const img = el("img"); img.src = v.asin_image; a.appendChild(img); a.appendChild(el("br")); }
-			if (v.asin) a.appendChild(link(v.amazon_url, v.asin));
-			else if (v.similar_url) { a.appendChild(document.createTextNode("Similar: ")); a.appendChild(link(v.similar_url, v.similar_asin)); }
+			if (v.new_listing) {
+				a.appendChild(el("div", "pass", "New listing"));
+				if (v.evidence_url) { a.appendChild(document.createTextNode("Evidence: ")); a.appendChild(link(v.evidence_url, v.evidence_asin)); a.appendChild(el("br")); }
+				if (v.similar_url) { a.appendChild(document.createTextNode("Similar: ")); a.appendChild(link(v.similar_url, v.similar_asin)); }
+			} else if (v.asin) a.appendChild(link(v.amazon_url, v.asin));
 			if (v.keepa_url) { a.appendChild(document.createTextNode(" · ")); a.appendChild(link(v.keepa_url, "Keepa")); }
-			a.appendChild(el("div", "facts", Object.values(v.asin_attributes || {}).join(" / ") + (v.pair_reason ? " — " + v.pair_reason : "")));
+			a.appendChild(el("div", "facts", [Object.values(v.asin_attributes || {}).join(" / "), v.match_reason, v.pair_reason].filter(Boolean).join(" — ")));
 			tr.appendChild(a);
 			tr.appendChild(el("td", null, money(v.buy_box)));
 			tr.appendChild(el("td", null, num(v.offers)));
@@ -169,10 +172,9 @@ function render(card) {
 	const facts = el("div", "facts");
 	facts.appendChild(el("div", null, "NayaGlobal product " + card.offer_id));
 	facts.appendChild(el("div", null, "HS code " + (card.hs_code || "not set") + " · GST " + (card.gst_rate == null ? "not set" : card.gst_rate + "%")));
-	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing: no Amazon listing is the same product (a gap in the market). Demand and Amazon fees are judged on the closest similar item. The listing agent drafts the listing before you decide; approving publishes the variants you keep."));
+	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing: Google Lens found no Amazon.in listing of the same item for the variants marked New listing. Their demand and Amazon fees are judged on the closest similar item. The listing agent drafts them as one listing before you decide; approving publishes the ones you keep."));
 	if ("ng_monthly_sales" in card) facts.appendChild(el("div", null, "Sold a month at NayaGlobal: " + num(card.ng_monthly_sales)));
 	if (card.ng_supplier_scores) facts.appendChild(el("div", null, "Supplier rating: " + (card.ng_supplier_scores.rating ?? "—")));
-	if (card.amazon_family) { const f = el("div", null, "Amazon family: "); f.appendChild(link(card.amazon_family.url, card.amazon_family.parent_asin)); f.appendChild(document.createTextNode(" — " + (card.amazon_family.reason || ""))); facts.appendChild(f); }
 	top.appendChild(facts);
 	box.appendChild(top);
 	box.appendChild(variantTable(card));
@@ -191,7 +193,7 @@ function render(card) {
 	}
 	const decide = el("div", "decide");
 	const tick = (text) => { const l = el("label"); const c = el("input"); c.type = "checkbox"; l.appendChild(c); l.appendChild(document.createTextNode(" " + text)); decide.appendChild(l); return c; };
-	const paired = tick(card.new_listing ? "Nothing on Amazon is the same product" : "Each variant is paired with the right Amazon variant");
+	const paired = tick(card.new_listing ? "The Amazon pairing and the new listing are right" : "Each variant is paired with the right Amazon variant");
 	const noApproval = tick("This product needs no Amazon approval");
 	const approve = el("button", "btn", "Approve");
 	const reason = el("input"); reason.type = "text"; reason.placeholder = "Reason, to reject";
@@ -199,8 +201,7 @@ function render(card) {
 	const msg = el("span", "msg");
 	[approve, reason, reject, msg].forEach((n) => decide.appendChild(n));
 	if (card.new_listing && card.listing_status !== "Drafted") {
-		approve.disabled = true;
-		approve.title = card.listing_status === "Drafting" ? "Wait for the draft" : "Draft the listing first";
+		approve.title = card.listing_status === "Drafting" ? "Wait for the draft before approving new-listing variants" : "New-listing variants need the draft first; matched variants can be approved now";
 	}
 	if (card.new_listing && card.listing_status !== "Drafting") {
 		const again = el("button", "btn plain", card.listing_status ? "Draft again" : "Draft the listing");
@@ -208,7 +209,7 @@ function render(card) {
 		again.onclick = async () => {
 			try {
 				await call("sourcing.approve.draft_again", { candidate: card.name }, true);
-				again.remove(); approve.disabled = true;
+				again.remove();
 				msg.className = "msg"; msg.textContent = "Drafting now; reload the page in a minute or two.";
 			} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
 		};

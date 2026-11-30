@@ -100,6 +100,7 @@ class TestSourcingApprove(IntegrationTestCase):
 		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
 		candidate.update({"new_listing": 1, "listing_status": "Drafted"})
 		for row in candidate.variants:
+			row.new_listing = 1
 			row.item = make_item_as_system(row.supplier_product)
 			listings.draft_listing(row.item, title=f"Ball {row.variant_id}", price=649, quantity=0, product=row.item, images=[{"url": "/files/m.png", "is_main": 1}], connection=STORE, ignore_permissions=True)
 		candidate.save(ignore_permissions=True)
@@ -107,6 +108,7 @@ class TestSourcingApprove(IntegrationTestCase):
 
 	def test_a_new_listing_waits_for_its_draft(self):
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name}, "new_listing", 1)
 		for status, words in ((None, "not been drafted"), ("Drafting", "still being drafted"), ("Failed", "draft failed")):
 			frappe.db.set_value("Sourcing Candidate", self.candidate.name, "listing_status", status)
 			with self.assertRaisesRegex(frappe.ValidationError, words):
@@ -130,6 +132,35 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.assertEqual((rows["21"].item, rows["22"].item, rows["21"].offer), (skus["21"], None, None))
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Approved")
 		self.assertFalse(frappe.db.exists(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}))
+
+	def test_a_mixed_approval_lists_matched_and_publishes_new(self):
+		skus = self.drafted_gap()
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "21"}, "new_listing", 0)
+		with patch(f"{LISTINGS}.preview_asin_creation", return_value={"ready": True, "blockers": []}):
+			result = self.approve()
+		kinds = {frappe.db.get_value(PROPOSAL, name, "variant_id"): frappe.db.get_value(PROPOSAL, name, "kind") for name in result["proposals"]}
+		self.assertEqual(kinds, {"21": "list_product", "22": "publish_listing"})
+		rows = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
+		self.assertTrue(rows["21"].offer)
+		self.assertFalse(rows["22"].offer)
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Approved")
+		self.assertTrue(frappe.db.exists("Amazon Product Listing", skus["22"]))
+
+	def test_a_mixed_approval_waits_for_the_draft(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, "new_listing", 1)
+		self.assertRaisesRegex(frappe.ValidationError, "not been drafted", self.approve)
+
+	def test_no_approval_while_the_new_listing_is_being_drafted(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, {"new_listing": 1, "listing_status": "Drafting"})
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, "new_listing", 1)
+		self.assertRaisesRegex(frappe.ValidationError, "still being drafted", self.approve, keep=["21"])
+
+	def test_approving_only_matched_variants_needs_no_draft(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, "new_listing", 1)
+		result = self.approve(keep=["21"])
+		self.assertEqual(frappe.db.get_value(PROPOSAL, result["proposals"][0], "kind"), "list_product")
 
 	def test_a_kept_variant_without_a_draft_is_refused(self):
 		skus = self.drafted_gap()

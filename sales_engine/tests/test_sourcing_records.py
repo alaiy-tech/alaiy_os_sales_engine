@@ -98,3 +98,9 @@ class TestSourcingRecords(IntegrationTestCase):
 		saved = frappe.get_single(GATES)
 		self.assertIsNone(saved.min_stock)
 		self.assertIsNone(saved.price_cap)
+
+	def test_gap_reads_the_variant_flag(self):
+		from sales_engine.sourcing.common import gap
+
+		candidate = frappe.get_doc({"doctype": "Sourcing Candidate", "variants": [{"variant_id": "1", "new_listing": 1}, {"variant_id": "2"}]})
+		self.assertEqual([gap(candidate, row) for row in candidate.variants], [True, False])

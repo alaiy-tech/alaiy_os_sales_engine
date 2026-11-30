@@ -65,7 +65,7 @@ def draft(candidate):
 	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_brand", "listing_country_of_origin")
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "fulfillment_channel")
-	rows = [row for row in candidate.variants if (row.kept if candidate.status == "Approved" else row.passed)]
+	rows = [row for row in candidate.variants if row.new_listing and (row.kept if candidate.status == "Approved" else row.passed)]
 	if not rows:
 		raise ValueError(f"{candidate.name} has no variants to draft")
 	for row in rows:

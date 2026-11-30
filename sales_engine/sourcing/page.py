@@ -60,8 +60,6 @@ def card(candidate, chosen, net_gate, rates):
 		out["ng_supplier_scores"] = {"rating": first.supplier_rating if first else None}
 	if "ng_monthly_sales" in chosen:
 		out["ng_monthly_sales"] = first.monthly_sales if first else None
-	if "amazon_family" in chosen and candidate.parent_asin:
-		out["amazon_family"] = {"parent_asin": candidate.parent_asin, "reason": candidate.family_reason, "url": amazon_url(candidate.parent_asin)}
 	if "checks" in chosen:
 		out["checks"] = [{"step": c.step, "check": c.check, "variant_id": c.variant_id, "result": c.result, "reason": c.reason} for c in candidate.checks]
 	out["variants"] = [variant(row, chosen, net_gate) for row in passing]
@@ -90,7 +88,14 @@ def drafts(rows):
 
 
 def variant(row, chosen, net_gate):
-	out = {"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}")}
+	out = {
+		"variant_id": row.variant_id,
+		"options": frappe.parse_json(row.options or "{}"),
+		"new_listing": bool(row.new_listing),
+		"evidence_asin": row.evidence_asin,
+		"evidence_url": amazon_url(row.evidence_asin) if row.evidence_asin else None,
+		"match_reason": row.match_reason,
+	}
 	if "variant_stock" in chosen:
 		out.update(stock=None if "stock" in missing(row) else row.stock, stock_read_at=row.stock_read_at)
 	if "variant_amazon" in chosen:

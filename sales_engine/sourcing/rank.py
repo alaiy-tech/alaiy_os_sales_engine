@@ -10,6 +10,7 @@ def run(run):
 	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": "Priced"}, pluck="name")
 	candidates = [frappe.get_doc("Sourcing Candidate", name) for name in names]
 	for candidate in candidates:
+		candidate.new_listing = 1 if any(row.passed and row.new_listing for row in candidate.variants) else 0
 		candidate.score = sum((row.monthly_sold or 0) * (row.gross_margin_pct or 0) for row in candidate.variants if row.passed)
 	candidates.sort(key=lambda candidate: (-candidate.score, best_bsr(candidate)))
 
