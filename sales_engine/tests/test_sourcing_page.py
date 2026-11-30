@@ -72,9 +72,7 @@ class TestSourcingPage(IntegrationTestCase):
 	def test_cards_are_in_rank_order(self):
 		shown("3003", 2)
 		shown("3004", 1)
-		show_fields("amazon_family")
 		self.assertEqual([card["offer_id"] for card in page.cards()], ["3004", "3003"])
-		self.assertEqual(page.cards()[0]["amazon_family"]["url"], "https://www.amazon.in/dp/B0PARENT")
 
 	def test_store_agent_cannot_read_cards(self):
 		frappe.set_user(make_user("Store Agent"))
@@ -86,11 +84,17 @@ class TestSourcingPage(IntegrationTestCase):
 		show_fields("variant_stock")
 		self.assertIsNone(page.cards()[0]["variants"][0]["stock"])
 
-	def test_a_new_listing_card_says_so_and_links_the_similar_item(self):
+	def test_a_card_marks_new_listing_variants_and_their_evidence(self):
 		candidate = shown("3006", 1)
-		frappe.db.set_value("Sourcing Candidate", candidate.name, "new_listing", 1)
-		frappe.db.set_value("Sourcing Candidate Variant", {"parent": candidate.name}, {"asin": "", "similar_asin": "B0SIMB"})
+		candidate.new_listing = 1
+		candidate.variants[0].match_reason = "same ribbed shell"
+		candidate.append("variants", {"variant_id": "3006-2", "passed": 1, "new_listing": 1, "evidence_asin": "B0PACK", "match_reason": "the item is sold only inside a pack", "similar_asin": "B0SIMB"})
+		candidate.save(ignore_permissions=True)
 		show_fields("variant_amazon")
 		card = page.cards()[0]
 		self.assertTrue(card["new_listing"])
-		self.assertEqual(card["variants"][0]["similar_url"], "https://www.amazon.in/dp/B0SIMB")
+		self.assertNotIn("amazon_family", card)
+		matched, new = card["variants"]
+		self.assertEqual((matched["new_listing"], matched["match_reason"], matched["evidence_url"]), (False, "same ribbed shell", None))
+		self.assertEqual((new["new_listing"], new["evidence_asin"], new["evidence_url"], new["match_reason"]), (True, "B0PACK", "https://www.amazon.in/dp/B0PACK", "the item is sold only inside a pack"))
+		self.assertEqual(new["similar_url"], "https://www.amazon.in/dp/B0SIMB")
