@@ -6,6 +6,7 @@
  "field_order": [
   "supplier_product",
   "variant_id",
+  "design",
   "options",
   "stock",
   "stock_read_at",
@@ -52,6 +53,12 @@
    "fieldname": "variant_id",
    "fieldtype": "Data",
    "label": "Variant Id",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "design",
+   "fieldtype": "Data",
+   "label": "Design",
    "in_list_view": 1
   },
   {
@@ -244,7 +251,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-25 12:00:00.000000",
+ "modified": "2026-11-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Candidate Variant",

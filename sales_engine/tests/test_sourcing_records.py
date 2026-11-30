@@ -98,3 +98,41 @@ class TestSourcingRecords(IntegrationTestCase):
 		saved = frappe.get_single(GATES)
 		self.assertIsNone(saved.min_stock)
 		self.assertIsNone(saved.price_cap)
+
+
+class TestSourcingDesigns(IntegrationTestCase):
+	def setUp(self):
+		from sales_engine.tests.sourcing_fixtures import no_commit, set_up_store
+
+		frappe.db.savepoint("before_test")
+		self.no_commit = no_commit()
+		self.no_commit.start()
+		set_up_store()
+
+	def tearDown(self):
+		self.no_commit.stop()
+		frappe.db.rollback(save_point="before_test")
+		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache(GATES, GATES)
+
+	def test_a_candidate_holds_designs_and_gap_reads_them(self):
+		from sales_engine.sourcing.common import design, gap
+		from sales_engine.tests.sourcing_fixtures import designed, gated, product, variant
+
+		ball = product("7001", [variant("61", "Red"), variant("62", "Blue"), variant("63", "Green")])
+		candidate = designed(gated(ball), [("D1", "Red ball", "Matched", ["61"]), ("D2", "Duck", "Gap", ["62", "63"])])
+		candidate.reload()
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual([d.design for d in candidate.designs], ["D1", "D2"])
+		self.assertEqual((gap(candidate, rows["61"]), gap(candidate, rows["62"])), (False, True))
+		self.assertEqual(candidate.new_listing, 1)
+		self.assertIsNone(design(candidate, "D9"))
+
+	def test_count_adds_n(self):
+		from sales_engine.sourcing.common import count
+		from sales_engine.tests.sourcing_fixtures import new_run
+
+		run = new_run()
+		count(run, "match", "searches", 3)
+		count(run, "match", "searches")
+		self.assertEqual(frappe.parse_json(run.summary)["match"]["searches"], 4)
