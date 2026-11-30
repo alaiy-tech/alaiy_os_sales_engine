@@ -2,7 +2,7 @@ import frappe
 
 from sales_engine.proposals import checks, create
 from sales_engine.sourcing import nayaglobal
-from sales_engine.sourcing.common import required
+from sales_engine.sourcing.common import gap, required
 
 
 def ng_payload(sku, quantity):
@@ -33,8 +33,10 @@ def propose_ng_order(sales_order_item):
 
 def propose_variants(candidate, variant_ids):
 	candidate = frappe.get_doc("Sourcing Candidate", candidate)
-	if candidate.new_listing:
-		frappe.throw(f"{candidate.name} is a new listing; its variants are drafted together, not added one by one")
+	rows = {row.variant_id: row for row in candidate.variants}
+	for variant_id in variant_ids:
+		if variant_id in rows and gap(candidate, rows[variant_id]):
+			frappe.throw(f"{variant_id} is a new-listing variant; it is drafted with the card's new listing, not added one by one")
 	unlisted = {row.variant_id for row in candidate.variants if not row.kept}
 	if not variant_ids or any(variant_id not in unlisted for variant_id in variant_ids):
 		frappe.throw(f"Name variants of {candidate.name} that are not kept yet: {', '.join(sorted(unlisted)) or 'none'}")

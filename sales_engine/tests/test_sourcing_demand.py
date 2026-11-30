@@ -4,7 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.sourcing import demand
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, new_run, no_commit, set_up_store
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, gated, new_run, no_commit, product, set_up_store, variant
 
 
 def keepa_product(monthly_sold=300, bsr=9800, offers=4, rating=45, reviews=1200, new_price=64900):
@@ -90,21 +90,35 @@ class TestSourcingDemand(IntegrationTestCase):
 		self.assertIn("monthly sold not given: judged on BSR only", row.reason)
 		self.assertEqual(candidate.status, "Demand checked")
 
-	def test_a_new_listing_is_judged_on_the_best_similar_item(self):
-		candidate = frappe.get_doc({
-			"doctype": "Sourcing Candidate",
-			"customer": CUSTOMER,
-			"offer_id": "6006",
-			"status": "Matched",
-			"new_listing": 1,
-			"matches": [{"asin": "B0SIMA"}, {"asin": "B0SIMB"}],
-			"variants": [{"variant_id": "6006-1", "passed": 1}],
-		}).insert(ignore_permissions=True)
-		products = {"B0SIMA": keepa_product(monthly_sold=150, bsr=30000), "B0SIMB": keepa_product(monthly_sold=400, bsr=5000)}
+	def lens_card(self, offer_id, rows, matches):
+		candidate = gated(product(offer_id, [variant(v, "Red") for v in rows]))
+		candidate.status = "Matched"
+		for row in candidate.variants:
+			row.update(rows[row.variant_id])
+		for asin, photo_of in matches:
+			candidate.append("matches", {"asin": asin, "group_photo": f"https://img.example.test/{photo_of}.jpg"})
+		candidate.save(ignore_permissions=True)
+		return candidate
+
+	def test_a_new_listing_variant_is_judged_on_its_groups_best_similar_item(self):
+		candidate = self.lens_card("6006", {"60061": {"new_listing": 1}, "60062": {"new_listing": 1}}, [("B0SIMA", "60061"), ("B0SIMB", "60061"), ("B0SIMC", "60062")])
+		products = {"B0SIMA": keepa_product(monthly_sold=150, bsr=30000), "B0SIMB": keepa_product(monthly_sold=400, bsr=5000), "B0SIMC": keepa_product(monthly_sold=250, bsr=2000)}
 		with patch("sales_engine.sourcing.demand.get_products", return_value=products) as keepa:
 			demand.run(new_run())
-		self.assertEqual(sorted(keepa.call_args.args[0]), ["B0SIMA", "B0SIMB"])
+		self.assertEqual(sorted(keepa.call_args.args[0]), ["B0SIMA", "B0SIMB", "B0SIMC"])
 		candidate.reload()
-		row = candidate.variants[0]
-		self.assertEqual((row.similar_asin, row.bsr, row.monthly_sold, row.lane), ("B0SIMB", 5000, 400, "new"))
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual((rows["60061"].similar_asin, rows["60061"].bsr, rows["60061"].lane), ("B0SIMB", 5000, "new"))
+		self.assertEqual((rows["60062"].similar_asin, rows["60062"].bsr, rows["60062"].lane), ("B0SIMC", 2000, "new"))
 		self.assertEqual(candidate.status, "Demand checked")
+
+	def test_a_mixed_card_reads_matched_variants_on_their_own_asin(self):
+		candidate = self.lens_card("6007", {"60071": {"asin": "B0OWN"}, "60072": {"new_listing": 1}}, [("B0OWN", "60071"), ("B0SIMA", "60072")])
+		products = {"B0OWN": keepa_product(monthly_sold=300), "B0SIMA": keepa_product(monthly_sold=150, bsr=20000)}
+		with patch("sales_engine.sourcing.demand.get_products", return_value=products) as keepa:
+			demand.run(new_run())
+		self.assertEqual(sorted(keepa.call_args.args[0]), ["B0OWN", "B0SIMA"])
+		candidate.reload()
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual((rows["60071"].lane, rows["60071"].similar_asin), ("proven", None))
+		self.assertEqual((rows["60072"].lane, rows["60072"].similar_asin), ("new", "B0SIMA"))

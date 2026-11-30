@@ -119,14 +119,14 @@ class TestProposalSourcing(IntegrationTestCase):
 		self.assertEqual(frappe.db.count(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}), 0)
 		self.assertRaises(frappe.ValidationError, sources.propose_variants, self.candidate.name, ["21"])
 
-	def test_add_variants_refuses_a_new_listing(self):
-		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
-		self.assertRaises(frappe.ValidationError, sources.propose_variants, self.candidate.name, ["21"])
+	def test_add_variants_refuses_only_new_listing_variants(self):
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "21"}, "new_listing", 1)
+		self.assertRaisesRegex(frappe.ValidationError, "21 is a new-listing variant", sources.propose_variants, self.candidate.name, ["21"])
+		self.assertEqual(sources.propose_variants(self.candidate.name, ["22"]).kind, "add_variants")
 		name = create.create("add_variants", CUSTOMER, "rules", {"variant_ids": ["21"]}, "test", status="Approved", decided_by="Administrator", sourcing_candidate=self.candidate.name).name
 		apply.run(name)
 		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "status"), "Failed")
-		self.assertIn("new listing", frappe.db.get_value(PROPOSAL, name, "error"))
-		self.assertEqual(frappe.db.count(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}), 0)
+		self.assertIn("new-listing variant", frappe.db.get_value(PROPOSAL, name, "error"))
 
 	def test_propose_variants_refuses_an_unknown_variant(self):
 		self.assertRaises(frappe.ValidationError, sources.propose_variants, self.candidate.name, ["99"])

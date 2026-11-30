@@ -1,7 +1,8 @@
 import frappe
 from alaiy_os_connector_keepa.keepa.product import get_products
 
-from sales_engine.sourcing.common import NotSet, add_missing, check, each, required, retailer, stop
+from sales_engine.sourcing import match
+from sales_engine.sourcing.common import NotSet, add_missing, check, each, gap, required, retailer, stop
 
 NEW_PRICE, BSR, NEW_OFFERS, RATING, REVIEWS = 1, 3, 11, 16, 17
 AMAZON_IN = 10
@@ -48,33 +49,42 @@ def run(run):
 	asins = []
 	for name in names:
 		candidate = frappe.get_doc("Sourcing Candidate", name)
-		if candidate.new_listing:
-			asins += [row.asin for row in candidate.matches if row.asin]
-		else:
-			asins += [row.asin for row in candidate.variants if row.passed and row.asin]
+		for row in candidate.variants:
+			if row.passed and gap(candidate, row):
+				photo = match.first_photo(row)
+				asins += [m.asin for m in candidate.matches if m.asin and m.group_photo == photo]
+			elif row.passed and row.asin:
+				asins.append(row.asin)
 	asins = list(dict.fromkeys(asins))
 	products = get_products(asins) if asins else {}
 	run.keepa_asins = (run.keepa_asins or 0) + len(asins)
 	each(run, "demand", lambda candidate: judge(candidate, products, gates))
 
 
-def best_similar(candidate, products):
-	read_all = [(row.asin, read(products.get(row.asin) or {})) for row in candidate.matches if row.asin]
+def best_similar(candidate, products, group_photo):
+	read_all = [(row.asin, read(products.get(row.asin) or {})) for row in candidate.matches if row.asin and row.group_photo == group_photo]
 	ranked = sorted((item for item in read_all if item[1]["bsr"] is not None), key=lambda item: item[1]["bsr"])
 	return ranked[0] if ranked else (read_all[0] if read_all else (None, read({})))
 
 
 def judge(candidate, products, gates):
 	failures = []
-	similar_asin, similar = best_similar(candidate, products) if candidate.new_listing else (None, None)
+	similar = {}
 	for row in candidate.variants:
 		if not row.passed:
 			continue
-		figures = similar if candidate.new_listing else read(products.get(row.asin) or {})
+		new = gap(candidate, row)
+		if new:
+			photo = match.first_photo(row)
+			if photo not in similar:
+				similar[photo] = best_similar(candidate, products, photo)
+			similar_asin, figures = similar[photo]
+		else:
+			similar_asin, figures = None, read(products.get(row.asin) or {})
 		row.update({key: value or 0 for key, value in figures.items()})
 		add_missing(row, [key for key, value in figures.items() if value is None])
-		row.lane = "new" if candidate.new_listing else lane(figures, gates)
-		if candidate.new_listing:
+		row.lane = "new" if new else lane(figures, gates)
+		if new:
 			row.similar_asin = similar_asin
 		sold, bsr = figures["monthly_sold"], figures["bsr"]
 		absent = [name for name, value in (("monthly sold", sold if gates.require_monthly_sold else 0), ("BSR", bsr)) if value is None]
@@ -88,7 +98,7 @@ def judge(candidate, products, gates):
 			result, reason = "pass", f"BSR {bsr}, {row.lane}; monthly sold not given: judged on BSR only"
 		else:
 			result, reason = "pass", f"{sold} sold a month, BSR {bsr}, {row.lane}"
-		if candidate.new_listing:
+		if new:
 			reason = f"similar item {similar_asin}: {reason}"
 		check(candidate, "demand", "Demand", result, reason, row.variant_id)
 		if result != "pass":
