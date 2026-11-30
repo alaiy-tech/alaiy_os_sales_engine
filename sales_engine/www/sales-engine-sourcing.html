@@ -193,7 +193,7 @@ function render(card) {
 	}
 	const decide = el("div", "decide");
 	const tick = (text) => { const l = el("label"); const c = el("input"); c.type = "checkbox"; l.appendChild(c); l.appendChild(document.createTextNode(" " + text)); decide.appendChild(l); return c; };
-	const paired = tick(card.new_listing ? "Nothing on Amazon is the same product" : "Each variant is paired with the right Amazon variant");
+	const paired = tick(card.new_listing ? "The Amazon pairing and the new listing are right" : "Each variant is paired with the right Amazon variant");
 	const noApproval = tick("This product needs no Amazon approval");
 	const approve = el("button", "btn", "Approve");
 	const reason = el("input"); reason.type = "text"; reason.placeholder = "Reason, to reject";
@@ -201,8 +201,7 @@ function render(card) {
 	const msg = el("span", "msg");
 	[approve, reason, reject, msg].forEach((n) => decide.appendChild(n));
 	if (card.new_listing && card.listing_status !== "Drafted") {
-		approve.disabled = true;
-		approve.title = card.listing_status === "Drafting" ? "Wait for the draft" : "Draft the listing first";
+		approve.title = card.listing_status === "Drafting" ? "Wait for the draft before approving new-listing variants" : "New-listing variants need the draft first; matched variants can be approved now";
 	}
 	if (card.new_listing && card.listing_status !== "Drafting") {
 		const again = el("button", "btn plain", card.listing_status ? "Draft again" : "Draft the listing");
@@ -210,7 +209,7 @@ function render(card) {
 		again.onclick = async () => {
 			try {
 				await call("sourcing.approve.draft_again", { candidate: card.name }, true);
-				again.remove(); approve.disabled = true;
+				again.remove();
 				msg.className = "msg"; msg.textContent = "Drafting now; reload the page in a minute or two.";
 			} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
 		};

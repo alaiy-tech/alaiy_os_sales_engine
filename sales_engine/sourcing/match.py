@@ -145,7 +145,7 @@ def match_candidate(candidate, settings, run):
 	product = {"title": first.title, "brand": first.brand, "attributes": frappe.parse_json(first.specs or "{}")}
 	paired = {}
 	for photo, rows in groups.items():
-		order = [photo] + [url for row in rows for url in photos[row.variant_id] if url != photo and url not in gallery] + gallery
+		order = [photo] + [url for row in rows for url in photos[row.variant_id] if url != photo and url not in groups] + gallery
 		candidates = {}
 		for url in dict.fromkeys(order):
 			for result in found[url]:
@@ -158,7 +158,7 @@ def match_candidate(candidate, settings, run):
 		candidate.status = "Matched"
 		return
 	reasons = list(dict.fromkeys(c.reason for c in candidate.checks if c.step == "match" and c.result == "fail"))
-	stop(candidate, "match", "; ".join(reasons) or "no variant passed matching", retry=any(not r.startswith("another brand") for r in reasons))
+	stop(candidate, "match", "; ".join(reasons) or "no variant passed matching", retry=any("reply rejected" in r for r in reasons))
 
 
 def generic_first(chosen, same, settings):
@@ -170,7 +170,7 @@ def generic_first(chosen, same, settings):
 
 def match_group(candidate, rows, photo, candidates, product, settings, run, paired):
 	if not candidates:
-		new_listing(candidate, rows, "Google Lens found no Amazon.in listing")
+		fail(candidate, rows, "Match", "no similar Amazon.in item to judge demand on")
 		return
 	count(run, "match", "claude_calls")
 	try:

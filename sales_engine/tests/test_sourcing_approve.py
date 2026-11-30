@@ -151,6 +151,11 @@ class TestSourcingApprove(IntegrationTestCase):
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, "new_listing", 1)
 		self.assertRaisesRegex(frappe.ValidationError, "not been drafted", self.approve)
 
+	def test_no_approval_while_the_new_listing_is_being_drafted(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, {"new_listing": 1, "listing_status": "Drafting"})
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, "new_listing", 1)
+		self.assertRaisesRegex(frappe.ValidationError, "still being drafted", self.approve, keep=["21"])
+
 	def test_approving_only_matched_variants_needs_no_draft(self):
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, "new_listing", 1)

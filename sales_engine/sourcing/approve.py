@@ -33,6 +33,8 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	keep = frappe.parse_json(keep) if isinstance(keep, str) else keep
 	prices = frappe.parse_json(prices) if isinstance(prices, str) else (prices or {})
 	candidate = decidable(candidate)
+	if candidate.listing_status == "Drafting" and any(row.passed and gap(candidate, row) for row in candidate.variants):
+		frappe.throw(NOT_DRAFTED["Drafting"])
 	if not (cint(paired_ok) and cint(no_approval_needed)):
 		frappe.throw("Tick both boxes: the Amazon pairing is right, and the product needs no Amazon approval.")
 	rows = {row.variant_id: row for row in candidate.variants if row.passed}

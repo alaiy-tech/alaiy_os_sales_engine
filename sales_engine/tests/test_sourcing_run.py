@@ -58,13 +58,26 @@ class TestSourcingRun(IntegrationTestCase):
 		set_single("Sales Engine Settings", {"shown_per_night": 3})
 		gap, joins, drafted = priced("4701", 300, 30), priced("4702", 200, 30), priced("4703", 100, 30)
 		frappe.db.set_value("Sourcing Candidate", gap.name, "new_listing", 1)
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": gap.name}, "new_listing", 1)
 		frappe.db.set_value("Sourcing Candidate", drafted.name, {"new_listing": 1, "listing_status": "Drafted"})
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": drafted.name}, "new_listing", 1)
 		with patch("frappe.enqueue") as enqueue:
 			rank.run(new_run())
 		self.assertEqual([c.kwargs["candidate"] for c in enqueue.call_args_list], [gap.name])
 		self.assertEqual(enqueue.call_args.args[0], "sales_engine.listing.draft.run")
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", gap.name, ["status", "listing_status"]), ("Shown", "Drafting"))
 		self.assertFalse(frappe.db.get_value("Sourcing Candidate", joins.name, "listing_status"))
+
+	def test_rank_clears_a_new_listing_flag_whose_variants_were_dropped(self):
+		stale = priced("4704", 300, 30)
+		stale.append("variants", {"variant_id": "4704-2", "passed": 0, "new_listing": 1})
+		stale.new_listing = 1
+		stale.save(ignore_permissions=True)
+		with patch("frappe.enqueue") as enqueue:
+			rank.run(new_run())
+		enqueue.assert_not_called()
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", stale.name, ["status", "new_listing"]), ("Shown", 0))
+		self.assertFalse(frappe.db.get_value("Sourcing Candidate", stale.name, "listing_status"))
 
 	def test_a_second_run_continues_without_redoing_work(self):
 		item = product("4101", [variant("41", "Red"), variant("42", "Green")])

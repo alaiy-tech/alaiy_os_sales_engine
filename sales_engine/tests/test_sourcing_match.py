@@ -79,20 +79,47 @@ class TestSourcingMatch(IntegrationTestCase):
 		return {row.variant_id: row for row in candidate.variants}
 
 	def test_each_image_is_searched_once(self):
-		candidate = self.matched({})
+		self.matched({})
 		self.assertEqual(sorted(call.args[0] for call in self.search.call_args_list), sorted([P61, P62, P63, GALLERY]))
 		self.assertEqual(frappe.parse_json(self.run_doc.summary)["match"]["lens_searches"], 4)
 		self.ask.assert_not_called()
-		self.assertEqual((candidate.status, candidate.new_listing), ("Matched", 1))
-		self.assertEqual({row.match_reason for row in candidate.variants}, {"Google Lens found no Amazon.in listing"})
+
+	def test_no_lens_results_fails_for_good(self):
+		candidate = self.matched({P61: RESULTS}, [NOT_SAME])
+		rows = self.rows(candidate)
+		self.assertEqual((rows["62"].passed, rows["62"].new_listing), (0, 0))
+		self.assertIn("no similar Amazon.in item to judge demand on", [c.reason for c in candidate.checks if c.variant_id == "62"])
+		self.assertEqual((rows["61"].passed, rows["61"].new_listing), (1, 1))
+
+	def test_a_card_failing_only_for_good_reasons_stops_without_retry(self):
+		candidate = self.matched({})
+		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 0))
+		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		frappe.db.set_value("Sourcing Candidate", candidate.name, "status", "Shortlisted")
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": candidate.name}, "passed", 1)
+		results = {P61: RESULTS, P62: [found("B0RED", by=P62)], P63: [found("B0RED", by=P63)]}
+		candidate = self.matched(results, [CHOSEN, pairs(("61", "B0RED")), CHOSEN, pairs(("62", "B0RED")), CHOSEN, pairs(("63", "B0RED"))], family=branded({"B0RED": "Petco"}))
+		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 0))
+
+	def test_a_rejected_reply_on_every_group_stops_for_retry(self):
+		bad = {"results": "nonsense"}
+		candidate = self.matched({P61: RESULTS, P62: RESULTS, P63: RESULTS}, [bad, bad, bad])
+		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 1))
+
+	def test_a_groups_check_never_sees_a_siblings_first_photo_results(self):
+		frappe.get_doc({"doctype": "Supplier Product Image", "parent": self.rows(self.candidate)["61"].supplier_product, "parenttype": "Supplier Product", "parentfield": "images", "image_url": P62, "idx": 2}).db_insert()
+		self.matched({P61: [found("B0RED")], P62: [found("B0SIB", by=P62)], GALLERY: [found("B0GAL", by=GALLERY)]}, [NOT_SAME, NOT_SAME])
+		first_check = self.ask.call_args_list[0].args[1]
+		self.assertNotIn("B0SIB", first_check)
+		self.assertLess(first_check.index("B0RED"), first_check.index("B0GAL"))
 
 	def test_a_group_matches_and_pairs_inside_its_family(self):
 		candidate = self.matched({P61: RESULTS}, [CHOSEN, pairs(("61", "B0RED"))])
 		rows = self.rows(candidate)
 		self.assertEqual((rows["61"].asin, rows["61"].buy_box, rows["61"].new_listing, rows["61"].match_reason), ("B0RED", 693.0, 0, "same ribbed shell"))
-		self.assertEqual((rows["62"].new_listing, rows["63"].new_listing), (1, 1))
+		self.assertEqual((rows["62"].passed, rows["63"].passed), (0, 0))
 		self.assertEqual([(m.asin, m.kind, m.found_by, m.group_photo, m.chosen) for m in candidate.matches], [("B0RED", "same", P61, P61, 1)])
-		self.assertEqual((candidate.status, candidate.new_listing), ("Matched", 1))
+		self.assertEqual((candidate.status, candidate.new_listing), ("Matched", 0))
 		self.assertEqual(frappe.parse_json(self.run_doc.summary)["match"]["claude_calls"], 2)
 
 	def test_gallery_results_are_judged_after_the_groups_own(self):
@@ -172,8 +199,9 @@ class TestSourcingMatch(IntegrationTestCase):
 		self.assertIn("already paired with variant 61", [c.reason for c in candidate.checks if c.variant_id == "62"])
 
 	def test_matching_again_starts_clean(self):
-		self.matched({})
+		self.matched({P61: RESULTS}, [NOT_SAME])
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "status", "Shortlisted")
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name}, "passed", 1)
 		candidate = self.matched({P61: RESULTS}, [CHOSEN, pairs(("61", "B0RED"))])
 		row = self.rows(candidate)["61"]
 		self.assertEqual((row.new_listing, row.evidence_asin, row.match_reason, row.asin), (0, None, "same ribbed shell", "B0RED"))
