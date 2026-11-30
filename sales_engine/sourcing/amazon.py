@@ -8,7 +8,9 @@ from alaiy_os_connector_amazon_sp_api.spapi.constants import (
 from alaiy_os_connector_amazon_sp_api.spapi.listings import search_catalog
 from alaiy_os_connector_amazon_sp_api.spapi.pricing import competitive_summary
 
-__all__ = ["already_sold", "buy_box", "family", "fee", "search_catalog"]
+__all__ = ["already_sold", "buy_box", "family", "fee", "offer_counts", "search_catalog"]
+
+OFFERS_BATCH_PATH = "/batches/products/pricing/v0/itemOffers"
 
 
 def store():
@@ -66,6 +68,27 @@ def family(asin):
 def buy_box(asins):
 	summary = competitive_summary(asins, connection=store())
 	return {asin: (summary.get(asin) or {}).get("buy_box_price") for asin in asins}
+
+
+def offer_counts(asins):
+	connection = frappe.get_doc("Amazon Connection", store())
+	marketplace_id = frappe.get_cached_doc("Amazon Marketplace", connection.primary_marketplace).marketplace_id
+	client = SpApiClient(connection.name)
+	counts = {asin: None for asin in asins}
+	for start in range(0, len(asins), 20):
+		reply = client.post(OFFERS_BATCH_PATH, body={"requests": [
+			{"uri": f"/products/pricing/v0/items/{asin}/offers", "method": "GET", "MarketplaceId": marketplace_id, "ItemCondition": "New"}
+			for asin in asins[start:start + 20]
+		]}, context="pricing")
+		for entry in (reply or {}).get("responses") or []:
+			if (entry.get("status") or {}).get("statusCode") != 200:
+				continue
+			payload = (entry.get("body") or {}).get("payload") or {}
+			asin = (entry.get("request") or {}).get("Asin") or payload.get("ASIN")
+			total = (payload.get("Summary") or {}).get("TotalOfferCount")
+			if asin in counts and total is not None:
+				counts[asin] = int(total)
+	return counts
 
 
 def already_sold(asin):

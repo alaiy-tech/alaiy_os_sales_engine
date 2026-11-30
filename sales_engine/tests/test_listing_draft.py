@@ -117,6 +117,7 @@ class TestListingDraft(IntegrationTestCase):
 		candidate.reload()
 		candidate.designs[0].decision = "Approved"
 		candidate.designs[1].decision = None
+		candidate.variants[0].kept = 1
 		candidate.save(ignore_permissions=True)
 		self.assertEqual(list(self.drafted_variants()), ["32"])
 
@@ -310,13 +311,11 @@ class TestListingDraft(IntegrationTestCase):
 		draft.run(self.candidate.name)
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafted")
 
-	def test_after_approval_only_kept_variants_are_drafted(self):
+	def test_decided_designs_are_never_drafted_again(self):
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "status", "Approved")
 		frappe.db.set_value("Sourcing Candidate Design", {"parent": self.candidate.name}, "decision", "Approved")
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "31"}, "kept", 1)
-		skus, _ = draft.draft(frappe.get_doc("Sourcing Candidate", self.candidate.name))
-		self.assertEqual(list(self.rows()), ["31"])
-		self.assertEqual(skus, [self.rows()["31"].name])
+		self.assertRaisesRegex(ValueError, "has no variants to draft", draft.draft, frappe.get_doc("Sourcing Candidate", self.candidate.name))
 
 	def test_each_run_is_logged_on_the_candidate_and_makes_no_proposal(self):
 		draft.run(self.candidate.name)

@@ -29,11 +29,7 @@ def keyword_rows(text, limit=140):
 
 def draftable(candidate, row):
 	found = design(candidate, row.design) if row.design else None
-	if not found or found.outcome != "Gap":
-		return False
-	if found.decision == "Approved":
-		return bool(row.kept)
-	return not found.decision and bool(row.passed)
+	return bool(found and found.outcome == "Gap" and not found.decision and row.passed)
 
 
 def queue(candidate):

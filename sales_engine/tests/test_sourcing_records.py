@@ -128,6 +128,14 @@ class TestSourcingDesigns(IntegrationTestCase):
 		self.assertEqual(candidate.new_listing, 1)
 		self.assertIsNone(design(candidate, "D9"))
 
+	def test_a_card_from_before_designs_reads_its_new_listing_flag(self):
+		from sales_engine.sourcing.common import gap
+
+		candidate = frappe.get_doc({"doctype": "Sourcing Candidate", "new_listing": 1, "variants": [{"variant_id": "1"}]})
+		self.assertTrue(gap(candidate, candidate.variants[0]))
+		candidate.new_listing = 0
+		self.assertFalse(gap(candidate, candidate.variants[0]))
+
 	def test_count_adds_n(self):
 		from sales_engine.sourcing.common import count
 		from sales_engine.tests.sourcing_fixtures import new_run

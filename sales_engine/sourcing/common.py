@@ -50,6 +50,8 @@ def design(candidate, design_id):
 
 
 def gap(candidate, row):
+	if not candidate.designs:
+		return bool(candidate.new_listing)
 	found = design(candidate, row.design) if row.design else None
 	return bool(found and found.outcome == "Gap")
 

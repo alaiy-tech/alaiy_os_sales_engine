@@ -61,12 +61,13 @@ class TestSourcingMatch(IntegrationTestCase):
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
-	def matched(self, replies, family=FAMILY, results=RESULTS, buy_box=BUY_BOX):
+	def matched(self, replies, family=FAMILY, results=RESULTS, buy_box=BUY_BOX, offers=None, search_error=None):
 		self.run_doc = new_run()
 		with (
-			patch("sales_engine.sourcing.amazon.search_catalog", return_value=results) as self.search,
+			patch("sales_engine.sourcing.amazon.search_catalog", return_value=results, side_effect=search_error) as self.search,
 			patch("sales_engine.sourcing.amazon.family", return_value=family),
 			patch("sales_engine.sourcing.amazon.buy_box", return_value=buy_box),
+			patch("sales_engine.sourcing.amazon.offer_counts", return_value=offers or {}) as self.offers,
 			patch("sales_engine.sourcing.claude.ask", side_effect=replies) as self.ask,
 		):
 			match.run(self.run_doc)
@@ -91,11 +92,33 @@ class TestSourcingMatch(IntegrationTestCase):
 		self.assertEqual({(m.asin, m.design) for m in candidate.matches}, {("B0RED", "D1"), ("B0RED", "D2")})
 
 	def test_a_family_with_no_offers_is_a_gap_with_evidence(self):
-		candidate = self.matched([ONE, PHRASES, CHOSEN], buy_box={})
+		candidate = self.matched([ONE, PHRASES, CHOSEN], buy_box={}, offers={"B0RED": 0, "B0GRN": 0, "B0BLK": 0})
 		d1 = candidate.designs[0]
 		self.assertEqual((d1.outcome, d1.evidence_asin, d1.outcome_reason), ("Gap", "B0RED", "listing has no offers"))
 		self.assertEqual((candidate.status, candidate.new_listing), ("Matched", 1))
 		self.assertEqual(self.ask.call_count, 3)
+
+	def test_a_family_with_offers_but_no_buy_box_is_matched(self):
+		candidate = self.matched([ONE, PHRASES, CHOSEN, ALL_PAIRED], buy_box={}, offers={"B0RED": 0, "B0GRN": 2, "B0BLK": 0})
+		self.assertEqual((candidate.designs[0].outcome, candidate.status), ("Matched", "Matched"))
+		self.assertEqual(sorted(self.offers.call_args.args[0]), ["B0BLK", "B0GRN", "B0RED"])
+
+	def test_offers_that_could_not_be_read_stop_the_card_for_retry(self):
+		candidate = self.matched([ONE, PHRASES, CHOSEN], buy_box={}, offers={"B0RED": 0, "B0GRN": None, "B0BLK": 0})
+		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 1))
+		self.assertIn("could not read the Amazon offers", candidate.stop_reason)
+		self.assertIn("could not read the Amazon offers", self.run_doc.errors)
+
+	def test_an_amazon_error_stops_the_card_for_retry_and_is_logged(self):
+		candidate = self.matched([ONE, PHRASES, CHOSEN], search_error=RuntimeError("Client authentication failed"))
+		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 1))
+		self.assertIn("Client authentication failed", candidate.stop_reason)
+		self.assertIn("Client authentication failed", self.run_doc.errors)
+		self.assertEqual(self.ask.call_count, 2)
+
+	def test_a_same_product_result_that_was_not_chosen_is_rejected(self):
+		candidate = self.matched([ONE, PHRASES, {**CHOSEN, "chosen": None}])
+		self.assertIn("match reply rejected", candidate.stop_reason)
 
 	def test_a_bundle_is_gap_evidence(self):
 		candidate = self.matched([ONE, PHRASES, judge("B0RED", same=False, kind="bundle")])
@@ -139,6 +162,7 @@ class TestSourcingMatch(IntegrationTestCase):
 		self.assertEqual([d.outcome for d in candidate.designs], ["Stopped", "Gap"])
 		self.assertIn("match reply rejected", candidate.designs[0].outcome_reason)
 		self.assertEqual(candidate.status, "Matched")
+		self.assertIn("design D1: match reply rejected", self.run_doc.errors)
 
 	def test_a_rejected_grouping_reply_stops_the_card_for_retry(self):
 		candidate = self.matched([{"designs": [{"label": "All", "variant_ids": ["61"]}]}])
@@ -282,6 +306,20 @@ class TestSourcingMatch(IntegrationTestCase):
 		candidate = self.matched([ONE, PHRASES, CHOSEN, ALL_PAIRED], branded({"B0RED": None, "B0GRN": "Acme"}))
 		rows = {row.variant_id: row for row in candidate.variants}
 		self.assertEqual((rows["61"].passed, rows["63"].passed), (1, 0))
+
+	def test_offer_counts_reads_each_asin_and_leaves_failures_unknown(self):
+		reply = {"responses": [
+			{"status": {"statusCode": 200}, "request": {"Asin": "B0A"}, "body": {"payload": {"ASIN": "B0A", "Summary": {"TotalOfferCount": 3}}}},
+			{"status": {"statusCode": 429}, "request": {"Asin": "B0B"}, "body": {}},
+		]}
+		from sales_engine.tests.test_listing_draft import store_connection
+
+		store_connection()
+		with patch("sales_engine.sourcing.amazon.SpApiClient") as client:
+			client.return_value.post.return_value = reply
+			self.assertEqual(amazon.offer_counts(["B0A", "B0B", "B0C"]), {"B0A": 3, "B0B": None, "B0C": None})
+		body = client.return_value.post.call_args.kwargs["body"]
+		self.assertEqual([r["uri"] for r in body["requests"]], [f"/products/pricing/v0/items/{a}/offers" for a in ("B0A", "B0B", "B0C")])
 
 	def test_describe_reads_the_brand(self):
 		item = {"asin": "B0X", "summaries": [{"itemName": "Ball", "brand": "Acme"}]}

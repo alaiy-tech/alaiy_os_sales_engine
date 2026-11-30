@@ -3,7 +3,7 @@ import json
 import frappe
 
 from sales_engine.sourcing import amazon, claude
-from sales_engine.sourcing.common import NotSet, add_missing, check, count, each, required, stop
+from sales_engine.sourcing.common import add_missing, check, count, each, note_error, required, stop
 
 KINDS = ("same", "bundle", "other")
 
@@ -67,6 +67,8 @@ def choose_family(product, results, max_images):
 	chosen = reply.get("chosen")
 	if chosen is not None and not (chosen in verdicts and verdicts[chosen].get("same_product") is True and verdicts[chosen]["kind"] == "same"):
 		raise rejected(f"chosen ASIN {chosen} is not a same-product result")
+	if chosen is None and any(row.get("same_product") is True and row["kind"] == "same" for row in reply["results"]):
+		raise rejected("a result is the same product but none was chosen")
 	if "other_brand" not in reply:
 		raise rejected("no other_brand answer")
 	other_brand = reply["other_brand"]
@@ -188,11 +190,12 @@ def match_candidate(candidate, settings, run):
 		count(run, "match", "designs")
 		try:
 			match_design(candidate, design, members, {**product, "image_url": photo[members[0].variant_id]}, settings, run)
-		except NotSet:
-			raise
-		except Exception as error:
+		except ValueError as error:
+			if "reply rejected" not in str(error):
+				raise
 			design.outcome = "Stopped"
-			design.outcome_reason = str(error) or type(error).__name__
+			design.outcome_reason = str(error)
+			note_error(run, f"match: product {candidate.offer_id} design {design.design}: {error}")
 		if design.outcome == "Stopped":
 			drop(candidate, design, members, "Design")
 
@@ -249,8 +252,12 @@ def match_design(candidate, design, members, product, settings, run):
 	children = {child["asin"]: child for child in family["children"]}
 	prices = amazon.buy_box(list(children))
 	if all(price is None for price in prices.values()):
-		design.outcome, design.evidence_asin, design.outcome_reason = "Gap", chosen, "listing has no offers"
-		return
+		offers = amazon.offer_counts(list(children))
+		if any(total is None for total in offers.values()):
+			raise RuntimeError(f"could not read the Amazon offers of {chosen}'s family; try again")
+		if not any(offers.values()):
+			design.outcome, design.evidence_asin, design.outcome_reason = "Gap", chosen, "listing has no offers"
+			return
 	design.outcome = "Matched"
 	design.parent_asin = family["parent_asin"] or chosen
 	design.outcome_reason = by_asin[chosen].get("reason")
