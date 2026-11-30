@@ -19,7 +19,7 @@ from sales_engine.tests.sourcing_fixtures import (
 	variant,
 )
 from sales_engine.tests.test_sourcing_demand import keepa_product
-from sales_engine.tests.test_sourcing_match import CHOSEN, FAMILY, RESULTS, pairs
+from sales_engine.tests.test_sourcing_match import CHOSEN, FAMILY, found, judge, pairs
 from sales_engine.tests.test_sourcing_records import make_user
 
 
@@ -69,11 +69,11 @@ class TestSourcingRun(IntegrationTestCase):
 	def test_a_second_run_continues_without_redoing_work(self):
 		item = product("4101", [variant("41", "Red"), variant("42", "Green")])
 		match_patches = (
-			patch("sales_engine.sourcing.amazon.search_catalog", return_value=RESULTS),
+			patch("sales_engine.sourcing.lens.search", side_effect=lambda url: [found("B0RED", by=url)] if url.endswith("/41.jpg") else [found("B0GRN", by=url)] if url.endswith("/42.jpg") else []),
 			patch("sales_engine.sourcing.amazon.family", return_value=FAMILY),
 			patch("sales_engine.sourcing.amazon.buy_box", return_value={"B0RED": 693.0, "B0GRN": 649.0}),
 			patch("sales_engine.sourcing.amazon.already_sold", return_value=False),
-			patch("sales_engine.sourcing.claude.ask", side_effect=[CHOSEN, pairs(("41", "B0RED"), ("42", "B0GRN"))]),
+			patch("sales_engine.sourcing.claude.ask", side_effect=[CHOSEN, pairs(("41", "B0RED")), judge("B0GRN"), pairs(("42", "B0GRN"))]),
 		)
 		with patched_api(FakeBuyerApi([item])), match_patches[0], match_patches[1], match_patches[2], match_patches[3], match_patches[4]:
 			with patch("sales_engine.sourcing.demand.get_products", side_effect=RuntimeError("Keepa down")):
