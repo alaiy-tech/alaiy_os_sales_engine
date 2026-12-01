@@ -151,13 +151,13 @@ class TestProposalQueue(IntegrationTestCase):
 		self.assertIn(other_rejected, recent)
 		self.assertFalse(recent[failed_pause]["can_reapprove"])
 
-	def test_operations_gets_no_net_margin_anywhere(self):
+	def test_a_retailer_gets_no_nlc_sv_or_svc_anywhere(self):
 		listed = self.make("list_product", OFFER)
 		checks = frappe.parse_json(frappe.db.get_value(PROPOSAL, listed, "checks_at_creation"))
-		checks.append({"check": "Net margin", "result": "pass", "reason": "net margin gate passes", "net_margin": 12.5})
+		checks.append({"check": "Cost", "result": "pass", "reason": "priced", "nlc": 407.8})
 		frappe.db.set_value(PROPOSAL, listed, "checks_at_creation", frappe.as_json(checks))
 		applied = self.make("pause", status="Applied")
-		result = {"function": "f", "args": {"net_margin_pct": 3}, "returned": {"rows": [{"net_margin": 1, "ok": 1}]}}
+		result = {"function": "f", "args": {"svc": 577.34}, "returned": {"rows": [{"sv": 507.34, "ok": 1}]}}
 		frappe.db.set_value(PROPOSAL, applied, "result", frappe.as_json(result))
 		show_fields("variant_money")
 
@@ -166,10 +166,11 @@ class TestProposalQueue(IntegrationTestCase):
 		self.assertIn(listed, [c["name"] for c in seen["changes"]])
 		self.assertIn(applied, [r["name"] for r in seen["recent"]])
 		self.assertTrue(seen["cards"])
-		self.assertFalse([k for k in keys(seen) if "net_margin" in k])
+		self.assertFalse({"nlc", "sv", "svc"} & set(keys(seen)))
+		self.assertTrue({"sva", "asp", "buy_box_gap"} <= set(keys(seen["cards"])))
 
 		frappe.set_user(self.admin)
-		self.assertIn("net_margin_pct", keys(queue.recent()))
+		self.assertTrue({"nlc", "sv", "svc"} <= set(keys({"recent": queue.recent(), "cards": page.cards()})))
 
 	def test_words_for_each_kind(self):
 		self.listing(self.sku, asin="B0RED", price=609, quantity=30)

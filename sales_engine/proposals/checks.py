@@ -32,6 +32,10 @@ def sourced_row(sku):
 
 
 def price_checks(row, new_price, gates):
+	if not (row.sva and row.asp):
+		return [check("Priced", False, f"Variant {row.variant_id} is not priced.")], {}
+	if new_price <= 0:
+		return [check("Price", False, "A price must be above ₹0.")], {}
 	price, sva, cap = rupees(new_price), rupees(row.sva), rupees(gates.price_cap)
 	at_sva, under_cap = new_price >= row.sva, new_price < gates.price_cap
 	return [

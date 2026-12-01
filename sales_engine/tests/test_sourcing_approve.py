@@ -211,6 +211,14 @@ class TestSourcingApprove(IntegrationTestCase):
 		rows = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
 		self.assertEqual((rows["21"].asp, frappe.parse_json(rows["21"].offer)["price"]), (519.2, 519.2))
 
+	def test_an_unpriced_variant_is_refused(self):
+		for field in ("sva", "asp"):
+			frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, field, 0)
+			self.assertRaisesRegex(frappe.ValidationError, "^Variant 22 is not priced.$", self.approve)
+			self.assertRaisesRegex(frappe.ValidationError, "^Variant 22 is not priced.$", self.approve, prices={"22": 600})
+			frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, {"sva": 519.2, "asp": 649})
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Shown")
+
 	def test_a_variant_without_an_item_is_refused(self):
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, "item", None)
 		self.assertRaisesRegex(frappe.ValidationError, "Variant 22 has no Item", self.approve)
@@ -232,7 +240,8 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.assertRaises(frappe.PermissionError, self.approve)
 
 	def test_a_changed_price_must_be_positive_and_on_a_passing_variant(self):
-		self.assertRaises(frappe.ValidationError, self.approve, prices={"21": 0})
+		for price_ in (0, -5):
+			self.assertRaisesRegex(frappe.ValidationError, "^A price must be above ₹0.$", self.approve, prices={"21": price_})
 		self.assertRaises(frappe.ValidationError, self.approve, keep=["21"], prices={"99": 600})
 
 	def test_a_changed_price_at_the_cap_is_refused(self):

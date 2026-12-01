@@ -82,6 +82,8 @@ def kept_offer(candidate, row, gates, stock):
 		frappe.throw(f"NayaGlobal gives no stock for variant {row.variant_id}; approve again once it does.")
 	if not row.item:
 		frappe.throw(f"Variant {row.variant_id} has no Item; it was priced before Items were made at pricing.")
+	if not (row.sva and row.asp):
+		frappe.throw(f"Variant {row.variant_id} is not priced.")
 	row.stock = stock or 0
 	row.stock_read_at = now_datetime()
 	row.kept = 1

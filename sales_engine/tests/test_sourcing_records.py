@@ -66,6 +66,26 @@ class TestSourcingRecords(IntegrationTestCase):
 			required(gates, "min_stock", "max_moq")
 		self.assertEqual(str(caught.exception), "not set: max_moq")
 
+	def test_operations_cannot_read_nlc_sv_or_svc(self):
+		from frappe import client
+
+		customer = frappe.db.get_value("Customer", {}, "name")
+		name = frappe.get_doc({
+			"doctype": "Sourcing Candidate",
+			"customer": customer,
+			"offer_id": "_T-OFFER-1",
+			"status": "Priced",
+			"variants": [{"variant_id": "_T-V1", "nlc": 407.8, "sv": 507.34, "svc": 577.34, "sva": 721.68, "asp": 902}],
+		}).insert(ignore_permissions=True).name
+
+		frappe.set_user(self.users["Operations"])
+		row = client.get("Sourcing Candidate", name)["variants"][0]
+		self.assertEqual((row["sva"], row["asp"]), (721.68, 902))
+		self.assertFalse(row.get("nlc") or row.get("sv") or row.get("svc"))
+
+		frappe.set_user(self.users["Admin"])
+		self.assertEqual(client.get("Sourcing Candidate", name)["variants"][0]["nlc"], 407.8)
+
 	def test_empty_gate_numbers_survive_a_save(self):
 		gates = frappe.get_single(GATES)
 		gates.min_stock = 20

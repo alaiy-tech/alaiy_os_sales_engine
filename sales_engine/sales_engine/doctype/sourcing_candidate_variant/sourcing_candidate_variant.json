@@ -162,19 +162,22 @@
    "fieldname": "nlc",
    "fieldtype": "Currency",
    "label": "NLC (net landed cost)",
-   "options": "INR"
+   "options": "INR",
+   "permlevel": 1
   },
   {
    "fieldname": "sv",
    "fieldtype": "Currency",
    "label": "SV (shopper value)",
-   "options": "INR"
+   "options": "INR",
+   "permlevel": 1
   },
   {
    "fieldname": "svc",
    "fieldtype": "Currency",
    "label": "SVC (retailer margin added)",
-   "options": "INR"
+   "options": "INR",
+   "permlevel": 1
   },
   {
    "fieldname": "sva",

@@ -62,6 +62,13 @@ class TestProposalChecks(IntegrationTestCase):
 		results, _ = checks.price_checks(self.red, 1000, self.gates())
 		self.assertEqual(self.by_name(results)["Price cap"], {"check": "Price cap", "result": "fail", "reason": "₹1,000 is above the ₹1,000 cap"})
 
+	def test_an_unpriced_row_or_a_price_of_zero_fails(self):
+		self.assertEqual(checks.price_checks(self.red, 0, self.gates()), ([{"check": "Price", "result": "fail", "reason": "A price must be above ₹0."}], {}))
+		self.red.sva = 0
+		self.assertEqual(checks.price_checks(self.red, 649, self.gates()), ([{"check": "Priced", "result": "fail", "reason": "Variant 21 is not priced."}], {}))
+		proposal = create.create("list_product", CUSTOMER, "sourcing", {"sku": self.sourced, "price": 0}, "sourced", status="Approved", sku=self.sourced)
+		self.assertEqual(frappe.parse_json(proposal.checks_at_creation)[0]["reason"], "A price must be above ₹0.")
+
 	def test_the_buy_box_is_not_a_check(self):
 		results, _ = checks.price_checks(self.red, 950, self.gates())
 		self.assertEqual([c["check"] for c in results], ["Retailer's price", "Price cap"])

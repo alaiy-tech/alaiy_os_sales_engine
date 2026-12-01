@@ -71,6 +71,16 @@ class TestSourcingPage(IntegrationTestCase):
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": candidate.name}, "buy_box_gap", 0)
 		self.assertIsNone(page.cards()[0]["variants"][0]["buy_box_message"])
 
+	def test_operations_never_get_nlc_sv_or_svc(self):
+		shown("3007", 1)
+		show_fields("variant_money")
+		frappe.set_user(make_user("Operations"))
+		row = page.cards()[0]["variants"][0]
+		self.assertFalse({"nlc", "sv", "svc"} & set(row))
+		self.assertEqual((row["sva"], row["asp"], row["buy_box_gap"]), (721.68, 902, 209))
+		frappe.set_user(make_user("Admin"))
+		self.assertEqual(page.cards()[0]["variants"][0]["nlc"], 407.8)
+
 	def test_cards_are_in_rank_order(self):
 		shown("3003", 2)
 		shown("3004", 1)

@@ -101,7 +101,8 @@ function variantTable(card) {
 	if ("stock" in v0) cols.push("Stock");
 	if ("asin" in v0) cols.push("Amazon variant", "Buy Box", "Offers");
 	if ("monthly_sold" in v0) cols.push("Sold / month", "BSR", "Rating", "Lane");
-	if ("asp" in v0) cols.push("ASP", "SVA (your price)", "SVC", "SV", "NLC");
+	if ("asp" in v0) cols.push("ASP", "SVA (your price)");
+	if ("nlc" in v0) cols.push("SVC", "SV", "NLC");
 	cols.forEach((c) => head.appendChild(el("th", null, c)));
 	t.appendChild(head);
 	for (const v of card.variants) {
@@ -135,8 +136,9 @@ function variantTable(card) {
 			const p = el("td"); const input = el("input"); input.type = "number"; input.value = v.asp; input.className = "price"; input.dataset.launch = v.asp; p.appendChild(input);
 			if (v.buy_box_message) p.appendChild(el("div", "facts", v.buy_box_message));
 			tr.appendChild(p);
-			[v.sva, v.svc, v.sv, v.nlc].forEach((x) => tr.appendChild(el("td", null, money(x))));
+			tr.appendChild(el("td", null, money(v.sva)));
 		}
+		if ("nlc" in v) [v.svc, v.sv, v.nlc].forEach((x) => tr.appendChild(el("td", null, money(x))));
 		t.appendChild(tr);
 	}
 	return t;

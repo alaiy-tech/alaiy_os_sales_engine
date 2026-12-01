@@ -108,7 +108,7 @@ class TestProposalSourcing(IntegrationTestCase):
 	def test_add_variants_gives_a_passing_variant_without_an_item_its_item(self):
 		self.usd_prices(1.00, 1.00)
 		item = next(row.item for row in self.candidate.variants if row.variant_id == "22")
-		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, {"item": None, "passed": 0})
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, "item", None)
 		proposal = self.add_variants(["22"])
 		apply.run(proposal.name)
 		row = next(row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants if row.variant_id == "22")
@@ -133,6 +133,16 @@ class TestProposalSourcing(IntegrationTestCase):
 		apply.run(name)
 		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "status"), "Failed")
 		self.assertIn("new-listing variant", frappe.db.get_value(PROPOSAL, name, "error"))
+
+	def test_a_variant_that_never_passed_is_not_added(self):
+		self.usd_prices(1.00, 1.00)
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, {"item": None, "passed": 0})
+		self.assertRaisesRegex(frappe.ValidationError, "Name passing variants of .*: 21$", sources.propose_variants, self.candidate.name, ["22"])
+		name = create.create("add_variants", CUSTOMER, "rules", {"variant_ids": ["22"]}, "test", status="Approved", decided_by="Administrator", sourcing_candidate=self.candidate.name).name
+		apply.run(name)
+		self.assertEqual(frappe.db.get_value(PROPOSAL, name, "status"), "Failed")
+		self.assertIn("Variant 22 has not passed the sourcing checks; it cannot be added.", frappe.db.get_value(PROPOSAL, name, "error"))
+		self.assertFalse(frappe.db.get_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, "item"))
 
 	def test_propose_variants_refuses_an_unknown_variant(self):
 		self.assertRaises(frappe.ValidationError, sources.propose_variants, self.candidate.name, ["99"])

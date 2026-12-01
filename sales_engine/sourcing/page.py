@@ -11,22 +11,23 @@ from sales_engine.sourcing.product import variant_values
 ROLES = ["Operations", "Retailer", "Admin", "System Manager"]
 STAFF = {"Operations", "Admin", "System Manager"}
 SEES_NET = {"Admin", "System Manager"}
+COST_FIELDS = ("nlc", "sv", "svc")
 
 
 def sees_net():
 	return bool(SEES_NET & set(frappe.get_roles()))
 
 
-def without_net(value):
+def without_cost(value):
 	if isinstance(value, dict):
-		return {key: without_net(v) for key, v in value.items() if not key.startswith("net_")}
+		return {key: without_cost(v) for key, v in value.items() if key not in COST_FIELDS}
 	if isinstance(value, list):
-		return [without_net(v) for v in value]
+		return [without_cost(v) for v in value]
 	return value
 
 
 def for_user(value):
-	return value if sees_net() else without_net(value)
+	return value if sees_net() else without_cost(value)
 
 
 def amazon_url(asin):

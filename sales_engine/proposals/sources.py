@@ -37,9 +37,9 @@ def propose_variants(candidate, variant_ids):
 	for variant_id in variant_ids:
 		if variant_id in rows and gap(candidate, rows[variant_id]):
 			frappe.throw(f"{variant_id} is a new-listing variant; it is drafted with the card's new listing, not added one by one")
-	unlisted = {row.variant_id for row in candidate.variants if not row.kept}
+	unlisted = {row.variant_id for row in candidate.variants if row.passed and not row.kept}
 	if not variant_ids or any(variant_id not in unlisted for variant_id in variant_ids):
-		frappe.throw(f"Name variants of {candidate.name} that are not kept yet: {', '.join(sorted(unlisted)) or 'none'}")
+		frappe.throw(f"Name passing variants of {candidate.name} that are not kept yet: {', '.join(sorted(unlisted)) or 'none'}")
 	return create.create(
 		"add_variants",
 		candidate.customer,
