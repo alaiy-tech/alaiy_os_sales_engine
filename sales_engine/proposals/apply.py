@@ -58,8 +58,8 @@ def add_variants(proposal, variant_ids):
 	for variant_id in variant_ids:
 		if variant_id in rows and gap(candidate, rows[variant_id]):
 			frappe.throw(f"{variant_id} is a new-listing variant; it is drafted with the card's new listing, not added one by one")
-	gates, rates = price.price_gates()
-	required(gates, "stock_buffer", "max_listed_qty", "fulfillment_channel")
+	gates = frappe.get_single("Sourcing Gates")
+	required(gates, "price_cap", "stock_buffer", "max_listed_qty", "fulfillment_channel")
 	rows = {row.variant_id: row for row in candidate.variants}
 	outcome = {variant_id: {"result": "skipped", "reason": "already kept or listed"} for variant_id in variant_ids if listed(rows[variant_id])}
 	to_price = [variant_id for variant_id in variant_ids if variant_id not in outcome]
@@ -67,9 +67,11 @@ def add_variants(proposal, variant_ids):
 	stock = {variant["id"]: variant.get("stock") for variant in catalogue_api.detail(candidate.offer_id)["variants"]}
 	offers = {}
 	for variant_id in to_price:
-		result, reason = price.price_variant(candidate, rows[variant_id], gates, rates.get(candidate.category))
+		result, reason = price.price_variant(candidate, rows[variant_id], gates)
 		outcome[variant_id] = {"result": result, "reason": reason}
 		if result == "pass":
+			if not rows[variant_id].item:
+				price.make_item(candidate, rows[variant_id])
 			offers[variant_id] = approve.kept_offer(candidate, rows[variant_id], gates, stock.get(variant_id))
 	candidate.save(ignore_permissions=True)
 	for variant_id, offer in offers.items():

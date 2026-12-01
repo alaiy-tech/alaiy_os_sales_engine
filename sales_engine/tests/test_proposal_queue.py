@@ -5,8 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import apply, create, queue
 from sales_engine.sourcing import page
-from sales_engine.sourcing.product import make_item
-from sales_engine.tests.sourcing_fixtures import CATEGORY, CUSTOMER, STORE, no_commit, set_single, set_up_store
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
 from sales_engine.tests.test_proposal_apply import OFFER
 from sales_engine.tests.test_proposal_checks import PROPOSAL
 from sales_engine.tests.test_sourcing_approve import shown
@@ -36,9 +35,9 @@ class TestProposalQueue(IntegrationTestCase):
 		set_single("Sourcing Gates", {"ng_order_operations_limit": 1000})
 		self.candidate = shown()
 		red, green = self.candidate.variants
-		self.sku = make_item(self.candidate, red)
+		self.sku = red.item
 		frappe.db.set_value("Sourcing Candidate Variant", red.name, {"item": self.sku, "kept": 1})
-		self.unlisted = make_item(self.candidate, green)
+		self.unlisted = green.item
 		if not frappe.db.exists("Customer", OTHER_CUSTOMER):
 			frappe.get_doc({"doctype": "Customer", "customer_name": OTHER_CUSTOMER, "customer_type": "Company"}).insert(ignore_permissions=True)
 		if not frappe.db.exists("User", OTHER_RETAILER):
@@ -50,8 +49,6 @@ class TestProposalQueue(IntegrationTestCase):
 				frappe.get_doc({"doctype": "User Permission", "user": user, "allow": "Customer", "for_value": customer}).insert(ignore_permissions=True)
 			frappe.clear_cache(user=user)
 		self.patches = [
-			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-			patch("alaiy_os_connector_amazon_sp_api.spapi.pricing.competitive_summary", return_value={}),
 			patch(f"{LISTINGS}.create_listing", side_effect=AssertionError("sent")),
 			patch(f"{LISTINGS}.update_listing", side_effect=AssertionError("sent")),
 			patch(f"{LISTINGS}.create_asin", side_effect=AssertionError("sent")),
@@ -197,15 +194,8 @@ class TestProposalQueue(IntegrationTestCase):
 			self.make("pause", status="Rejected")
 		self.assertEqual(len(queue.recent()), 50)
 
-	def test_cards_only_for_a_retailer_of_the_store_with_hs_code_and_gst_rate(self):
-		gates = frappe.get_single("Sourcing Gates")
-		gates.gst_rates = []
-		gates.append("gst_rates", {"category": CATEGORY, "rate": 18, "hs_code": "9503"})
-		gates.save(ignore_permissions=True)
-		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "category", CATEGORY)
-
+	def test_cards_only_for_a_retailer_of_the_store(self):
 		frappe.set_user(self.retailer)
-		card = next(c for c in page.cards() if c["name"] == self.candidate.name)
-		self.assertEqual((card["hs_code"], card["gst_rate"]), ("9503", 18))
+		self.assertTrue(any(c["name"] == self.candidate.name for c in page.cards()))
 		frappe.set_user(OTHER_RETAILER)
 		self.assertRaises(frappe.PermissionError, page.cards)

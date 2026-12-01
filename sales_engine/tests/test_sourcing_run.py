@@ -22,13 +22,13 @@ from sales_engine.tests.test_sourcing_match import CHOSEN, FAMILY, found, judge,
 from sales_engine.tests.test_sourcing_records import make_user
 
 
-def priced(offer_id, monthly_sold, gross_pct):
+def priced(offer_id, monthly_sold):
 	return frappe.get_doc({
 		"doctype": "Sourcing Candidate",
 		"customer": CUSTOMER,
 		"offer_id": offer_id,
 		"status": "Priced",
-		"variants": [{"variant_id": f"{offer_id}-1", "passed": 1, "monthly_sold": monthly_sold, "gross_margin_pct": gross_pct}],
+		"variants": [{"variant_id": f"{offer_id}-1", "passed": 1, "monthly_sold": monthly_sold}],
 	}).insert(ignore_permissions=True)
 
 
@@ -49,14 +49,14 @@ class TestSourcingRun(IntegrationTestCase):
 
 	def test_rank_shows_only_the_settings_count(self):
 		set_single("Sales Engine Settings", {"shown_per_night": 2})
-		low, top, middle = priced("4001", 100, 20), priced("4002", 300, 30), priced("4003", 200, 25)
+		low, top, middle = priced("4001", 100), priced("4002", 300), priced("4003", 200)
 		rank.run(new_run())
 		states = {doc.offer_id: (doc.status, doc.rank) for doc in (frappe.get_doc("Sourcing Candidate", d.name) for d in (low, top, middle))}
 		self.assertEqual(states, {"4002": ("Shown", 1), "4003": ("Shown", 2), "4001": ("Priced", 0)})
 
 	def test_rank_drafts_a_shown_new_listing_once(self):
 		set_single("Sales Engine Settings", {"shown_per_night": 3})
-		gap, joins, drafted = priced("4701", 300, 30), priced("4702", 200, 30), priced("4703", 100, 30)
+		gap, joins, drafted = priced("4701", 300), priced("4702", 200), priced("4703", 100)
 		frappe.db.set_value("Sourcing Candidate", gap.name, "new_listing", 1)
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": gap.name}, "new_listing", 1)
 		frappe.db.set_value("Sourcing Candidate", drafted.name, {"new_listing": 1, "listing_status": "Drafted"})
@@ -69,7 +69,7 @@ class TestSourcingRun(IntegrationTestCase):
 		self.assertFalse(frappe.db.get_value("Sourcing Candidate", joins.name, "listing_status"))
 
 	def test_rank_clears_a_new_listing_flag_whose_variants_were_dropped(self):
-		stale = priced("4704", 300, 30)
+		stale = priced("4704", 300)
 		stale.append("variants", {"variant_id": "4704-2", "passed": 0, "new_listing": 1})
 		stale.new_listing = 1
 		stale.save(ignore_permissions=True)
@@ -100,7 +100,7 @@ class TestSourcingRun(IntegrationTestCase):
 
 	def test_an_empty_gate_stops_its_step_and_the_run_says_so(self):
 		set_single("Sourcing Gates", {"max_bsr": None})
-		waiting = priced("4201", 300, 30)
+		waiting = priced("4201", 300)
 		with patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.gates.run"), patch("sales_engine.sourcing.match.run"), patch("sales_engine.sourcing.price.run"):
 			done = frappe.get_doc("Sourcing Run", nightly_run.start())
 		self.assertEqual(frappe.parse_json(done.summary)["demand"]["stopped"], "not set: max_bsr")
@@ -151,13 +151,11 @@ class TestSourcingRun(IntegrationTestCase):
 		sendmail.assert_called_once()
 
 	def test_a_step_that_fails_after_a_commit_still_finishes_the_run(self):
-		from sales_engine.tests.sourcing_fixtures import mariadb_commit, set_single
+		from alaiy_os_commerce.tests.utils import pin_exchange_rate
 
-		gates_doc = frappe.get_single("Sourcing Gates")
-		gates_doc.append("gst_rates", {"category": "pet-supplies", "rate": 18})
-		gates_doc.save(ignore_permissions=True)
-		set_single("Sourcing Gates", {"globali_per_unit": 40.30})
-		from sales_engine.tests.sourcing_fixtures import gated
+		from sales_engine.tests.sourcing_fixtures import gated, mariadb_commit
+
+		pin_exchange_rate("USD", "INR", 80)
 
 		good = gated(product("4401", [variant("44", "Red")]))
 		bad = gated(product("4402", [variant("45", "Red")]))
@@ -166,14 +164,22 @@ class TestSourcingRun(IntegrationTestCase):
 			candidate.variants[0].update({"asin": "B0RED", "buy_box": 649})
 			candidate.save(ignore_permissions=True)
 		frappe.db.delete("Sourcing Run")
-		estimates = {"4401": {"unit": {"total": 230.0}, "duty": None}, "4402": {"unit": {"total": None}, "duty": None}}
+		for candidate, amount in ((good, 1.00), (bad, 2.00)):
+			data = frappe.parse_json(candidate.product_data)
+			data["variants"][0]["price"] = {"amount": amount, "currency": "usd"}
+			frappe.db.set_value("Sourcing Candidate", candidate.name, "product_data", frappe.as_json(data))
+
+		def price_values(price_list, cost, currency, weight, run_date=None):
+			if cost == 2.00:
+				raise ZeroDivisionError("a step broke")
+			return {"price": 902, "saved": {"nlc": 407.8, "sv": 507.34, "svc": 577.34, "sva": 721.68, "asp": 902}}
+
 		self.no_commit.stop()
 		try:
 			with (
 				mariadb_commit(),
 				patch("frappe.sendmail") as sendmail,
-				patch("alaiy_os_commerce.catalogue_api.cost_estimate", side_effect=lambda client, product_id, *a: estimates[product_id]),
-				patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
+				patch("alaiy_os_commerce.pricing_engine.price_values", side_effect=price_values),
 				patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.gates.run"), patch("sales_engine.sourcing.match.run"), patch("sales_engine.sourcing.demand.run"),
 			):
 				done = frappe.get_doc("Sourcing Run", nightly_run.start())
@@ -200,8 +206,8 @@ class TestSourcingRun(IntegrationTestCase):
 
 	def test_rank_uses_bsr_when_monthly_sold_is_missing(self):
 		set_single("Sales Engine Settings", {"shown_per_night": 1})
-		fast = priced("4602", 0, 30)
-		slow = priced("4601", 0, 30)
+		fast = priced("4602", 0)
+		slow = priced("4601", 0)
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": slow.name}, {"bsr": 40000, "missing": '["monthly_sold"]'})
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": fast.name}, {"bsr": 900, "missing": '["monthly_sold"]'})
 		rank.run(new_run())

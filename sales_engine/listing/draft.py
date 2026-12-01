@@ -1,4 +1,5 @@
 import frappe
+from alaiy_os_commerce.supplier_item import get_item_images
 from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings, product_types
 from frappe.utils import now_datetime
@@ -6,7 +7,6 @@ from frappe.utils import now_datetime
 from sales_engine.listing import copy, images
 from sales_engine.sourcing import amazon, claude
 from sales_engine.sourcing.common import NotSet, required
-from sales_engine.sourcing.product import make_item, variant_values
 
 NOT_APPLICABLE = [{"value": "not_applicable"}]
 
@@ -25,6 +25,17 @@ def keyword_rows(text, limit=140):
 		else:
 			rows.append(word[:limit])
 	return rows
+
+
+def item_values(item):
+	values = frappe.db.get_value("Item", item, ["item_name", "description", "bullet_points", "supplier_specs"], as_dict=True)
+	return frappe._dict(
+		title=values.item_name,
+		description=values.description,
+		bullet_points=values.bullet_points,
+		specs=frappe.parse_json(values.supplier_specs),
+		images=get_item_images(item),
+	)
 
 
 def queue(candidate):
@@ -68,11 +79,10 @@ def draft(candidate):
 	rows = [row for row in candidate.variants if row.new_listing and (row.kept if candidate.status == "Approved" else row.passed)]
 	if not rows:
 		raise ValueError(f"{candidate.name} has no variants to draft")
-	for row in rows:
-		if not row.item:
-			row.item = make_item(candidate, row)
-			frappe.db.set_value("Sourcing Candidate Variant", row.name, "item", row.item)
-	sources = {row.variant_id: variant_values(candidate, row.variant_id) for row in rows}
+	unmade = [row.variant_id for row in rows if not row.item]
+	if unmade:
+		raise ValueError(f"variant {', '.join(unmade)} has no Item")
+	sources = {row.variant_id: item_values(row.item) for row in rows}
 
 	photos, by_url = [], {}
 	for row in rows:
@@ -174,7 +184,7 @@ def draft(candidate):
 			"title": titles.get(row.variant_id) or "",
 			"brand": settings.listing_brand,
 			"description": reply.get("description") or "",
-			"price": row.launch_price,
+			"price": row.asp,
 			"quantity": row.listed_qty or 0,
 			"fulfillment_channel": gates.fulfillment_channel,
 			"product": row.item,

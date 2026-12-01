@@ -1,21 +1,43 @@
 from unittest.mock import patch
 
 import frappe
+from alaiy_os_commerce import pricing_engine
+from alaiy_os_commerce.patches.v0 import nayaglobal_price_lists
+from alaiy_os_commerce.tests.utils import pin_exchange_rate
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.sourcing import price
-from sales_engine.tests.sourcing_fixtures import gated, new_run, no_commit, product, set_single, set_up_store, variant
-from sales_engine.tests.test_sourcing_records import make_user
+from sales_engine.sourcing.common import NotSet
+from sales_engine.tests.sourcing_fixtures import (
+	CATEGORY,
+	CUSTOMER,
+	SUPPLIER,
+	new_run,
+	no_commit,
+	product,
+	set_up_store,
+	variant,
+)
 
-LANDED = 270.30
+OTHER_RETAILER = "_Test Sourcing Retailer Two"
 
 
-def flat_fee(_price):
-	return 88.0
+def ball(offer_id, amount=1.00, currency="usd", weight=0.08, size=(5, 5, 5)):
+	red = variant(f"{offer_id}1", "Red", weight=weight, size=size)
+	red["price"] = {"amount": amount, "currency": currency}
+	return product(offer_id, [red])
 
 
-def banded_fee(at):
-	return 88.0 if at <= 1000 else 88.0 + 0.125 * at
+def demand_checked(item, customer=CUSTOMER, **row):
+	return frappe.get_doc({
+		"doctype": "Sourcing Candidate",
+		"customer": customer,
+		"offer_id": item["id"],
+		"category": CATEGORY,
+		"status": "Demand checked",
+		"product_data": frappe.as_json(item),
+		"variants": [{"variant_id": v["id"], "options": frappe.as_json(v["options"]), "passed": 1, "asin": "B0RED", **row} for v in item["variants"]],
+	}).insert(ignore_permissions=True)
 
 
 class TestSourcingPrice(IntegrationTestCase):
@@ -24,7 +46,9 @@ class TestSourcingPrice(IntegrationTestCase):
 		self.no_commit = no_commit()
 		self.no_commit.start()
 		set_up_store()
-		self.gates = frappe.get_single("Sourcing Gates")
+		nayaglobal_price_lists.execute()
+		pin_exchange_rate("USD", "CNY", 8)
+		pin_exchange_rate("USD", "INR", 80)
 
 	def tearDown(self):
 		self.no_commit.stop()
@@ -33,237 +57,109 @@ class TestSourcingPrice(IntegrationTestCase):
 		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
-	def test_worked_example_launches_at_609(self):
-		launch, _ = price.launch_price(649, flat_fee, LANDED, 18, self.gates)
-		self.assertEqual(launch, 609)
-		m = price.margins(609, 88, LANDED, 18, self.gates)
-		self.assertEqual((m["gross"], m["gross_pct"]), (157.8, 30.58))
-		self.assertEqual((m["net"], m["net_pct"]), (122.0, 23.64))
-		self.assertEqual(price.up9(price.floor_price(88, LANDED, 18, self.gates)), 529)
-
-	def test_more_expensive_than_amazon_is_refused(self):
-		self.assertEqual(price.launch_price(399, flat_fee, LANDED, 18, self.gates), (None, "more expensive than Amazon"))
-
-	def test_dead_zone_moves_to_999(self):
-		launch, _ = price.launch_price(1158, banded_fee, LANDED, 18, self.gates)
-		self.assertEqual(launch, 999)
-
-	def test_a_failed_fee_estimate_is_not_enough_data(self):
-		self.assertEqual(price.launch_price(649, lambda _p: None, LANDED, 18, self.gates), (None, "not enough data: Amazon fees"))
-
-	def test_duty_is_needed_only_when_buying_fob(self):
-		estimate = {"unit": {"total": 230.0}, "duty": None}
-		self.gates.workstream = "Buy FOB"
-		total, _, missing = price.landed_cost(estimate, self.gates)
-		self.assertEqual((total, missing), (None, "duty"))
-		self.gates.workstream = "Delivered duty paid"
-		total, lines, missing = price.landed_cost(estimate, self.gates)
-		self.assertEqual((total, missing), (245.0, None))
-		self.assertNotIn("duty", lines)
-
-	def test_missing_gst_rate_is_not_enough_data(self):
-		candidate = gated(product("5001", [variant("51", "Red")]))
-		candidate.status = "Demand checked"
-		candidate.variants[0].update({"asin": "B0RED", "buy_box": 649})
-		candidate.save(ignore_permissions=True)
-		with (
-			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
-			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-		):
-			price.run(new_run())
+	def priced(self, item, **row):
+		candidate = demand_checked(item, **row)
+		price.run(new_run())
 		candidate.reload()
-		self.assertIn("not enough data: GST", [row.reason for row in candidate.checks if row.step == "price"])
-		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 1))
-
-	def test_run_prices_a_variant_and_hides_net_from_the_check(self):
-		gates = frappe.get_single("Sourcing Gates")
-		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
-		gates.save(ignore_permissions=True)
-		set_single("Sourcing Gates", {"globali_per_unit": 40.30})
-		candidate = gated(product("5002", [variant("52", "Red")]))
-		candidate.status = "Demand checked"
-		candidate.variants[0].update({"asin": "B0RED", "buy_box": 649})
-		candidate.save(ignore_permissions=True)
-		with (
-			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
-			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-		):
-			price.run(new_run())
-		candidate.reload()
-		row = candidate.variants[0]
-		self.assertEqual(candidate.status, "Priced")
-		self.assertEqual((row.landed_cost, row.launch_price, row.gross_margin_pct), (LANDED, 609, 30.58))
-		margin_reasons = " ".join(r.reason for r in candidate.checks if r.check == "Margin")
-		self.assertNotIn("23.6", margin_reasons)
-
-	def test_a_manual_landed_cost_replaces_the_estimate(self):
-		gates = frappe.get_single("Sourcing Gates")
-		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
-		gates.save(ignore_permissions=True)
-		candidate = gated(product("5002", [variant("52", "Red")]))
-		candidate.status = "Demand checked"
-		candidate.variants[0].update({"asin": "B0RED", "buy_box": 649, "manual_landed_cost": LANDED})
-		candidate.save(ignore_permissions=True)
-		with (
-			patch("alaiy_os_commerce.catalogue_api.cost_estimate") as estimate,
-			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-		):
-			price.run(new_run())
-		estimate.assert_not_called()
-		candidate.reload()
-		row = candidate.variants[0]
-		self.assertEqual((row.landed_cost, row.launch_price, row.gross_margin_pct), (LANDED, 609, 30.58))
-		self.assertEqual(frappe.parse_json(row.cost_lines), {"manual entry": LANDED})
-
-	def test_a_launch_price_that_fails_the_gates_is_refused(self):
-		def stepped_fee(at):
-			return 200.0 if 500 < at < 600 else 40.0
-
-		self.assertEqual(price.launch_price(600, stepped_fee, 280, 18, self.gates), (None, "the margin gates fail at ₹569"))
-
-	def test_a_missing_competitor_price_with_offers_is_not_enough_data(self):
-		gates = frappe.get_single("Sourcing Gates")
-		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
-		gates.save(ignore_permissions=True)
-		candidate = gated(product("5003", [variant("53", "Red")]))
-		candidate.status = "Demand checked"
-		candidate.variants[0].update({"asin": "B0RED", "buy_box": 0, "lowest_new": 0, "offers": 4, "missing": '["buy_box", "lowest_new"]'})
-		candidate.save(ignore_permissions=True)
-		with (
-			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
-			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-		):
-			price.run(new_run())
-		candidate.reload()
-		self.assertIn("not enough data: competitor price", [row.reason for row in candidate.checks if row.step == "price"])
-
-	def test_a_new_listing_variant_is_priced_at_the_floor_with_fees_from_the_similar_item(self):
-		gates = frappe.get_single("Sourcing Gates")
-		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
-		gates.save(ignore_permissions=True)
-		set_single("Sourcing Gates", {"globali_per_unit": 40.30})
-		candidate = gated(product("5004", [variant("54", "Red"), variant("55", "Blue")]))
-		candidate.status = "Demand checked"
-		candidate.new_listing = 1
-		rows = {row.variant_id: row for row in candidate.variants}
-		rows["54"].update({"new_listing": 1, "similar_asin": "B0SIMB", "missing": '["buy_box", "lowest_new"]', "offers": 3})
-		rows["55"].update({"asin": "B0BLUE", "buy_box": 693, "lowest_new": 693, "offers": 3})
-		candidate.save(ignore_permissions=True)
-		with (
-			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
-			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0) as fee,
-		):
-			price.run(new_run())
-		candidate.reload()
-		rows = {row.variant_id: row for row in candidate.variants}
-		self.assertEqual((candidate.status, rows["54"].launch_price), ("Priced", 529))
-		self.assertEqual({call.args[0] for call in fee.call_args_list}, {"B0SIMB", "B0BLUE"})
-
-	def amazon_store(self):
-		from sales_engine.tests.sourcing_fixtures import STORE
-
-		if not frappe.db.exists("Amazon Connection", STORE):
-			frappe.get_doc({"doctype": "Amazon Connection", "name": STORE, "connection_id": STORE, "primary_marketplace": "A21TJRUUN4KGV"}).db_insert()
-		gates = frappe.get_single("Sourcing Gates")
-		gates.append("weight_bands", {"max_kg": 1, "fee": 55})
-		gates.save(ignore_permissions=True)
-		return frappe.get_single("Sourcing Gates")
-
-	def test_the_amazon_fee_comes_from_amazons_fees_api(self):
-		gates = self.amazon_store()
-		quote = {"payload": {"FeesEstimateResult": {"Status": "Success", "FeesEstimate": {"TotalFeesEstimate": {"Amount": 118.0, "CurrencyCode": "INR"}}}}}
-		with patch("sales_engine.sourcing.amazon.SpApiClient") as client:
-			client.return_value.post.return_value = quote
-			self.assertEqual(price.amazon_fee("B0SIMB", 529, 0.3, gates), 173.0)
-		path = client.return_value.post.call_args.args[0]
-		body = client.return_value.post.call_args.kwargs["body"]["FeesEstimateRequest"]
-		self.assertEqual(path, "/products/fees/v0/items/B0SIMB/feesEstimate")
-		self.assertEqual((body["MarketplaceId"], body["PriceToEstimateFees"]["ListingPrice"]), ("A21TJRUUN4KGV", {"Amount": 529, "CurrencyCode": "INR"}))
-
-	def test_an_amazon_fee_error_is_not_enough_data(self):
-		gates = self.amazon_store()
-		refused = {"payload": {"FeesEstimateResult": {"Status": "ClientError", "Error": {"Message": "invalid ASIN"}}}}
-		with patch("sales_engine.sourcing.amazon.SpApiClient") as client:
-			client.return_value.post.return_value = refused
-			self.assertIsNone(price.amazon_fee("B0BAD", 529, 0.3, gates))
-
-	def priced(self, status, rank=0, failed_variant=None, manual=0):
-		gates = frappe.get_single("Sourcing Gates")
-		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
-		gates.save(ignore_permissions=True)
-		set_single("Sourcing Gates", {"globali_per_unit": 40.30})
-		candidate = gated(product("5002", [variant("52", "Red")]))
-		candidate.status = "Demand checked"
-		candidate.variants[0].update({"asin": "B0RED", "buy_box": 649})
-		candidate.save(ignore_permissions=True)
-		with (
-			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
-			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-		):
-			price.run(new_run())
-		candidate.reload()
-		candidate.status = status
-		candidate.rank = rank
-		candidate.variants[0].manual_landed_cost = manual
-		if failed_variant:
-			candidate.variants[0].passed = 0
-			candidate.append("checks", {"step": "price", "check": "Price", "result": "fail", "reason": "more expensive than Amazon", "variant_id": failed_variant})
-			candidate.stopped_step = "price"
-			candidate.stop_reason = "52: more expensive than Amazon"
-		candidate.save(ignore_permissions=True)
 		return candidate
 
-	def test_setting_a_landed_cost_reprices_a_shown_product_and_keeps_its_rank(self):
-		candidate = self.priced("Shown", rank=3)
-		with patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0):
-			price.set_landed_cost(candidate.name, "52", 200)
-		candidate.reload()
-		self.assertEqual((candidate.status, candidate.rank, candidate.variants[0].landed_cost), ("Shown", 3, 200))
-		self.assertEqual(frappe.parse_json(candidate.variants[0].cost_lines), {"manual entry": 200})
+	def reasons(self, candidate):
+		return [c.reason for c in candidate.checks if c.step == "price"]
 
-	def test_a_product_stopped_at_price_can_pass_again(self):
-		candidate = self.priced("Stopped", failed_variant="52")
-		with patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0):
-			price.set_landed_cost(candidate.name, "52", 200)
-		candidate.reload()
-		self.assertEqual((candidate.status, candidate.variants[0].passed, candidate.stopped_step or None), ("Priced", 1, None))
-		self.assertNotIn("fail", [c.result for c in candidate.checks if c.step == "price"])
+	def test_variant_is_priced_by_the_formula(self):
+		candidate = self.priced(ball("8101"))
+		row = candidate.variants[0]
+		self.assertEqual(candidate.status, "Priced")
+		self.assertAlmostEqual(row.nlc, 407.80, 2)
+		self.assertAlmostEqual(row.sv, 507.34, 2)
+		self.assertAlmostEqual(row.svc, 577.34, 2)
+		self.assertAlmostEqual(row.sva, 721.68, 2)
+		self.assertEqual(row.asp, 902)
+		self.assertEqual(self.reasons(candidate), ["ASP ₹902 is under the ₹1,000 cap"])
 
-	def test_a_shown_product_that_now_fails_is_stopped(self):
-		candidate = self.priced("Shown", rank=1)
-		with patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0):
-			price.set_landed_cost(candidate.name, "52", 900)
-		candidate.reload()
-		self.assertEqual((candidate.status, candidate.stopped_step), ("Stopped", "price"))
+	def test_asp_at_the_cap_fails(self):
+		candidate = self.priced(ball("8102", amount=2.00))
+		self.assertEqual(candidate.variants[0].asp, 1242)
+		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 0))
+		self.assertEqual(self.reasons(candidate), ["ASP ₹1,242 is above the ₹1,000 cap"])
+		self.assertFalse(candidate.variants[0].item)
 
-	def test_clearing_goes_back_to_the_estimate(self):
-		candidate = self.priced("Priced", manual=200)
-		with (
-			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}) as estimate,
-			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-		):
-			price.set_landed_cost(candidate.name, "52", "")
-		estimate.assert_called_once()
-		candidate.reload()
-		self.assertEqual((candidate.variants[0].manual_landed_cost, candidate.variants[0].landed_cost), (0, LANDED))
+		just_under = self.priced(ball("8103", amount=1.286088))
+		self.assertEqual((just_under.variants[0].asp, just_under.status), (999, "Priced"))
+		at_the_cap = self.priced(ball("8104", amount=1.286382))
+		self.assertEqual((at_the_cap.variants[0].asp, at_the_cap.status), (1000, "Stopped"))
+		self.assertEqual(self.reasons(at_the_cap), ["ASP ₹1,000 is above the ₹1,000 cap"])
 
-	def test_only_admin_may_set_it(self):
-		candidate = self.priced("Shown", rank=1)
-		frappe.set_user(make_user("Operations"))
-		try:
-			with self.assertRaises(frappe.PermissionError):
-				price.set_landed_cost(candidate.name, "52", 200)
-		finally:
-			frappe.set_user("Administrator")
+	def test_asp_above_the_buy_box_passes_with_the_gap(self):
+		candidate = self.priced(ball("8105"), buy_box=693)
+		row = candidate.variants[0]
+		self.assertEqual((candidate.status, row.buy_box_gap), ("Priced", 209))
+		self.assertEqual(price.buy_box_message(row), "ASP ₹902 is ₹209 above the Buy Box ₹693")
+		self.assertEqual(self.reasons(candidate), ["ASP ₹902 is ₹209 above the Buy Box ₹693"])
 
-	def test_refused_before_pricing_or_after_a_decision(self):
-		for status in ("Matched", "Approved"):
-			candidate = self.priced(status)
-			with self.assertRaisesRegex(frappe.ValidationError, status):
-				price.set_landed_cost(candidate.name, "52", 200)
+		paise = self.priced(ball("8116"), buy_box=692.6)
+		self.assertEqual(price.buy_box_message(paise.variants[0]), "ASP ₹902 is ₹209 above the Buy Box ₹693")
 
-	def test_a_zero_or_negative_amount_is_refused(self):
-		candidate = self.priced("Priced")
-		for amount in (0, -1):
-			with self.assertRaises(frappe.ValidationError):
-				price.set_landed_cost(candidate.name, "52", amount)
+		under = self.priced(ball("8106"), buy_box=949)
+		self.assertEqual((under.status, under.variants[0].buy_box_gap, price.buy_box_message(under.variants[0])), ("Priced", 0, None))
+
+	def test_priced_variant_gets_its_item(self):
+		candidate = self.priced(ball("8107"))
+		row = candidate.variants[0]
+		self.assertTrue(row.item)
+		item = frappe.db.get_value("Item", row.item, ["supplier", "supplier_product_id", "supplier_cost", "supplier_cost_currency", "valuation_rate"], as_dict=True)
+		self.assertEqual((item.supplier, item.supplier_product_id, item.supplier_cost, item.supplier_cost_currency), (SUPPLIER, "81071", 1.0, "USD"))
+		self.assertAlmostEqual(item.valuation_rate, 407.80, 2)
+
+		price.run(new_run())
+		self.assertEqual(frappe.db.count("Item", {"supplier": SUPPLIER, "supplier_product_id": "81071"}), 1)
+
+	def test_a_stopped_or_failed_variant_gets_no_item(self):
+		item = ball("8108")
+		dear = variant("81082", "Blue", weight=0.08, size=(5, 5, 5))
+		dear["price"] = {"amount": 2.00, "currency": "usd"}
+		item["variants"].append(dear)
+		candidate = self.priced(item)
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual(candidate.status, "Priced")
+		self.assertTrue(rows["81081"].item)
+		self.assertEqual((rows["81082"].passed, rows["81082"].item), (0, None))
+
+	def test_second_retailer_reuses_the_item(self):
+		if not frappe.db.exists("Customer", OTHER_RETAILER):
+			frappe.get_doc({"doctype": "Customer", "customer_name": OTHER_RETAILER, "customer_type": "Company"}).insert(ignore_permissions=True)
+		first = self.priced(ball("8109"))
+		second = demand_checked(ball("8109"), customer=OTHER_RETAILER)
+		price.price_candidate(second, frappe.get_single("Sourcing Gates"))
+		second.save(ignore_permissions=True)
+		self.assertEqual(second.status, "Priced")
+		self.assertEqual(second.variants[0].item, first.variants[0].item)
+		self.assertEqual(frappe.db.count("Item", {"supplier": SUPPLIER, "supplier_product_id": "81091"}), 1)
+
+	def test_price_not_in_usd_is_not_enough_data(self):
+		for offer_id, item in (("8110", ball("8110", currency="cny")), ("8111", ball("8111", amount=None))):
+			candidate = self.priced(item)
+			self.assertEqual((candidate.status, candidate.retry, candidate.stopped_step), ("Stopped", 1, "price"), offer_id)
+			self.assertEqual(self.reasons(candidate), ["not enough data: price"])
+			self.assertFalse(candidate.variants[0].nlc)
+
+	def test_size_only_prices_by_volume(self):
+		candidate = self.priced(ball("8112", weight=None, size=(30, 20, 10)))
+		self.assertAlmostEqual(candidate.variants[0].nlc, 2309.56, 2)
+		self.assertEqual((candidate.status, candidate.variants[0].asp), ("Stopped", 4599))
+
+		bulky = self.priced(ball("8113", weight=0.05, size=(10, 10, 10)))
+		# y = 10 x 10 x 10 / 5000 = 0.2 kg: 21.87 x 8 + 1698 x 0.2 + 97
+		self.assertAlmostEqual(bulky.variants[0].nlc, 611.56, 2)
+
+		neither = self.priced(ball("8114", weight=None, size=None))
+		self.assertEqual((neither.status, neither.retry), ("Stopped", 1))
+		self.assertEqual(self.reasons(neither), ["not enough data: weight or size"])
+
+	def test_no_exchange_rate_stops_the_step(self):
+		candidate = demand_checked(ball("8115"))
+		for pair in (("USD", "CNY"), ("CNY", "USD")):
+			frappe.db.delete("Currency Exchange", {"from_currency": pair[0], "to_currency": pair[1]})
+		with patch.object(pricing_engine, "get_exchange_rate", return_value=0):
+			self.assertRaisesRegex(NotSet, "^not set: USD to CNY rate$", price.run, new_run())
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", candidate.name, "status"), "Demand checked")

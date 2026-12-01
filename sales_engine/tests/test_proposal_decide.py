@@ -4,7 +4,6 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import create, decide
-from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, no_commit, set_single, set_up_store
 from sales_engine.tests.test_proposal_checks import PROPOSAL
 from sales_engine.tests.test_sourcing_approve import shown
@@ -20,11 +19,9 @@ class TestProposalDecide(IntegrationTestCase):
 		set_single("Sourcing Gates", {"ng_order_operations_limit": 1000})
 		candidate = shown()
 		red = candidate.variants[0]
-		self.sku = make_item(candidate, red)
+		self.sku = red.item
 		frappe.db.set_value("Sourcing Candidate Variant", red.name, {"item": self.sku, "kept": 1})
 		self.patches = [
-			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-			patch("alaiy_os_connector_amazon_sp_api.spapi.pricing.competitive_summary", return_value={}),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_listing", side_effect=AssertionError("sent")),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.update_listing", side_effect=AssertionError("sent")),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_asin", side_effect=AssertionError("sent")),
@@ -109,7 +106,7 @@ class TestProposalDecide(IntegrationTestCase):
 		pause = self.make()
 		self.assertRaisesRegex(frappe.ValidationError, "no price", decide.decide, pause.name, "approve", None, 500)
 		change = self.make("price_change", {"price": 659})
-		self.assertRaisesRegex(frappe.ValidationError, "gross margin", decide.decide, change.name, "approve", None, 449)
+		self.assertRaisesRegex(frappe.ValidationError, "below the retailer's price", decide.decide, change.name, "approve", None, 449)
 		doc = frappe.get_doc(PROPOSAL, change.name)
 		self.assertEqual(doc.status, "Open")
 		self.assertEqual(frappe.parse_json(doc.payload)["price"], 659)

@@ -47,19 +47,8 @@ GATES = {
 	"max_bsr": 50000,
 	"proven_monthly_sold": 200,
 	"underserved_max_offers": 5,
-	"workstream": "Delivered duty paid",
-	"shipping_mode": "CIF (Air)",
 	"amazon_shipping": "Easy Ship",
-	"gross_gate_pct": 20,
-	"net_gate_pct": 10,
-	"returns_pct": 5,
-	"ads_pct": 0,
-	"fee_gst_pct": 0,
-	"undercut_pct": 5,
-	"overhead_per_unit": 10,
-	"globali_per_unit": 15,
-	"last_mile_per_unit": 0,
-	"price_cap": 999,
+	"price_cap": 1000,
 	"stock_buffer": 5,
 	"max_listed_qty": 30,
 	"fulfillment_channel": "DEFAULT",
@@ -84,7 +73,7 @@ def set_up_store():
 		frappe.get_doc({"doctype": "Retailer Channel", "customer": CUSTOMER, "marketplace": "Amazon", "connection": STORE}).insert(ignore_permissions=True)
 	set_single("Sales Engine Settings", SETTINGS)
 	catalogue = frappe.get_doc(CATALOGUE_API)
-	catalogue.update({"supplier": SUPPLIER, "base_url": "https://ng.example.test", "destination_country": "IN", "api_key": "ng_live_test"})
+	catalogue.update({"supplier": SUPPLIER, "base_url": "https://ng.example.test", "destination_country": "IN", "api_key": "ng_live_test", "shipping_mode": "CIF (Air)"})
 	catalogue.save(ignore_permissions=True)
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "sk-ant-test", "anthropic_api_key")
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "serp-test", "serpapi_api_key")

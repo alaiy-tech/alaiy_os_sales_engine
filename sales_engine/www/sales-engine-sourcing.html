@@ -101,8 +101,7 @@ function variantTable(card) {
 	if ("stock" in v0) cols.push("Stock");
 	if ("asin" in v0) cols.push("Amazon variant", "Buy Box", "Offers");
 	if ("monthly_sold" in v0) cols.push("Sold / month", "BSR", "Rating", "Lane");
-	if ("launch_price" in v0) cols.push("Launch price", "Landed", "Fees", "Gross margin", "Net gate");
-	if ("net_margin" in v0) cols.push("Net margin");
+	if ("asp" in v0) cols.push("ASP", "SVA (your price)", "SVC", "SV", "NLC");
 	cols.forEach((c) => head.appendChild(el("th", null, c)));
 	t.appendChild(head);
 	for (const v of card.variants) {
@@ -132,14 +131,12 @@ function variantTable(card) {
 			tr.appendChild(el("td", null, v.rating == null ? "—" : v.rating + " (" + num(v.reviews) + ")"));
 			tr.appendChild(el("td", null, v.lane || "—"));
 		}
-		if ("launch_price" in v) {
-			const p = el("td"); const input = el("input"); input.type = "number"; input.value = v.launch_price; input.className = "price"; input.dataset.launch = v.launch_price; p.appendChild(input); tr.appendChild(p);
-			tr.appendChild(el("td", null, money(v.landed_cost)));
-			tr.appendChild(el("td", null, money(v.amazon_fees)));
-			tr.appendChild(el("td", null, money(v.gross_margin) + " (" + v.gross_margin_pct + "%)"));
-			tr.appendChild(el("td", v.passes_net_gate, v.passes_net_gate));
+		if ("asp" in v) {
+			const p = el("td"); const input = el("input"); input.type = "number"; input.value = v.asp; input.className = "price"; input.dataset.launch = v.asp; p.appendChild(input);
+			if (v.buy_box_message) p.appendChild(el("div", "facts", v.buy_box_message));
+			tr.appendChild(p);
+			[v.sva, v.svc, v.sv, v.nlc].forEach((x) => tr.appendChild(el("td", null, money(x))));
 		}
-		if ("net_margin" in v) tr.appendChild(el("td", null, money(v.net_margin) + " (" + v.net_margin_pct + "%)"));
 		t.appendChild(tr);
 	}
 	return t;
@@ -171,8 +168,7 @@ function render(card) {
 	if (card.ng_images) { const imgs = el("div", "imgs row"); card.ng_images.slice(0, 5).forEach((src) => { const i = el("img"); i.src = src; imgs.appendChild(i); }); top.appendChild(imgs); }
 	const facts = el("div", "facts");
 	facts.appendChild(el("div", null, "NayaGlobal product " + card.offer_id));
-	facts.appendChild(el("div", null, "HS code " + (card.hs_code || "not set") + " · GST " + (card.gst_rate == null ? "not set" : card.gst_rate + "%")));
-	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing: Google Lens found no Amazon.in listing of the same item for the variants marked New listing. Their demand and Amazon fees are judged on the closest similar item. The listing agent drafts them as one listing before you decide; approving publishes the ones you keep."));
+	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing: Google Lens found no Amazon.in listing of the same item for the variants marked New listing. Their demand is judged on the closest similar item. The listing agent drafts them as one listing before you decide; approving publishes the ones you keep."));
 	if ("ng_monthly_sales" in card) facts.appendChild(el("div", null, "Sold a month at NayaGlobal: " + num(card.ng_monthly_sales)));
 	if (card.ng_supplier_scores) facts.appendChild(el("div", null, "Supplier rating: " + (card.ng_supplier_scores.rating ?? "—")));
 	top.appendChild(facts);

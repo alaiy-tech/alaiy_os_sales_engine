@@ -66,26 +66,6 @@ class TestSourcingRecords(IntegrationTestCase):
 			required(gates, "min_stock", "max_moq")
 		self.assertEqual(str(caught.exception), "not set: max_moq")
 
-	def test_operations_cannot_read_net_margin(self):
-		from frappe import client
-
-		customer = frappe.db.get_value("Customer", {}, "name")
-		name = frappe.get_doc({
-			"doctype": "Sourcing Candidate",
-			"customer": customer,
-			"offer_id": "_T-OFFER-1",
-			"status": "Priced",
-			"variants": [{"variant_id": "_T-V1", "gross_margin": 90, "net_margin": 40}],
-		}).insert(ignore_permissions=True).name
-
-		frappe.set_user(self.users["Operations"])
-		row = client.get("Sourcing Candidate", name)["variants"][0]
-		self.assertEqual(row["gross_margin"], 90)
-		self.assertFalse(row.get("net_margin"))
-
-		frappe.set_user(self.users["Admin"])
-		self.assertEqual(client.get("Sourcing Candidate", name)["variants"][0]["net_margin"], 40)
-
 	def test_empty_gate_numbers_survive_a_save(self):
 		gates = frappe.get_single(GATES)
 		gates.min_stock = 20

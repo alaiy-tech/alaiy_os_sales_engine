@@ -4,8 +4,7 @@ import frappe
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 from frappe.tests import IntegrationTestCase
 
-from sales_engine.sourcing import approve
-from sales_engine.sourcing.product import make_item
+from sales_engine.sourcing import approve, price
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, SUPPLIER, gated, no_commit, product, set_single, set_up_store, variant
 from sales_engine.tests.test_sourcing_records import make_user
 
@@ -21,7 +20,8 @@ def shown():
 	candidate = gated(BALL)
 	candidate.status = "Shown"
 	for row, asin in zip(candidate.variants, ("B0RED", "B0GRN")):
-		row.update({"passed": 1, "asin": asin, "product_type": "PET_TOY", "buy_box": 693, "launch_price": 649, "landed_cost": 270.3, "gst_rate": 18})
+		row.update({"passed": 1, "asin": asin, "product_type": "PET_TOY", "buy_box": 693, "nlc": 270.3, "sva": 519.2, "asp": 649})
+		price.make_item(candidate, row)
 	candidate.save(ignore_permissions=True)
 	return candidate
 
@@ -35,8 +35,6 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.candidate = shown()
 		self.patches = [
 			patch("alaiy_os_commerce.catalogue_api.detail", return_value=DETAIL),
-			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-			patch("alaiy_os_connector_amazon_sp_api.spapi.pricing.competitive_summary", return_value={}),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_listing", side_effect=AssertionError("published")),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.update_listing", side_effect=AssertionError("published")),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_asin", side_effect=AssertionError("published")),
@@ -63,8 +61,12 @@ class TestSourcingApprove(IntegrationTestCase):
 		args.update(overrides)
 		return approve.approve(**args)
 
-	def test_approval_makes_items_and_saves_the_offer(self):
+	def test_approval_offers_the_items_made_at_pricing(self):
+		items = {row.variant_id: row.item for row in self.candidate.variants}
+		items_before = frappe.db.count("Item")
 		result = self.approve()
+		self.assertEqual(frappe.db.count("Item"), items_before)
+		self.assertEqual(result["items"], [items["21"], items["22"]])
 		self.assertEqual(len(result["items"]), 2)
 		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
 		self.assertEqual(candidate.status, "Approved")
@@ -102,7 +104,6 @@ class TestSourcingApprove(IntegrationTestCase):
 		candidate.update({"new_listing": 1, "listing_status": "Drafted"})
 		for row in candidate.variants:
 			row.new_listing = 1
-			row.item = make_item(candidate, row)
 			listings.draft_listing(row.item, title=f"Ball {row.variant_id}", price=649, quantity=0, product=row.item, images=[{"url": "/files/m.png", "is_main": 1}], connection=STORE, ignore_permissions=True)
 		candidate.save(ignore_permissions=True)
 		return {row.variant_id: row.item for row in candidate.variants}
@@ -130,7 +131,7 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Amazon Product Listing", skus["21"], ["price", "quantity"]), (649, 30))
 		self.assertFalse(frappe.db.exists("Amazon Product Listing", skus["22"]))
 		rows = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
-		self.assertEqual((rows["21"].item, rows["22"].item, rows["21"].offer), (skus["21"], None, None))
+		self.assertEqual((rows["21"].item, rows["22"].item, rows["21"].offer), (skus["21"], skus["22"], None))
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Approved")
 		self.assertFalse(frappe.db.exists(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}))
 
@@ -169,11 +170,12 @@ class TestSourcingApprove(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "Variant 22 has no listing draft"):
 			self.approve()
 
-	def test_rejecting_a_new_listing_deletes_its_drafts(self):
+	def test_rejecting_a_new_listing_deletes_its_drafts_and_keeps_its_items(self):
 		skus = self.drafted_gap()
 		approve.reject(self.candidate.name, "Not for this store")
 		self.assertFalse(any(frappe.db.exists("Amazon Product Listing", sku) for sku in skus.values()))
-		self.assertFalse(any(row.item for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants))
+		self.assertEqual({row.variant_id: row.item for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}, skus)
+		self.assertTrue(all(frappe.db.exists("Item", sku) for sku in skus.values()))
 
 	def test_draft_again_queues_the_draft(self):
 		self.assertRaisesRegex(frappe.ValidationError, "no draft", approve.draft_again, self.candidate.name)
@@ -202,11 +204,16 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.assertRaises(frappe.ValidationError, self.approve, no_approval_needed=0)
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Shown")
 
-	def test_a_changed_price_that_fails_a_gate_is_refused(self):
-		items_before = frappe.db.count("Item")
-		self.assertRaises(frappe.ValidationError, self.approve, prices={"21": 399})
-		self.assertEqual(frappe.db.count("Item"), items_before)
+	def test_price_change_below_sva_is_refused(self):
+		self.assertRaisesRegex(frappe.ValidationError, "^₹399 is below the retailer's price ₹519.20$", self.approve, prices={"21": 399})
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Shown")
+		self.approve(prices={"21": 519.2})
+		rows = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
+		self.assertEqual((rows["21"].asp, frappe.parse_json(rows["21"].offer)["price"]), (519.2, 519.2))
+
+	def test_a_variant_without_an_item_is_refused(self):
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, "item", None)
+		self.assertRaisesRegex(frappe.ValidationError, "Variant 22 has no Item", self.approve)
 
 	def test_approving_twice_is_refused(self):
 		self.approve()
@@ -228,17 +235,12 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.assertRaises(frappe.ValidationError, self.approve, prices={"21": 0})
 		self.assertRaises(frappe.ValidationError, self.approve, keep=["21"], prices={"99": 600})
 
-	def test_a_changed_price_above_the_cap_is_refused(self):
-		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "21"}, "buy_box", 2000)
-		self.assertRaises(frappe.ValidationError, self.approve, prices={"21": 1500})
+	def test_a_changed_price_at_the_cap_is_refused(self):
+		self.assertRaisesRegex(frappe.ValidationError, "^₹1,000 is above the ₹1,000 cap$", self.approve, prices={"21": 1000})
 
-	def test_a_changed_price_in_the_fee_band_dead_zone_is_refused(self):
-		from sales_engine.tests.sourcing_fixtures import set_single
-
-		set_single("Sourcing Gates", {"price_cap": 2000})
-		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "21"}, "buy_box", 1500)
-		with patch("sales_engine.sourcing.price.amazon_fee", side_effect=lambda asin, at, kg, gates: 88.0 if at <= 1000 else 88.0 + 0.125 * at):
-			self.assertRaises(frappe.ValidationError, self.approve, prices={"21": 1099})
+	def test_a_changed_price_above_the_buy_box_is_not_refused(self):
+		self.approve(prices={"21": 950})
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Approved")
 
 	def test_without_required_stock_the_offer_uses_the_maximum_quantity(self):
 		from sales_engine.tests.sourcing_fixtures import set_single

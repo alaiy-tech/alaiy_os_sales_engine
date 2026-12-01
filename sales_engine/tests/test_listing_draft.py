@@ -4,8 +4,8 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.listing import draft, images
+from sales_engine.sourcing import price
 from sales_engine.sourcing.common import NotSet
-from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import STORE, gated, no_commit, product, set_single, set_up_store, variant
 
 CAT = product("3001", [variant("31", "Red"), variant("32", "Blue")])
@@ -43,25 +43,22 @@ def shown_gap():
 	candidate.status = "Shown"
 	candidate.new_listing = 1
 	for row in candidate.variants:
-		row.update({"passed": 1, "new_listing": 1, "similar_asin": "B0SIM", "launch_price": 649, "landed_cost": 270.3, "gst_rate": 18})
+		row.update({"passed": 1, "new_listing": 1, "similar_asin": "B0SIM", "nlc": 270.3, "sva": 519.2, "asp": 649})
+		price.make_item(candidate, row)
 	candidate.save(ignore_permissions=True)
 	return candidate
-
-
-def change_product(candidate, change):
-	data = frappe.parse_json(candidate.product_data)
-	change(data)
-	frappe.db.set_value("Sourcing Candidate", candidate.name, "product_data", frappe.as_json(data))
-	candidate.reload()
 
 
 def gap_with_items():
 	candidate = shown_gap()
 	candidate.listing_status = "Drafted"
-	for row in candidate.variants:
-		row.item = make_item(candidate, row)
 	candidate.save(ignore_permissions=True)
 	return candidate
+
+
+def set_images(candidate, variant_id, images):
+	item = next(row.item for row in candidate.variants if row.variant_id == variant_id)
+	frappe.db.set_value("Item", item, "supplier_images", frappe.as_json(images))
 
 
 class TestListingDraft(IntegrationTestCase):
@@ -93,7 +90,7 @@ class TestListingDraft(IntegrationTestCase):
 
 	def rows(self):
 		rows = frappe.get_doc("Sourcing Candidate", self.candidate.name).variants
-		return {row.variant_id: frappe.get_doc("Amazon Product Listing", row.item) for row in rows if row.passed and row.item}
+		return {row.variant_id: frappe.get_doc("Amazon Product Listing", row.item) for row in rows if row.passed and frappe.db.exists("Amazon Product Listing", row.item)}
 
 	def test_one_incomplete_row_per_passing_variant_before_approval(self):
 		skus, _ = draft.draft(self.candidate)
@@ -109,6 +106,17 @@ class TestListingDraft(IntegrationTestCase):
 			self.assertEqual([k.keyword for k in row.keywords], ["kitten toy rolling"])
 		self.assertEqual(self.rows()["31"].title, "Cat Ball Red")
 		self.assertIn("Material not given by the supplier", self.rows()["31"].review_notes)
+
+	def test_the_draft_reads_the_item(self):
+		item = next(row.item for row in self.candidate.variants if row.variant_id == "31")
+		frappe.db.set_value("Item", item, "item_name", "Rolling cat ball")
+		draft.draft(self.candidate)
+		self.assertEqual(self.mocks["write"].call_args.args[0]["title"], "Rolling cat ball")
+
+	def test_a_variant_without_an_item_is_not_drafted(self):
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, "item", None)
+		self.candidate.reload()
+		self.assertRaisesRegex(ValueError, "variant 32 has no Item", draft.draft, self.candidate)
 
 	def test_each_variant_leads_with_its_own_photo(self):
 		draft.draft(self.candidate)
@@ -259,7 +267,7 @@ class TestListingDraft(IntegrationTestCase):
 			set_single("Sales Engine Settings", {field: "Naya"})
 
 	def test_single_photo_product(self):
-		change_product(self.candidate, lambda data: data.update({"images": []}))
+		set_images(self.candidate, "31", [RED])
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, "passed", 0)
 		self.candidate.reload()
 		self.mocks["write"].return_value = (reply(title_per_variant={"31": "Cat Ball Red"}, photos=[{"photo": 1, "use": "variant_main", "action": "clean", "remove": "the logo"}]), [])
@@ -334,7 +342,7 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertRaisesRegex(NotSet, "image_model", draft.draft, self.candidate)
 
 	def test_variants_sharing_their_first_photo_share_the_main(self):
-		change_product(self.candidate, lambda data: data["variants"][1].update({"image": RED}))
+		set_images(self.candidate, "32", [RED, SHARED])
 		self.mocks["write"].return_value = (reply(photos=[
 			{"photo": 1, "use": "variant_main", "action": "keep", "remove": ""},
 			{"photo": 2, "use": "gallery", "action": "keep", "remove": ""},

@@ -81,7 +81,7 @@ def supplier_rows(product):
 			"brand": product.get("brand"),
 			"category": (product.get("category") or {}).get("top"),
 			"cost_price": (variant.get("price") or {}).get("amount"),
-			"currency": (variant.get("price") or {}).get("currency"),
+			"currency": ((variant.get("price") or {}).get("currency") or "").upper() or None,
 			"moq": product.get("moq"),
 			"weight": variant.get("weight_kg"),
 			"length": dimensions.get("length"),

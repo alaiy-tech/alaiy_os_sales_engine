@@ -9,11 +9,11 @@ def ng_payload(sku, quantity):
 	row = checks.sourced_row(sku)
 	if not row:
 		frappe.throw(f"{sku} has no NayaGlobal variant")
-	gates = frappe.get_single("Sourcing Gates")
-	required(gates, "shipping_mode")
+	settings = catalogue_api.settings()
+	required(settings, "shipping_mode")
 	product_id = frappe.db.get_value("Sourcing Candidate", row.parent, "offer_id")
-	unit = catalogue_api.cost_estimate(catalogue_api.Client.from_settings(), product_id, row.variant_id, 1, catalogue_api.destination(), gates.shipping_mode)["unit"]["total"]
-	return {"product_id": product_id, "variant_id": row.variant_id, "quantity": quantity, "shipping_mode": gates.shipping_mode, "cost": unit * quantity}
+	unit = catalogue_api.cost_estimate(catalogue_api.Client.from_settings(), product_id, row.variant_id, 1, catalogue_api.destination(), settings.shipping_mode)["unit"]["total"]
+	return {"product_id": product_id, "variant_id": row.variant_id, "quantity": quantity, "shipping_mode": settings.shipping_mode, "cost": unit * quantity}
 
 
 def propose_ng_order(sales_order_item):

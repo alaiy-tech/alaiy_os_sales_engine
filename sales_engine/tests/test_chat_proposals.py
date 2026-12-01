@@ -9,7 +9,6 @@ from frappe.tests import IntegrationTestCase
 from sales_engine import api, merchant, pipeline
 from sales_engine.merchant.amazon_backend import AmazonMerchantBackend
 from sales_engine.sourcing.common import NotSet
-from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
 from sales_engine.tests.test_proposal_checks import PROPOSAL
 from sales_engine.tests.test_sourcing_approve import shown
@@ -48,8 +47,7 @@ class TestChatProposals(IntegrationTestCase):
 		frappe.db.set_value("Amazon Connection", STORE, "primary_marketplace", "A21TJRUUN4KGV")
 		candidate = shown()
 		red, green = candidate.variants
-		self.red = make_item(candidate, red)
-		self.green = make_item(candidate, green)
+		self.red, self.green = red.item, green.item
 		frappe.db.set_value("Sourcing Candidate Variant", red.name, {"item": self.red, "kept": 1})
 		frappe.db.set_value("Sourcing Candidate Variant", green.name, {"item": self.green, "kept": 1})
 		self.rows = {sku: row(sku) for sku in (self.red, self.green, PAUSED, RESUMED)}
@@ -61,9 +59,7 @@ class TestChatProposals(IntegrationTestCase):
 		frappe.clear_cache(user=self.retailer)
 		self.patches = [
 			patch.object(AmazonMerchantBackend, "_listings", lambda backend: self.rows),
-			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}}),
-			patch("alaiy_os_connector_amazon_sp_api.spapi.pricing.competitive_summary", return_value={}),
 			patch(f"{LISTINGS}.create_listing", side_effect=AssertionError("sent")),
 			patch(f"{LISTINGS}.update_listing", side_effect=AssertionError("sent")),
 			patch(f"{LISTINGS}.create_asin", side_effect=AssertionError("sent")),

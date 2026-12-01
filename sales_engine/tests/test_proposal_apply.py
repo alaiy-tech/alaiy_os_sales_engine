@@ -4,7 +4,6 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import apply, checks, create, gates_version
-from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
 from sales_engine.tests.test_proposal_checks import PROPOSAL
 from sales_engine.tests.test_sourcing_approve import DETAIL, shown
@@ -24,9 +23,10 @@ class TestProposalApply(IntegrationTestCase):
 		set_single("Sourcing Gates", {"ng_order_operations_limit": 1000})
 		candidate = shown()
 		red, green = candidate.variants
-		self.sku = make_item(candidate, red)
+		self.sku = red.item
 		frappe.db.set_value("Sourcing Candidate Variant", red.name, {"item": self.sku, "kept": 1})
-		self.unsourced = make_item(candidate, green)
+		self.unsourced = green.item
+		frappe.db.set_value("Sourcing Candidate Variant", green.name, "item", None)
 		if not frappe.db.exists("User", APPLY_USER):
 			frappe.get_doc({"doctype": "User", "email": APPLY_USER, "first_name": "Apply", "send_welcome_email": 0}).insert(ignore_permissions=True)
 		set_single("Sales Engine Settings", {"apply_user": APPLY_USER, "live_writes": 0})
@@ -37,8 +37,6 @@ class TestProposalApply(IntegrationTestCase):
 		frappe.clear_cache(user=self.retailer)
 		self.preview = {"ready": True, "blockers": [], "attributes": {"item_name": [{"value": "Cat ball"}]}}
 		self.patches = {
-			"fee": patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-			"summary": patch("alaiy_os_connector_amazon_sp_api.spapi.pricing.competitive_summary", return_value={}),
 			"create_listing": patch(f"{LISTINGS}.create_listing", side_effect=AssertionError("sent")),
 			"update_listing": patch(f"{LISTINGS}.update_listing", side_effect=AssertionError("sent")),
 			"create_asin": patch(f"{LISTINGS}.create_asin", side_effect=AssertionError("sent")),
@@ -127,10 +125,10 @@ class TestProposalApply(IntegrationTestCase):
 
 	def test_recheck_fails_when_a_gate_rose(self):
 		name = self.approved("list_product", OFFER)
-		set_single("Sourcing Gates", {"gross_gate_pct": 90})
+		set_single("Sourcing Gates", {"price_cap": 600})
 		doc = self.applied(name)
 		self.assertEqual(doc.status, "Failed")
-		self.assertIn("gross margin", doc.error)
+		self.assertIn("₹649 is above the ₹600 cap", doc.error)
 		self.mocks["create_listing"].assert_not_called()
 
 	def test_an_exception_fails_and_is_not_retried(self):

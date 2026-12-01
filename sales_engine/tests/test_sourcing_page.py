@@ -20,11 +20,13 @@ def shown(offer_id, rank):
 			"variant_id": f"{offer_id}-1",
 			"passed": 1,
 			"asin": "B0RED",
-			"launch_price": 649,
-			"gross_margin": 157.8,
-			"gross_margin_pct": 30.58,
-			"net_margin": 122.0,
-			"net_margin_pct": 23.64,
+			"buy_box": 693,
+			"nlc": 407.8,
+			"sv": 507.34,
+			"svc": 577.34,
+			"sva": 721.68,
+			"asp": 902,
+			"buy_box_gap": 209,
 		}],
 	}).insert(ignore_permissions=True)
 
@@ -57,19 +59,17 @@ class TestSourcingPage(IntegrationTestCase):
 		show_fields("variant_money")
 		card = page.cards()[0]
 		self.assertNotIn("amazon_family", card)
-		self.assertEqual(card["variants"][0]["launch_price"], 649)
+		self.assertEqual(card["variants"][0]["asp"], 902)
 		self.assertNotIn("asin", card["variants"][0])
 
-	def test_operations_never_get_net_margin(self):
-		shown("3002", 1)
+	def test_cards_show_the_formula_and_the_buy_box_gap(self):
+		candidate = shown("3002", 1)
 		show_fields("variant_money")
-		frappe.set_user(make_user("Operations"))
 		row = page.cards()[0]["variants"][0]
-		self.assertNotIn("net_margin", row)
-		self.assertNotIn("net_margin_pct", row)
-		self.assertEqual(row["passes_net_gate"], "pass")
-		frappe.set_user(make_user("Admin"))
-		self.assertEqual(page.cards()[0]["variants"][0]["net_margin"], 122.0)
+		self.assertEqual([row[key] for key in ("nlc", "sv", "svc", "sva", "asp", "buy_box_gap")], [407.8, 507.34, 577.34, 721.68, 902, 209])
+		self.assertEqual(row["buy_box_message"], "ASP ₹902 is ₹209 above the Buy Box ₹693")
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": candidate.name}, "buy_box_gap", 0)
+		self.assertIsNone(page.cards()[0]["variants"][0]["buy_box_message"])
 
 	def test_cards_are_in_rank_order(self):
 		shown("3003", 2)

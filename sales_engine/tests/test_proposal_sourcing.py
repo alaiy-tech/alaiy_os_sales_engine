@@ -1,6 +1,8 @@
 from unittest.mock import patch
 
 import frappe
+from alaiy_os_commerce.patches.v0 import nayaglobal_price_lists
+from alaiy_os_commerce.tests.utils import pin_exchange_rate
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import apply, create, decide, sources
@@ -8,10 +10,6 @@ from sales_engine.tests.sourcing_fixtures import CUSTOMER, no_commit, set_single
 from sales_engine.tests.test_sourcing_approve import APPLY_USER, DETAIL, PROPOSAL, shown
 
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
-
-
-def estimate(client, product_id, variant_id, quantity, destination, shipping_mode):
-	return {"unit": {"total": 230.0 if variant_id == "21" else 900.0}, "duty": None}
 
 
 class TestProposalSourcing(IntegrationTestCase):
@@ -26,9 +24,6 @@ class TestProposalSourcing(IntegrationTestCase):
 		self.candidate = shown()
 		self.patches = {
 			"detail": patch("alaiy_os_commerce.catalogue_api.detail", return_value=DETAIL),
-			"estimate": patch("alaiy_os_commerce.catalogue_api.cost_estimate", side_effect=estimate),
-			"fee": patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-			"summary": patch("alaiy_os_connector_amazon_sp_api.spapi.pricing.competitive_summary", return_value={}),
 			"create_listing": patch(f"{LISTINGS}.create_listing", side_effect=AssertionError("sent")),
 			"update_listing": patch(f"{LISTINGS}.update_listing", side_effect=AssertionError("sent")),
 			"create_asin": patch(f"{LISTINGS}.create_asin", side_effect=AssertionError("sent")),
@@ -48,10 +43,13 @@ class TestProposalSourcing(IntegrationTestCase):
 		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
-	def gst(self):
-		gates = frappe.get_single("Sourcing Gates")
-		gates.append("gst_rates", {"category": "pet-supplies", "rate": 18})
-		gates.save(ignore_permissions=True)
+	def usd_prices(self, *amounts):
+		nayaglobal_price_lists.execute()
+		pin_exchange_rate("USD", "CNY", 8)
+		data = frappe.parse_json(self.candidate.product_data)
+		for row, amount in zip(data["variants"], amounts or (1.00, 2.00), strict=True):
+			row.update({"price": {"amount": amount, "currency": "usd"}, "weight_kg": 0.08, "dimensions": {"length": 5, "width": 5, "height": 5}})
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "product_data", frappe.as_json(data))
 
 	def add_variants(self, variant_ids):
 		proposal = sources.propose_variants(self.candidate.name, variant_ids)
@@ -59,7 +57,7 @@ class TestProposalSourcing(IntegrationTestCase):
 		return proposal
 
 	def test_add_variants_makes_list_product_for_passing_variants_only(self):
-		self.gst()
+		self.usd_prices()
 		candidate = frappe.get_doc("Sourcing Candidate", self.candidate.name)
 		candidate.append("checks", {"step": "price", "check": "Price", "result": "fail", "reason": "stale", "variant_id": "21"})
 		candidate.save(ignore_permissions=True)
@@ -80,19 +78,16 @@ class TestProposalSourcing(IntegrationTestCase):
 		rows = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
 		self.assertEqual((listed[0].sku, listed[0].status, listed[0].created_by_kind, listed[0].customer), (rows["21"].item, "Open", "apply", CUSTOMER))
 		offer = frappe.parse_json(listed[0].payload)
-		self.assertEqual((offer["asin"], offer["price"], offer["quantity"]), ("B0RED", 649, 30))
+		self.assertEqual((offer["asin"], offer["price"], offer["quantity"]), ("B0RED", 902, 30))
 		self.assertEqual(outcome["21"]["proposal"], listed[0].name)
 		self.assertEqual(proposal.follow_up, listed[0].name)
 		self.assertEqual((rows["21"].kept, rows["22"].kept), (1, 0))
-		self.assertFalse(rows["22"].item)
 		self.mocks["create_listing"].assert_not_called()
 		reasons = [c.reason for c in frappe.get_doc("Sourcing Candidate", self.candidate.name).checks if c.step == "price" and c.variant_id == "21"]
-		self.assertEqual(len(reasons), 2)
-		self.assertNotIn("stale", reasons)
+		self.assertEqual(reasons, ["ASP ₹902 is ₹209 above the Buy Box ₹693"])
 
 	def test_a_partway_failure_leaves_nothing_behind_and_approving_again_makes_one(self):
-		self.gst()
-		self.mocks["estimate"].side_effect = lambda client, product_id, variant_id, quantity, destination, mode: {"unit": {"total": 230.0}, "duty": None}
+		self.usd_prices(1.00, 1.00)
 		self.mocks["detail"].return_value = {"id": "2001", "variants": [{"id": "21", "stock": 50}, {"id": "22", "stock": None}]}
 		items_before = frappe.db.count("Item")
 		proposal = self.add_variants(["21", "22"])
@@ -102,7 +97,7 @@ class TestProposalSourcing(IntegrationTestCase):
 		self.assertIn("no stock for variant 22", proposal.error)
 		self.assertEqual(frappe.db.count("Item"), items_before)
 		self.assertEqual(frappe.db.count(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}), 0)
-		self.assertFalse(any(row.kept or row.item for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants))
+		self.assertFalse(any(row.kept for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants))
 
 		self.mocks["detail"].return_value = DETAIL
 		decide.decide(proposal.name, "approve")
@@ -110,8 +105,18 @@ class TestProposalSourcing(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value(PROPOSAL, proposal.name, "status"), "Applied")
 		self.assertEqual(frappe.db.count(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}), 2)
 
+	def test_add_variants_gives_a_passing_variant_without_an_item_its_item(self):
+		self.usd_prices(1.00, 1.00)
+		item = next(row.item for row in self.candidate.variants if row.variant_id == "22")
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "22"}, {"item": None, "passed": 0})
+		proposal = self.add_variants(["22"])
+		apply.run(proposal.name)
+		row = next(row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants if row.variant_id == "22")
+		self.assertEqual((row.item, row.kept), (item, 1))
+		self.assertEqual(frappe.db.get_value(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}, "sku"), item)
+
 	def test_add_variants_skips_a_variant_kept_since_it_was_proposed(self):
-		self.gst()
+		self.usd_prices()
 		proposal = self.add_variants(["21"])
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "21"}, "kept", 1)
 		apply.run(proposal.name)

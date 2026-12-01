@@ -1,13 +1,11 @@
 import frappe
 from alaiy_os_commerce.utils import as_administrator
-from alaiy_os_connector_amazon_sp_api.spapi import listings, pricing
+from alaiy_os_connector_amazon_sp_api.spapi import listings
 
-from sales_engine.sourcing import price
 from sales_engine.sourcing.common import required
-from sales_engine.sourcing.gates import chargeable_kg
-from sales_engine.sourcing.product import variant_values
+from sales_engine.sourcing.price import rupees
 
-NO_COST = "not enough data (landed cost or weight)"
+NO_PRICE = "not enough data (the retailer's price)"
 NO_MAIN = "This draft has no main photo. Draft again, or ask for the variant's photo to be fixed."
 LISTING_FIELDS = ("title", "description", "bullet_points", "keywords", "images")
 
@@ -33,68 +31,13 @@ def sourced_row(sku):
 	return frappe.get_doc("Sourcing Candidate Variant", name) if name else None
 
 
-def fresh_buy_box(asin):
-	if not asin:
-		return None, "no ASIN"
-	settings = frappe.get_single("Sales Engine Settings")
-	required(settings, "store_connection")
-	summary = pricing.competitive_summary([asin], connection=settings.store_connection).get(asin)
-	if summary and summary.get("is_ours"):
-		return None, "we hold the Buy Box"
-	if not summary or not summary.get("buy_box_price"):
-		return None, "no Buy Box"
-	return summary["buy_box_price"], f"Buy Box ₹{summary['buy_box_price']:g}"
-
-
 def price_checks(row, new_price, gates):
-	if new_price <= 0:
-		return [check("Price cap", False, "a price must be above ₹0")], {}
-	if new_price > gates.price_cap:
-		results = [check("Price cap", False, f"₹{new_price:g} is above the price cap ₹{gates.price_cap:g}")]
-	else:
-		results = [check("Price cap", True, f"₹{new_price:g} is within the price cap ₹{gates.price_cap:g}")]
-
-	competitor, reason = fresh_buy_box(row.asin)
-	if competitor and new_price > competitor:
-		results.append(check("Amazon price", False, f"₹{new_price:g} is above the Amazon price ₹{competitor:g} for {row.asin}"))
-	elif competitor:
-		results.append(check("Amazon price", True, f"₹{new_price:g} is not above the Amazon price ₹{competitor:g}"))
-	else:
-		results.append(check("Amazon price", True, reason))
-
-	asin = row.asin or row.similar_asin
-	kg = chargeable_kg(variant_values(frappe.get_doc("Sourcing Candidate", row.parent), row.variant_id), gates)
-	fee = price.amazon_fee(asin, new_price, kg, gates)
-	if fee is None:
-		results.append({"check": "Margin", "result": "not enough data", "reason": f"no Amazon fee estimate for {asin} at ₹{new_price:g}; try again later"})
-		return results, {}
-	m = price.margins(new_price, fee, row.landed_cost, row.gst_rate, gates)
-	if m["gross_pct"] >= gates.gross_gate_pct:
-		results.append(check("Gross margin", True, f"gross margin {m['gross_pct']}%"))
-	else:
-		results.append(check("Gross margin", False, f"gross margin {m['gross_pct']}% at ₹{new_price:g} is below the {gates.gross_gate_pct:g}% gate"))
-	net_passes = m["net_pct"] >= gates.net_gate_pct
-	results.append(check("Net margin", net_passes, "net margin gate passes" if net_passes else "net margin gate fails"))
-
-	if new_price > price.FEE_BAND_TOP:
-		below_fee = price.amazon_fee(asin, price.BELOW_FEE_BAND, kg, gates)
-		if below_fee is None:
-			results.append({"check": "Fee band", "result": "not enough data", "reason": f"no Amazon fee estimate for {asin} at ₹{price.BELOW_FEE_BAND}; try again later"})
-		elif m["net"] < price.margins(price.BELOW_FEE_BAND, below_fee, row.landed_cost, row.gst_rate, gates)["net"]:
-			results.append(check("Fee band", False, f"₹{new_price:g} earns less than ₹{price.BELOW_FEE_BAND}: above ₹{price.FEE_BAND_TOP} the referral fee takes more than the price adds"))
-		else:
-			results.append(check("Fee band", True, f"₹{new_price:g} earns more than ₹{price.BELOW_FEE_BAND}"))
-	else:
-		results.append(check("Fee band", True, f"₹{new_price:g} is not above ₹{price.FEE_BAND_TOP}"))
-
-	return results, {
-		"launch_price": new_price,
-		"amazon_fees": round(fee, 2),
-		"gross_margin": m["gross"],
-		"gross_margin_pct": m["gross_pct"],
-		"net_margin": m["net"],
-		"net_margin_pct": m["net_pct"],
-	}
+	price, sva, cap = rupees(new_price), rupees(row.sva), rupees(gates.price_cap)
+	at_sva, under_cap = new_price >= row.sva, new_price < gates.price_cap
+	return [
+		check("Retailer's price", at_sva, f"{price} is {'at or above' if at_sva else 'below'} the retailer's price {sva}"),
+		check("Price cap", under_cap, f"{price} is {'under' if under_cap else 'above'} the {cap} cap"),
+	], {"asp": new_price}
 
 
 def run(proposal):
@@ -102,18 +45,20 @@ def run(proposal):
 	kind = proposal.kind
 
 	if kind == "list_product":
-		gates, _ = price.price_gates()
+		gates = frappe.get_single("Sourcing Gates")
+		required(gates, "price_cap")
 		row = sourced_row(proposal.sku)
 		if not row:
 			return [{"check": "Sourced SKU", "result": "fail", "reason": "not a sourced SKU", "refuse": True}]
 		return price_checks(row, payload["price"], gates)[0]
 
 	if kind == "price_change":
-		gates, _ = price.price_gates()
+		gates = frappe.get_single("Sourcing Gates")
+		required(gates, "price_cap")
 		row = sourced_row(proposal.sku)
-		if not (row and row.landed_cost and chargeable_kg(variant_values(frappe.get_doc("Sourcing Candidate", row.parent), row.variant_id), gates)):
-			return [{"check": "Cost", "result": "not enough data", "reason": NO_COST, "refuse": True}]
-		return [{"check": "Cost", "result": "pass", "reason": "landed cost and weight are set", "refuse": True}, *price_checks(row, payload["price"], gates)[0]]
+		if not (row and row.sva):
+			return [{"check": "Cost", "result": "not enough data", "reason": NO_PRICE, "refuse": True}]
+		return [{"check": "Cost", "result": "pass", "reason": f"the retailer's price is {rupees(row.sva)}", "refuse": True}, *price_checks(row, payload["price"], gates)[0]]
 
 	if kind in ("place_ng_order", "restock_po"):
 		row = sourced_row(proposal.sku)

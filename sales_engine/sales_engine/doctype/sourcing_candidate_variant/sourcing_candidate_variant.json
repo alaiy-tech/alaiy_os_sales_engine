@@ -26,16 +26,12 @@
   "rating",
   "reviews",
   "lane",
-  "cost_lines",
-  "manual_landed_cost",
-  "landed_cost",
-  "gst_rate",
-  "amazon_fees",
-  "launch_price",
-  "gross_margin",
-  "gross_margin_pct",
-  "net_margin",
-  "net_margin_pct",
+  "nlc",
+  "sv",
+  "svc",
+  "sva",
+  "asp",
+  "buy_box_gap",
   "passed",
   "kept",
   "item",
@@ -97,7 +93,7 @@
    "fieldname": "similar_asin",
    "fieldtype": "Data",
    "label": "Closest similar ASIN",
-   "description": "For a new listing: the similar Amazon item demand and Amazon fees are judged on."
+   "description": "For a new listing: the similar Amazon item demand is judged on."
   },
   {
    "fieldname": "asin_attributes",
@@ -163,65 +159,42 @@
    "options": "\nproven\nunder-served\nother\nnew"
   },
   {
-   "fieldname": "cost_lines",
-   "fieldtype": "JSON",
-   "label": "Cost Lines"
-  },
-  {
-   "fieldname": "manual_landed_cost",
+   "fieldname": "nlc",
    "fieldtype": "Currency",
-   "label": "Landed cost (manual)",
-   "options": "INR",
-   "read_only": 1,
-   "description": "Set by an Admin with Set landed cost. Replaces NayaGlobal's estimate."
-  },
-  {
-   "fieldname": "landed_cost",
-   "fieldtype": "Currency",
-   "label": "Landed Cost",
+   "label": "NLC (net landed cost)",
    "options": "INR"
   },
   {
-   "fieldname": "gst_rate",
-   "fieldtype": "Percent",
-   "label": "GST rate"
-  },
-  {
-   "fieldname": "amazon_fees",
+   "fieldname": "sv",
    "fieldtype": "Currency",
-   "label": "Amazon Fees",
+   "label": "SV (shopper value)",
    "options": "INR"
   },
   {
-   "fieldname": "launch_price",
+   "fieldname": "svc",
    "fieldtype": "Currency",
-   "label": "Launch Price",
+   "label": "SVC (retailer margin added)",
+   "options": "INR"
+  },
+  {
+   "fieldname": "sva",
+   "fieldtype": "Currency",
+   "label": "SVA (retailer's price)",
+   "options": "INR"
+  },
+  {
+   "fieldname": "asp",
+   "fieldtype": "Currency",
+   "label": "ASP (estimated Amazon price)",
    "options": "INR",
    "in_list_view": 1
   },
   {
-   "fieldname": "gross_margin",
+   "description": "How far ASP is above the competitor's Buy Box. Information only: never a reason to reject.",
+   "fieldname": "buy_box_gap",
    "fieldtype": "Currency",
-   "label": "Gross Margin",
+   "label": "ASP above the Buy Box",
    "options": "INR"
-  },
-  {
-   "fieldname": "gross_margin_pct",
-   "fieldtype": "Percent",
-   "label": "Gross margin %"
-  },
-  {
-   "fieldname": "net_margin",
-   "fieldtype": "Currency",
-   "label": "Net Margin",
-   "permlevel": 1,
-   "options": "INR"
-  },
-  {
-   "fieldname": "net_margin_pct",
-   "fieldtype": "Percent",
-   "label": "Net margin %",
-   "permlevel": 1
   },
   {
    "fieldname": "passed",
@@ -255,7 +228,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-01 12:00:00.000000",
+ "modified": "2026-12-01 15:29:44.328809",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Candidate Variant",

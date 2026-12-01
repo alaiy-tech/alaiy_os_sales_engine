@@ -26,23 +26,10 @@
   "proven_monthly_sold",
   "underserved_max_offers",
   "section_money",
-  "workstream",
-  "shipping_mode",
   "amazon_shipping",
-  "gross_gate_pct",
-  "net_gate_pct",
-  "returns_pct",
-  "ads_pct",
-  "fee_gst_pct",
-  "undercut_pct",
   "column_money",
-  "overhead_per_unit",
-  "globali_per_unit",
-  "last_mile_per_unit",
   "price_cap",
   "ng_order_operations_limit",
-  "gst_rates",
-  "weight_bands",
   "section_offer",
   "stock_buffer",
   "max_listed_qty",
@@ -169,80 +156,21 @@
    "label": "Money"
   },
   {
-   "fieldname": "workstream",
-   "fieldtype": "Select",
-   "label": "Workstream",
-   "options": "\nBuy FOB\nDelivered duty paid\nEnd to end"
-  },
-  {
-   "fieldname": "shipping_mode",
-   "fieldtype": "Select",
-   "label": "NayaGlobal shipping mode",
-   "options": "\nFOB\nCIF (Sea)\nCIF (Air)"
-  },
-  {
    "fieldname": "amazon_shipping",
    "fieldtype": "Select",
    "label": "Amazon Shipping",
    "options": "\nEasy Ship\nSelf Ship"
   },
   {
-   "fieldname": "gross_gate_pct",
-   "fieldtype": "Percent",
-   "label": "Gross margin gate %"
-  },
-  {
-   "fieldname": "net_gate_pct",
-   "fieldtype": "Percent",
-   "label": "Net margin gate %"
-  },
-  {
-   "fieldname": "returns_pct",
-   "fieldtype": "Percent",
-   "label": "Returns allowance %"
-  },
-  {
-   "fieldname": "ads_pct",
-   "fieldtype": "Percent",
-   "label": "Ads %"
-  },
-  {
-   "fieldname": "fee_gst_pct",
-   "fieldtype": "Percent",
-   "label": "GST on Amazon fees %"
-  },
-  {
-   "fieldname": "undercut_pct",
-   "fieldtype": "Percent",
-   "label": "Undercut %"
-  },
-  {
    "fieldname": "column_money",
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "overhead_per_unit",
-   "fieldtype": "Currency",
-   "label": "Overhead Per Unit",
-   "options": "INR"
-  },
-  {
-   "fieldname": "globali_per_unit",
-   "fieldtype": "Currency",
-   "label": "Globali charges per unit",
-   "options": "INR"
-  },
-  {
-   "fieldname": "last_mile_per_unit",
-   "fieldtype": "Currency",
-   "label": "Last Mile Per Unit",
-   "options": "INR"
-  },
-  {
    "fieldname": "price_cap",
    "fieldtype": "Currency",
-   "label": "Price Cap",
-   "options": "INR"
+   "label": "ASP cap",
+   "options": "INR",
+   "description": "A variant passes the Price check only when its ASP is under this (₹1,000)."
   },
   {
    "fieldname": "ng_order_operations_limit",
@@ -250,18 +178,6 @@
    "label": "NayaGlobal order limit for Operations",
    "options": "INR",
    "description": "A NayaGlobal order above this goes to the Admin."
-  },
-  {
-   "fieldname": "gst_rates",
-   "fieldtype": "Table",
-   "label": "GST rates",
-   "options": "Sourcing GST Rate"
-  },
-  {
-   "fieldname": "weight_bands",
-   "fieldtype": "Table",
-   "label": "Weight handling",
-   "options": "Sourcing Weight Band"
   },
   {
    "fieldname": "section_offer",
@@ -296,7 +212,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-24 12:00:00.000000",
+ "modified": "2026-12-01 15:29:44.328809",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Gates",

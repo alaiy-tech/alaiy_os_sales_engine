@@ -4,7 +4,6 @@ from frappe.utils import cint, now_datetime
 
 from sales_engine.listing import draft
 from sales_engine.proposals import checks, create, decide
-from sales_engine.sourcing import product
 from sales_engine.sourcing.common import gap, required
 
 NOT_DRAFTED = {
@@ -47,7 +46,7 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	if undrafted:
 		frappe.throw(f"Variant {', '.join(undrafted)} has no listing draft; draft the listing again, then approve.")
 	gates = frappe.get_single("Sourcing Gates")
-	required(gates, "stock_buffer", "max_listed_qty", "fulfillment_channel")
+	required(gates, "stock_buffer", "max_listed_qty", "fulfillment_channel", "price_cap")
 
 	for variant_id, new_price in prices.items():
 		if variant_id not in rows:
@@ -81,18 +80,17 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 def kept_offer(candidate, row, gates, stock):
 	if stock is None and gates.require_stock:
 		frappe.throw(f"NayaGlobal gives no stock for variant {row.variant_id}; approve again once it does.")
-	item = row.item or product.make_item(candidate, row)
-	frappe.db.set_value("Item", item, "valuation_rate", row.landed_cost)
+	if not row.item:
+		frappe.throw(f"Variant {row.variant_id} has no Item; it was priced before Items were made at pricing.")
 	row.stock = stock or 0
 	row.stock_read_at = now_datetime()
 	row.kept = 1
-	row.item = item
 	row.listed_qty = gates.max_listed_qty if stock is None else max(0, min(row.stock - gates.stock_buffer, gates.max_listed_qty))
 	offer = {
-		"sku": item,
+		"sku": row.item,
 		"asin": row.asin,
 		"product_type": row.product_type,
-		"price": row.launch_price,
+		"price": row.asp,
 		"quantity": row.listed_qty,
 		"condition": "new_new",
 		"fulfillment_channel": gates.fulfillment_channel,
@@ -139,4 +137,3 @@ def discard_drafts(rows):
 	for row in rows:
 		if row.item and frappe.db.get_value("Amazon Product Listing", {"name": row.item, "asin": ("is", "not set"), "listing_status": "incomplete"}):
 			frappe.delete_doc("Amazon Product Listing", row.item, ignore_permissions=True)
-		row.item = None

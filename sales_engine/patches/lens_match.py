@@ -5,8 +5,8 @@ from sales_engine.sourcing.common import missing
 from sales_engine.sourcing.gates import OK
 
 DESIGN = "Sourcing Candidate Design"
-CLEARED = ["asin", "similar_asin", "asin_attributes", "asin_image", "product_type", "pair_reason", "lane", "offer", "cost_lines", "new_listing", "evidence_asin", "match_reason"]
-ZEROED = ["buy_box", "lowest_new", "offers", "bsr", "monthly_sold", "rating", "reviews", "landed_cost", "gst_rate", "amazon_fees", "launch_price", "gross_margin", "gross_margin_pct", "net_margin", "net_margin_pct"]
+CLEARED = ["asin", "similar_asin", "asin_attributes", "asin_image", "product_type", "pair_reason", "lane", "offer", "new_listing", "evidence_asin", "match_reason"]
+ZEROED = ["buy_box", "lowest_new", "offers", "bsr", "monthly_sold", "rating", "reviews", "nlc", "sv", "svc", "sva", "asp", "buy_box_gap"]
 
 
 def execute():

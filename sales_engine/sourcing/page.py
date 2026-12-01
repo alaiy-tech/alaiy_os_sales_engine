@@ -5,6 +5,7 @@ from alaiy_os import image_store
 from alaiy_os_commerce.permissions import allowed_customers
 
 from sales_engine.sourcing.common import missing, retailer
+from sales_engine.sourcing.price import buy_box_message
 from sales_engine.sourcing.product import variant_values
 
 ROLES = ["Operations", "Retailer", "Admin", "System Manager"]
@@ -43,18 +44,14 @@ def cards():
 	if not STAFF & set(frappe.get_roles()) and customer not in allowed_customers(frappe.session.user):
 		frappe.throw("You may not see this store's products", frappe.PermissionError)
 	chosen = {row.field for row in frappe.get_single("Sales Engine Settings").card_fields}
-	gates = frappe.get_single("Sourcing Gates")
-	rates = {row.category: row for row in gates.gst_rates}
 	names = frappe.get_all("Sourcing Candidate", filters={"customer": customer, "status": "Shown"}, order_by="rank asc", pluck="name")
-	return for_user([card(frappe.get_doc("Sourcing Candidate", name), chosen, gates.net_gate_pct, rates) for name in names])
+	return for_user([card(frappe.get_doc("Sourcing Candidate", name), chosen) for name in names])
 
 
-def card(candidate, chosen, net_gate, rates):
+def card(candidate, chosen):
 	passing = [row for row in candidate.variants if row.passed]
 	first = variant_values(candidate, passing[0].variant_id) if passing else None
 	out = {"name": candidate.name, "offer_id": candidate.offer_id, "rank": candidate.rank, "score": candidate.score, "title": first.title if first else None, "new_listing": bool(candidate.new_listing)}
-	rate = rates.get(candidate.category)
-	out.update(hs_code=rate.hs_code if rate else None, gst_rate=rate.rate if rate else None)
 	if "ng_images" in chosen:
 		out["ng_images"] = (first.images or []) if first else []
 	if "ng_supplier_scores" in chosen:
@@ -63,7 +60,7 @@ def card(candidate, chosen, net_gate, rates):
 		out["ng_monthly_sales"] = first.monthly_sales if first else None
 	if "checks" in chosen:
 		out["checks"] = [{"step": c.step, "check": c.check, "variant_id": c.variant_id, "result": c.result, "reason": c.reason} for c in candidate.checks]
-	out["variants"] = [variant(row, chosen, net_gate) for row in passing]
+	out["variants"] = [variant(row, chosen) for row in passing]
 	if candidate.new_listing:
 		out.update(listing_status=candidate.listing_status or None, listing_error=candidate.listing_error, drafts=drafts(passing))
 	return out
@@ -88,7 +85,7 @@ def drafts(rows):
 	return out
 
 
-def variant(row, chosen, net_gate):
+def variant(row, chosen):
 	out = {
 		"variant_id": row.variant_id,
 		"options": frappe.parse_json(row.options or "{}"),
@@ -116,15 +113,5 @@ def variant(row, chosen, net_gate):
 	if "variant_demand" in chosen:
 		out.update(bsr=row.bsr, monthly_sold=row.monthly_sold, rating=row.rating, reviews=row.reviews, lane=row.lane)
 	if "variant_money" in chosen:
-		out.update(
-			launch_price=row.launch_price,
-			cost_lines=frappe.parse_json(row.cost_lines or "{}"),
-			landed_cost=row.landed_cost,
-			amazon_fees=row.amazon_fees,
-			gross_margin=row.gross_margin,
-			gross_margin_pct=row.gross_margin_pct,
-			passes_net_gate="pass" if row.net_margin_pct is not None and net_gate is not None and row.net_margin_pct >= net_gate else "fail",
-			net_margin=row.net_margin,
-			net_margin_pct=row.net_margin_pct,
-		)
+		out.update(nlc=row.nlc, sv=row.sv, svc=row.svc, sva=row.sva, asp=row.asp, buy_box_gap=row.buy_box_gap, buy_box_message=buy_box_message(row))
 	return out
