@@ -6,13 +6,15 @@ from typing import Any
 from urllib.parse import quote
 
 import frappe
+from alaiy_os_commerce import catalogue_api
 from alaiy_os_commerce.pricing import convert
 from alaiy_os_connector_amazon_sp_api import api as amazon_api
 from alaiy_os_connector_amazon_sp_api.spapi.auth import LwaError
 from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiError
 
 from sales_engine.proposals import create, decide, queue, sources
-from sales_engine.sourcing.common import NotSet, retailer
+from sales_engine.sourcing.common import NotSet, required, retailer
+from sales_engine.sourcing.pull import gate_filters
 from sales_engine.vendor.commerce_common.fencing import truncate_display
 from sales_engine.vendor.merchant_agent import (
 	ActorKind,
@@ -577,6 +579,32 @@ class AmazonMerchantBackend(MerchantBackend):
 		price = {sku: row["price"] for sku, row in self._listings().items()}
 		alerts.sort(key=lambda a: (a.kind != "low_stock", -a.stock * price[a.listing_id]))
 		return alerts
+
+	async def search_supplier_products(self, session: MerchantSessionContext, category_or_store: str, sort: str, page: int) -> dict[str, Any]:
+		required(catalogue_api.settings(), "base_url", "api_key")
+		if not category_or_store:
+			return catalogue_api.categories_and_stores()
+		listing = catalogue_api.categories_and_stores()
+		stores = {row["id"] for row in listing["stores"]}
+		categories = {row["id"] for row in listing["categories"]}
+		if category_or_store not in categories | stores:
+			raise ChangeNotApplicable(f"{category_or_store} is neither a NayaGlobal category nor a NayaGlobal store.")
+		by = "store_id" if category_or_store in stores else "category_id"
+		products, has_more = catalogue_api.list_products(by, category_or_store, gate_filters(frappe.get_single("Sourcing Gates")), page)
+		rows = [
+			{
+				"product_id": product["id"],
+				"title": product["title"],
+				"price": (product.get("price") or {}).get("amount"),
+				"currency": (product.get("price") or {}).get("currency"),
+				"image": product.get("image"),
+				"monthly_sales": product.get("monthly_sales"),
+			}
+			for product in products
+		]
+		if sort == "price":
+			rows.sort(key=lambda row: (row["price"] is None, row["price"] or 0))
+		return {"products": rows, "has_more": has_more}
 
 	async def get_order_issues(self, session: MerchantSessionContext) -> list[OrderIssue]:
 		"""Late orders: still unshipped after their promised date."""

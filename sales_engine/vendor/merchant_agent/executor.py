@@ -149,6 +149,7 @@ class MerchantToolExecutor(BaseToolExecutor):
             "get_campaign_performance": self._get_campaign_performance,
             "search_listings": self._search_listings,
             "get_listing": self._get_listing,
+            "search_supplier_products": self._search_supplier_products,
             "get_inventory_alerts": self._get_inventory_alerts,
             "get_order_issues": self._get_order_issues,
             "get_pricing_context": self._get_pricing_context,
@@ -207,6 +208,15 @@ class MerchantToolExecutor(BaseToolExecutor):
             return ToolOutcome.error(f"No listing with id {listing_id}.")
         self._state.remember_listing_record(details)
         return self._fenced(listing_details_payload(details))
+
+    async def _search_supplier_products(self, tool_input: dict[str, Any]) -> ToolOutcome:
+        found = await self._backend.search_supplier_products(
+            self._session,
+            self._sanitize(tool_input.get("category_or_store"), 120),
+            str(tool_input.get("sort")),
+            int(tool_input.get("page")),
+        )
+        return self._fenced(found)
 
     async def _get_inventory_alerts(self, _: dict[str, Any]) -> ToolOutcome:
         alerts = await self._backend.get_inventory_alerts(self._session)

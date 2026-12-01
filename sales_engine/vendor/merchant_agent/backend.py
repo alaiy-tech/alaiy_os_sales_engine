@@ -106,6 +106,13 @@ class MerchantBackend(ABC):
     ) -> ListingDetails | None:
         """Full record for one listing, or None when the id is unknown."""
 
+    @abstractmethod
+    async def search_supplier_products(
+        self, session: MerchantSessionContext, category_or_store: str, sort: str, page: int
+    ) -> dict[str, Any]:
+        """Products of one supplier category or store, read live; with no category or
+        store, the ids that can be searched. Writes nothing."""
+
     # -- Inventory and order health ----------------------------------------------
 
     @abstractmethod

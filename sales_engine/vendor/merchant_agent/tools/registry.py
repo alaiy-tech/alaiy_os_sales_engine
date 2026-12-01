@@ -237,6 +237,33 @@ def build_tools(
                 "additionalProperties": False,
             },
         },
+        {
+            "name": "search_supplier_products",
+            "description": (
+                "Search the supplier's live catalogue for products to sell: one category or "
+                "store id, a sort and a page. Returns product_id, title, price, currency, "
+                "image and monthly_sales, with the Sourcing Gates' MOQ, rating and price "
+                "limits already applied. With an empty category_or_store it returns the "
+                "category and store ids to search. Reads only; it adds nothing to the store."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "category_or_store": {
+                        "type": "string",
+                        "description": "Category or store id; empty to list the ids.",
+                    },
+                    "sort": {
+                        "type": "string",
+                        "enum": ["monthly_sales", "price"],
+                        "description": "monthly_sales for best sellers first; price for cheapest first.",
+                    },
+                    "page": {"type": "integer", "minimum": 1, "description": "Page number, from 1."},
+                },
+                "required": ["category_or_store", "sort", "page"],
+                "additionalProperties": False,
+            },
+        },
         # -- Inventory and order health --------------------------------------------
         {
             "name": "get_inventory_alerts",

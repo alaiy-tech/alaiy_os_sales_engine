@@ -16,11 +16,7 @@ def run(run):
 	listing = catalogue_api.categories_and_stores()
 	categories = {row["id"] for row in listing["categories"]}
 	stores = {row["id"] for row in listing["stores"]}
-	filters = {
-		"max_moq": gates.max_moq,
-		"min_supplier_rating": gates.min_supplier_rating,
-		"price": {"min": gates.min_ng_price, "max": gates.max_ng_price},
-	}
+	filters = gate_filters(gates)
 
 	for category in get_categories(customer):
 		by = "store_id" if category in stores else "category_id"
@@ -54,6 +50,15 @@ def run(run):
 			if not has_more or not products:
 				break
 			page += 1
+
+
+def gate_filters(gates):
+	required(gates, "max_moq", "min_supplier_rating", "min_ng_price", "max_ng_price")
+	return {
+		"max_moq": gates.max_moq,
+		"min_supplier_rating": gates.min_supplier_rating,
+		"price": {"min": gates.min_ng_price, "max": gates.max_ng_price},
+	}
 
 
 def wanted(customer, offer_id, reshow_days):
