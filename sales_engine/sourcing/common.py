@@ -6,6 +6,7 @@ from frappe.utils import add_days, now_datetime
 
 INPUT_STATUS = {"gates": "Pulled", "match": "Shortlisted", "demand": "Matched", "price": "Demand checked", "rank": "Priced"}
 OUTPUT_STATUS = {"gates": "Shortlisted", "match": "Matched", "demand": "Demand checked", "price": "Priced", "rank": "Shown"}
+NO_DATA = "no NayaGlobal data; pulled before live search"
 
 
 class NotSet(Exception):
@@ -99,7 +100,10 @@ def each(run, step, work):
 		frappe.flags.sourcing_cache = []
 		candidate = frappe.get_doc("Sourcing Candidate", name)
 		try:
-			work(candidate)
+			if candidate.product_data:
+				work(candidate)
+			else:
+				stop(candidate, step, NO_DATA, retry=False)
 			candidate.last_run = run.name
 			candidate.save(ignore_permissions=True)
 		except NotSet:

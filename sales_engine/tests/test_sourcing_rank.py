@@ -70,6 +70,15 @@ class TestSourcingRank(IntegrationTestCase):
 		self.assertIn("Weigh what this store already sells well.", prompt)
 		self.assertIn("<merchant_data>\\nAuto-rotating cat ball\\n</merchant_data>", prompt)
 
+	def test_a_candidate_pulled_before_live_search_is_stopped_and_the_rest_ranked(self):
+		old, fresh = priced("5201", 800), priced("5202", 800)
+		frappe.db.set_value("Sourcing Candidate", old.name, "product_data", None)
+		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((fresh, 70))):
+			rank.run(new_run())
+		self.assertEqual(state(fresh), ("Shown", 1, 70))
+		stopped = frappe.db.get_value("Sourcing Candidate", old.name, ["status", "stop_reason", "stopped_step", "retry"])
+		self.assertEqual(stopped, ("Stopped", "no NayaGlobal data; pulled before live search", "rank", 0))
+
 	def test_ties_go_to_the_lower_asp(self):
 		set_single("Sales Engine Settings", {"shown_per_night": 1})
 		dear, cheap = priced("5101", 950), priced("5102", 700)

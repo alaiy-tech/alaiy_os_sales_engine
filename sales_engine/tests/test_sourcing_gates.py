@@ -125,3 +125,11 @@ class TestSourcingGates(IntegrationTestCase):
 		gates.run(new_run())
 		candidate = frappe.get_doc("Sourcing Candidate", stale.name)
 		self.assertEqual((candidate.status, candidate.retry, candidate.stop_reason), ("Stopped", 0, "76: variant 76 is no longer offered by NayaGlobal"))
+
+	def test_a_candidate_pulled_before_live_search_is_stopped_with_the_reason(self):
+		from sales_engine.tests.sourcing_fixtures import CUSTOMER
+
+		old = frappe.get_doc({"doctype": "Sourcing Candidate", "customer": CUSTOMER, "offer_id": "7901", "status": "Pulled", "variants": [{"variant_id": "79011"}]}).insert(ignore_permissions=True)
+		gates.run(new_run())
+		stopped = frappe.db.get_value("Sourcing Candidate", old.name, ["status", "stop_reason", "stopped_step", "retry"])
+		self.assertEqual(stopped, ("Stopped", "no NayaGlobal data; pulled before live search", "gates", 0))

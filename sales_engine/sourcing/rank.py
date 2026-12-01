@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage
 
 from sales_engine import merchant
 from sales_engine.listing import draft
-from sales_engine.sourcing.common import NotSet, count, missing, note_error, required, retailer
+from sales_engine.sourcing.common import NO_DATA, NotSet, count, missing, note_error, required, retailer, stop
 from sales_engine.sourcing.product import variant_values
 from sales_engine.vendor.merchant_agent.fencing import MERCHANT_FENCE
 from sales_engine.vendor.merchant_agent.types import MerchantSessionState
@@ -52,6 +52,12 @@ def run(run):
 		raise NotSet("not set: " + ", ".join(unset))
 	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": ["in", ["Priced", "Shown"]]}, order_by="creation asc", pluck="name")
 	candidates = [frappe.get_doc("Sourcing Candidate", name) for name in names]
+	for candidate in [candidate for candidate in candidates if not candidate.product_data]:
+		stop(candidate, "rank", NO_DATA, retry=False)
+		candidate.rank = 0
+		candidate.save(ignore_permissions=True)
+		count(run, "rank", "stopped")
+		candidates.remove(candidate)
 	for candidate in candidates:
 		candidate.new_listing = 1 if any(row.passed and row.new_listing for row in candidate.variants) else 0
 
