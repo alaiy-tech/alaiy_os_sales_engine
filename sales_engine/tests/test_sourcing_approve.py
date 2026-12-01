@@ -4,6 +4,7 @@ import frappe
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 from frappe.tests import IntegrationTestCase
 
+from sales_engine.listing import draft
 from sales_engine.sourcing import approve, price
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, SUPPLIER, gated, no_commit, product, set_single, set_up_store, variant
 from sales_engine.tests.test_sourcing_records import make_user
@@ -104,9 +105,9 @@ class TestSourcingApprove(IntegrationTestCase):
 		candidate.update({"new_listing": 1, "listing_status": "Drafted"})
 		for row in candidate.variants:
 			row.new_listing = 1
-			listings.draft_listing(row.item, title=f"Ball {row.variant_id}", price=649, quantity=0, product=row.item, images=[{"url": "/files/m.png", "is_main": 1}], connection=STORE, ignore_permissions=True)
+			listings.draft_listing(draft.child_sku(candidate, row), title=f"Ball {row.variant_id}", price=649, quantity=0, product=row.item, images=[{"url": "/files/m.png", "is_main": 1}], connection=STORE, ignore_permissions=True)
 		candidate.save(ignore_permissions=True)
-		return {row.variant_id: row.item for row in candidate.variants}
+		return {row.variant_id: draft.child_sku(candidate, row) for row in candidate.variants}
 
 	def test_a_new_listing_waits_for_its_draft(self):
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "new_listing", 1)
@@ -131,7 +132,7 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Amazon Product Listing", skus["21"], ["price", "quantity"]), (649, 30))
 		self.assertFalse(frappe.db.exists("Amazon Product Listing", skus["22"]))
 		rows = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
-		self.assertEqual((rows["21"].item, rows["22"].item, rows["21"].offer), (skus["21"], skus["22"], None))
+		self.assertEqual((draft.child_sku(self.candidate, rows["21"]), draft.child_sku(self.candidate, rows["22"]), rows["21"].offer), (skus["21"], skus["22"], None))
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Approved")
 		self.assertFalse(frappe.db.exists(PROPOSAL, {"kind": "list_product", "sourcing_candidate": self.candidate.name}))
 
@@ -174,12 +175,11 @@ class TestSourcingApprove(IntegrationTestCase):
 		skus = self.drafted_gap()
 		approve.reject(self.candidate.name, "Not for this store")
 		self.assertFalse(any(frappe.db.exists("Amazon Product Listing", sku) for sku in skus.values()))
-		self.assertEqual({row.variant_id: row.item for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}, skus)
-		self.assertTrue(all(frappe.db.exists("Item", sku) for sku in skus.values()))
+		rows = frappe.get_doc("Sourcing Candidate", self.candidate.name).variants
+		self.assertEqual({row.variant_id: draft.child_sku(self.candidate, row) for row in rows}, skus)
+		self.assertTrue(all(frappe.db.exists("Item", row.item) for row in rows))
 
 	def test_family_approval_is_refused(self):
-		from sales_engine.listing import draft
-
 		skus = self.drafted_gap()
 		parent = draft.parent_sku(self.candidate)
 		listings.draft_listing(parent, title="Ball", quantity=0, connection=STORE, ignore_permissions=True)

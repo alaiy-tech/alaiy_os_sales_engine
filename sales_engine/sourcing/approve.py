@@ -43,10 +43,10 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	new_kept = [v for v in keep if gap(candidate, rows[v])]
 	if new_kept and candidate.listing_status != "Drafted":
 		frappe.throw(NOT_DRAFTED.get(candidate.listing_status, NOT_DRAFTED[None]))
-	undrafted = [v for v in new_kept if not (rows[v].item and frappe.db.exists("Amazon Product Listing", rows[v].item))]
+	undrafted = [v for v in new_kept if not (rows[v].item and frappe.db.exists("Amazon Product Listing", draft.child_sku(candidate, rows[v])))]
 	if undrafted:
 		frappe.throw(f"Variant {', '.join(undrafted)} has no listing draft; draft the listing again, then approve.")
-	if any(frappe.db.get_value("Amazon Product Listing", rows[v].item, "parent_listing") for v in new_kept):
+	if any(frappe.db.get_value("Amazon Product Listing", draft.child_sku(candidate, rows[v]), "parent_listing") for v in new_kept):
 		frappe.throw("variation families are not supported by the connector yet")
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "stock_buffer", "max_listed_qty", "fulfillment_channel", "price_cap")
@@ -63,7 +63,7 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	candidate.decided_by = frappe.session.user
 	candidate.decided_on = now_datetime()
 	if candidate.new_listing:
-		discard_drafts(row.item for row in candidate.variants if gap(candidate, row) and not row.kept)
+		discard_drafts(draft.child_sku(candidate, row) for row in candidate.variants if row.item and gap(candidate, row) and not row.kept)
 		for variant_id in new_kept:
 			frappe.db.set_value("Amazon Product Listing", offers[variant_id]["sku"], {"price": offers[variant_id]["price"], "quantity": offers[variant_id]["quantity"]})
 	candidate.save(ignore_permissions=True)
@@ -92,7 +92,7 @@ def kept_offer(candidate, row, gates, stock):
 	row.kept = 1
 	row.listed_qty = 0 if stock is None else max(0, min(row.stock - gates.stock_buffer, gates.max_listed_qty))
 	offer = {
-		"sku": row.item,
+		"sku": draft.child_sku(candidate, row) if gap(candidate, row) else row.item,
 		"asin": row.asin,
 		"product_type": row.product_type,
 		"price": row.asp,
@@ -124,7 +124,7 @@ def reject(candidate, reason):
 	candidate.decided_by = frappe.session.user
 	candidate.decided_on = now_datetime()
 	if candidate.new_listing:
-		discard_drafts([row.item for row in candidate.variants] + [draft.parent_sku(candidate)])
+		discard_drafts([draft.child_sku(candidate, row) for row in candidate.variants if row.item] + [draft.parent_sku(candidate)])
 	candidate.save(ignore_permissions=True)
 
 
