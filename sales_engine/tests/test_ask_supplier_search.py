@@ -37,10 +37,9 @@ class TestAskSupplierSearch(IntegrationTestCase):
 	def test_search_sends_the_gates_filters(self):
 		api = FakeBuyerApi(stores=["naya-pets"])
 		with patched_api(api), patch("alaiy_os_commerce.catalogue_api.list_products", return_value=(LISTED, False)) as listed:
-			outcome = self.search("naya-pets", "price", 2)
+			outcome = self.search("naya-pets", "monthly_sales", 2)
 		gates = frappe.get_single("Sourcing Gates")
 		listed.assert_called_once_with("store_id", "naya-pets", {"max_moq": gates.max_moq, "min_supplier_rating": gates.min_supplier_rating, "price": {"min": gates.min_ng_price, "max": gates.max_ng_price}}, 2)
-		self.assertLess(outcome.result_text.index("9002"), outcome.result_text.index("9001"))
 		for text in ("Cat ball", "180", "INR", "https://img.example.test/9001.jpg", "2400"):
 			self.assertIn(text, outcome.result_text)
 

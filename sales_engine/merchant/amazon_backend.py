@@ -602,8 +602,6 @@ class AmazonMerchantBackend(MerchantBackend):
 			}
 			for product in products
 		]
-		if sort == "price":
-			rows.sort(key=lambda row: (row["price"] is None, row["price"] or 0))
 		return {"products": rows, "has_more": has_more}
 
 	async def get_order_issues(self, session: MerchantSessionContext) -> list[OrderIssue]:

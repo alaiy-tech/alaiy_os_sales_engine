@@ -255,8 +255,8 @@ def build_tools(
                     },
                     "sort": {
                         "type": "string",
-                        "enum": ["monthly_sales", "price"],
-                        "description": "monthly_sales for best sellers first; price for cheapest first.",
+                        "enum": ["monthly_sales"],
+                        "description": "monthly_sales: best sellers first, the only order the catalogue offers.",
                     },
                     "page": {"type": "integer", "minimum": 1, "description": "Page number, from 1."},
                 },
