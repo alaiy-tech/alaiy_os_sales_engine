@@ -84,7 +84,7 @@ def set_up_store():
 	set_single("Sourcing Gates", GATES)
 
 
-def agent_scores_everything(prompt, web_search):
+def agent_scores_everything(prompt, web_search, record):
 	names = frappe.get_all("Sourcing Candidate", filters={"status": ["in", ["Priced", "Shown"]]}, pluck="name")
 	ranked = [{"candidate": name, "score": 50, "reason": "Sells", "signals": []} for name in names if f'"{name}"' in prompt]
 	return json.dumps({"ranked": ranked})
