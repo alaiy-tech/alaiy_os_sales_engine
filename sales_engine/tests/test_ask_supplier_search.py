@@ -53,6 +53,7 @@ class TestAskSupplierSearch(IntegrationTestCase):
 	def test_search_writes_nothing(self):
 		tables = ("Sourcing Candidate", "Item", "Supplier Product")
 		before = [frappe.db.count(table) for table in tables]
-		with patched_api(FakeBuyerApi()), patch("alaiy_os_commerce.catalogue_api.list_products", return_value=(LISTED, False)):
-			self.search("pet-supplies")
-		self.assertEqual([frappe.db.count(table) for table in tables], before)
+		for query in ("", "pet-supplies"):
+			with patched_api(FakeBuyerApi()), patch("alaiy_os_commerce.catalogue_api.list_products", return_value=(LISTED, False)):
+				self.search(query)
+			self.assertEqual([frappe.db.count(table) for table in tables], before, query)
