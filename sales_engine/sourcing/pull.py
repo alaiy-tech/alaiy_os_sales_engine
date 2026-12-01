@@ -9,7 +9,8 @@ from sales_engine.sourcing.common import NotSet, count, note_error, required, re
 def run(run):
 	settings = frappe.get_single("Sales Engine Settings")
 	gates = frappe.get_single("Sourcing Gates")
-	required(settings, "products_per_category")
+	if not run.products_asked:
+		required(settings, "products_per_category")
 	required(gates, "max_moq", "min_supplier_rating", "min_ng_price", "max_ng_price", "reshow_days")
 	required(catalogue_api.settings(), "base_url", "api_key")
 	customer = retailer()
