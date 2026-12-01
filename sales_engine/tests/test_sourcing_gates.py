@@ -1,7 +1,9 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from sales_engine.tests.sourcing_fixtures import gated, no_commit, product, set_up_store, variant
+from sales_engine.sourcing import gates
+from sales_engine.sourcing import run as nightly_run
+from sales_engine.tests.sourcing_fixtures import FakeBuyerApi, gated, new_run, no_commit, patched_api, product, set_up_store, variant
 
 
 def results(candidate, check_name):
@@ -95,3 +97,24 @@ class TestSourcingGates(IntegrationTestCase):
 		self.assertEqual(results(generic, "Brand")[0].result, "pass")
 		famous = gated(product("8013", [variant("73", "Red")], brand="tupperware"))
 		self.assertEqual(results(famous, "Brand")[0].result, "fail")
+
+	def test_a_variant_no_longer_offered_fails_and_the_others_carry_on(self):
+		stale = gated(product("8020", [variant("74", "Red", weight=None), variant("75", "Blue", weight=None)]))
+		self.assertEqual((stale.status, stale.retry), ("Stopped", 1))
+		with patched_api(FakeBuyerApi([product("8020", [variant("74", "Red")])])):
+			nightly_run.retry_stopped(new_run())
+		run = new_run()
+		gates.run(run)
+		candidate = frappe.get_doc("Sourcing Candidate", stale.name)
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual((candidate.status, rows["74"].passed, rows["75"].passed), ("Shortlisted", 1, 0))
+		self.assertEqual([(c.result, c.reason) for c in candidate.checks if c.variant_id == "75"], [("fail", "variant 75 is no longer offered by NayaGlobal")])
+		self.assertFalse(run.errors)
+
+	def test_a_product_whose_only_variant_is_no_longer_offered_is_not_retried(self):
+		stale = gated(product("8021", [variant("76", "Red", weight=None)]))
+		with patched_api(FakeBuyerApi([product("8021", [variant("77", "Blue")])])):
+			nightly_run.retry_stopped(new_run())
+		gates.run(new_run())
+		candidate = frappe.get_doc("Sourcing Candidate", stale.name)
+		self.assertEqual((candidate.status, candidate.retry, candidate.stop_reason), ("Stopped", 0, "76: variant 76 is no longer offered by NayaGlobal"))

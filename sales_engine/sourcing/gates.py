@@ -107,15 +107,19 @@ def run(run):
 
 
 def gate(candidate, gates):
+	offered = {str(values.supplier_product_id): values for values in product.all_values(candidate)}
 	failures = []
-	for check_name, result, reason in product_results(candidate, product.all_values(candidate), gates):
+	for check_name, result, reason in product_results(candidate, list(offered.values()), gates):
 		check(candidate, "gates", check_name, result, reason)
 		if result != "pass":
 			failures.append((result, reason))
 
 	variant_failures = []
 	for row in candidate.variants:
-		results = variant_results(row, product.variant_values(candidate, row.variant_id), gates)
+		if row.variant_id in offered:
+			results = variant_results(row, offered[row.variant_id], gates)
+		else:
+			results = [("Offered", "fail", f"variant {row.variant_id} is no longer offered by NayaGlobal")]
 		for check_name, result, reason in results:
 			check(candidate, "gates", check_name, result, reason, row.variant_id)
 		row.passed = 1 if all(result in OK for _, result, _ in results) else 0
