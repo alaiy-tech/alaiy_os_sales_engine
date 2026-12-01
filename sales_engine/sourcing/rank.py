@@ -226,15 +226,17 @@ def ask_agent(prompt, web_search, record):
 	)
 	agent._tools = [tool for tool in agent._tools if not changes_or_presents(tool["name"])]
 	history = []
-	asyncio.run(
-		agent.run_turn(
-			history=history,
-			user_text=prompt,
-			session=merchant.session_context(frappe.generate_hash(length=16)),
-			state=MerchantSessionState(),
+	try:
+		asyncio.run(
+			agent.run_turn(
+				history=history,
+				user_text=prompt,
+				session=merchant.session_context(frappe.generate_hash(length=16)),
+				state=MerchantSessionState(),
+			)
 		)
-	)
-	record.tool_calls = frappe.as_json(tool_calls(history))
+	finally:
+		record.tool_calls = frappe.as_json(tool_calls(history))
 	for message in reversed(history):
 		if isinstance(message, AIMessage):
 			content = message.content if isinstance(message.content, list) else [{"type": "text", "text": message.content}]
@@ -246,12 +248,26 @@ def ask_agent(prompt, web_search, record):
 
 def tool_calls(history):
 	outputs = {message.tool_call_id: message.content for message in history if isinstance(message, ToolMessage)}
-	return [
-		{"name": call["name"], "input": call["args"], "output": str(outputs[call["id"]])[:2000] if call["id"] in outputs else None}
-		for message in history
-		if isinstance(message, AIMessage)
-		for call in message.tool_calls
-	]
+	calls = []
+	for message in history:
+		if not isinstance(message, AIMessage):
+			continue
+		blocks = [block for block in message.content if isinstance(block, dict)] if isinstance(message.content, list) else []
+		results = {block["tool_use_id"]: block.get("content") for block in blocks if block.get("type") == "web_search_tool_result"}
+		for block in blocks:
+			if block.get("type") == "server_tool_use":
+				output = search_summary(results[block["id"]])[:2000] if block["id"] in results else None
+				calls.append({"name": block["name"], "input": block.get("input"), "output": output})
+		for call in message.tool_calls:
+			output = str(outputs[call["id"]])[:2000] if call["id"] in outputs else None
+			calls.append({"name": call["name"], "input": call["args"], "output": output})
+	return calls
+
+
+def search_summary(content):
+	if not isinstance(content, list):
+		return str(content)
+	return "\n".join(f"{result.get('title')} {result.get('url')}" for result in content if isinstance(result, dict))
 
 
 def changes_or_presents(name):

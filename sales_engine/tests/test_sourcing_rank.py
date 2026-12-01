@@ -207,6 +207,39 @@ class TestSourcingRank(IntegrationTestCase):
 		calls = frappe.parse_json(frappe.db.get_value("Rank Agent Run", row.name, "tool_calls"))
 		self.assertEqual([(call["name"], call["input"], len(call["output"])) for call in calls], [("query_metrics", {"by": "category"}, 2000)])
 
+	def test_web_searches_are_logged_with_their_query_and_results(self):
+		answer = '{"ranked": []}'
+		ending = [
+			AIMessage(content=[
+				{"type": "server_tool_use", "id": "srv1", "name": "web_search", "input": {"query": "cat toy trends India"}},
+				{"type": "web_search_tool_result", "tool_use_id": "srv1", "content": [
+					{"type": "web_search_result", "title": "Cat toys sell", "url": "https://example.test/a", "encrypted_content": "x" * 5000},
+					{"type": "web_search_result", "title": "Pet trends", "url": "https://example.test/b", "encrypted_content": "y"},
+				]},
+				{"type": "server_tool_use", "id": "srv2", "name": "web_search", "input": {"query": "Diwali gifts"}},
+				{"type": "web_search_tool_result", "tool_use_id": "srv2", "content": {"type": "web_search_tool_result_error", "error_code": "max_uses_exceeded"}},
+				{"type": "text", "text": answer},
+			]),
+		]
+		record = frappe.new_doc("Rank Agent Run")
+		with patch("sales_engine.merchant.build_backend"), patch("sales_engine.merchant.runtime.LangChainMerchantAgent.run_turn", fake_turn({}, ending)):
+			rank.ask_agent("Score these.", True, record)
+		calls = frappe.parse_json(record.tool_calls)
+		self.assertEqual([(call["name"], call["input"]) for call in calls], [("web_search", {"query": "cat toy trends India"}), ("web_search", {"query": "Diwali gifts"})])
+		self.assertEqual(calls[0]["output"], "Cat toys sell https://example.test/a\nPet trends https://example.test/b")
+		self.assertIn("max_uses_exceeded", calls[1]["output"])
+
+	def test_an_agent_that_fails_keeps_the_calls_made_before(self):
+		async def run_turn(agent, *, history, user_text, session, state, **kwargs):
+			history.append(AIMessage(content="", tool_calls=[{"name": "query_metrics", "args": {"by": "category"}, "id": "t1"}]))
+			history.append(ToolMessage(content="rows", tool_call_id="t1"))
+			raise RuntimeError("the model stream broke")
+
+		record = frappe.new_doc("Rank Agent Run")
+		with patch("sales_engine.merchant.build_backend"), patch("sales_engine.merchant.runtime.LangChainMerchantAgent.run_turn", run_turn):
+			self.assertRaises(RuntimeError, rank.ask_agent, "Score these.", False, record)
+		self.assertEqual(frappe.parse_json(record.tool_calls), [{"name": "query_metrics", "input": {"by": "category"}, "output": "rows"}])
+
 	def test_a_rejected_then_accepted_pair_logs_two_rows(self):
 		first, second = priced("5811", 800), priced("5812", 800)
 		with patch("sales_engine.sourcing.rank.ask_agent", side_effect=[reply((first, 60)), reply((first, 60), (second, 75))]):
