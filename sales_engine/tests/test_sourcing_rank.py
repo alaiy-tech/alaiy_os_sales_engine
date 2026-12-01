@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from langchain_core.messages import AIMessage, ToolMessage
 
 from sales_engine.sourcing import rank
 from sales_engine.sourcing.common import NotSet
@@ -28,6 +29,14 @@ def reply(*scores):
 
 def state(candidate):
 	return frappe.db.get_value("Sourcing Candidate", candidate.name, ["status", "rank", "agent_score"])
+
+
+def fake_turn(seen, ending):
+	async def run_turn(agent, *, history, user_text, session, state, **kwargs):
+		seen["tools"] = [tool["name"] for tool in agent._tools]
+		history.extend(ending)
+
+	return run_turn
 
 
 class TestSourcingRank(IntegrationTestCase):
@@ -116,6 +125,38 @@ class TestSourcingRank(IntegrationTestCase):
 				rank.run(new_run())
 			ask.assert_not_called()
 		self.assertEqual(state(waiting), ("Priced", 0, 0))
+
+	def test_the_rank_agent_reads_alerts_and_orders_but_changes_nothing(self):
+		seen = {}
+		with patch("sales_engine.merchant.build_backend"), patch("sales_engine.merchant.runtime.LangChainMerchantAgent.run_turn", fake_turn(seen, [AIMessage(content='{"ranked": []}')])):
+			rank.ask_agent("Score these.", False)
+		self.assertIn("get_inventory_alerts", seen["tools"])
+		self.assertIn("get_order_issues", seen["tools"])
+		self.assertIn("query_metrics", seen["tools"])
+		changing = [name for name in seen["tools"] if name.startswith(("stage_", "present_")) or name in ("apply_change", "discard_change", "save_memory")]
+		self.assertEqual(changing, [])
+
+	def test_the_reply_is_the_last_ai_text_even_after_a_chips_call(self):
+		answer = '{"ranked": [{"candidate": "SC-1", "score": 70, "reason": "Sells", "signals": []}]}'
+		ending = [
+			AIMessage(content=[{"type": "thinking", "thinking": "Reading store sales"}, {"type": "text", "text": answer}], tool_calls=[{"name": "present_suggestions", "args": {}, "id": "chips"}]),
+			ToolMessage(content="ok", tool_call_id="chips"),
+		]
+		with patch("sales_engine.merchant.build_backend"), patch("sales_engine.merchant.runtime.LangChainMerchantAgent.run_turn", fake_turn({}, ending)):
+			self.assertEqual(rank.ask_agent("Score these.", True), answer)
+
+	def test_an_agent_error_stops_at_once_with_its_traceback(self):
+		for error in (RuntimeError("Anthropic is down"), ValueError("the model stream broke")):
+			waiting = priced("5701", 800)
+			run = new_run()
+			with patch("sales_engine.sourcing.rank.ask_agent", side_effect=error) as ask:
+				rank.run(run)
+			self.assertEqual(ask.call_count, 1)
+			self.assertIn("rank: nothing shown tonight: Traceback", run.errors)
+			self.assertIn(str(error), run.errors)
+			self.assertNotIn("rank reply rejected", run.errors)
+			self.assertEqual(state(waiting), ("Priced", 0, 0))
+			frappe.delete_doc("Sourcing Candidate", waiting.name, force=True)
 
 	def test_web_search_follows_the_setting(self):
 		waiting = priced("5501", 800)

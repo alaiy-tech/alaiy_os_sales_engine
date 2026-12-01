@@ -4,6 +4,7 @@ import re
 
 import frappe
 from frappe.utils import now_datetime, today
+from langchain_core.messages import AIMessage
 
 from sales_engine import merchant
 from sales_engine.listing import draft
@@ -12,7 +13,9 @@ from sales_engine.sourcing.product import variant_values
 from sales_engine.vendor.merchant_agent.fencing import MERCHANT_FENCE
 from sales_engine.vendor.merchant_agent.types import MerchantSessionState
 
-READ_ONLY = {"enable_listing_edits": False, "enable_inventory": False, "enable_pricing": False, "enable_campaigns": False}
+# Inventory stays on so the agent can read stock alerts and order issues; every tool that
+# stages, applies, discards, presents or saves a memory is then taken off its list.
+RANK_CONFIG = {"enable_listing_edits": False, "enable_inventory": True, "enable_pricing": False, "enable_campaigns": False, "staging_followthrough_gate": False}
 REPLY_INSTRUCTIONS = "Reply with one JSON object and nothing else: no prose, no Markdown, no code fence."
 VARIANT_FIELDS = ("asp", "buy_box", "buy_box_gap", "offers", "nlc", "lane", "bsr", "monthly_sold", "rating", "reviews", "stock")
 PROMPT = """Score each product below for this retailer's Amazon store: how well will it sell?
@@ -34,6 +37,10 @@ Products:
 Score every product exactly once. Reply with this JSON object only:
 {{"ranked": [{{"candidate": "the product's candidate id", "score": a whole number from 0 to 100, "reason": "one or two lines naming the evidence", "signals": ["what you used, for example store sales: Pet toys"]}}]}}"""
 WEB = " Use web search for trends and upcoming Indian festivals and sale events."
+class RejectedReply(ValueError):
+	pass
+
+
 RETRY = "\n\nYour last reply was not accepted: {why}. Reply again with the JSON object only."
 
 
@@ -56,7 +63,7 @@ def run(run):
 				ranked[entry["candidate"]] = entry
 			count(run, "rank", "agent calls")
 	except Exception as error:
-		why = str(error) if isinstance(error, (ValueError, NotSet)) else frappe.get_traceback()
+		why = str(error) if isinstance(error, (RejectedReply, NotSet)) else frappe.get_traceback()
 		note_error(run, f"rank: nothing shown tonight: {why}")
 		for candidate in candidates:
 			if candidate.status == "Shown":
@@ -96,9 +103,10 @@ def ask(settings, batch):
 		products=json.dumps([facts(candidate) for candidate in batch], indent=1, ensure_ascii=False),
 	)
 	names = [candidate.name for candidate in batch]
+	reply = ask_agent(prompt, bool(settings.web_search_for_ranking))
 	try:
-		return check_reply(ask_agent(prompt, bool(settings.web_search_for_ranking)), names)
-	except ValueError as error:
+		return check_reply(reply, names)
+	except RejectedReply as error:
 		return check_reply(ask_agent(prompt + RETRY.format(why=error), bool(settings.web_search_for_ranking)), names)
 
 
@@ -162,7 +170,7 @@ def check_reply(text, names):
 
 
 def reject(why):
-	raise ValueError(f"rank reply rejected: {why}")
+	raise RejectedReply(f"rank reply rejected: {why}")
 
 
 def lowest_asp(candidate):
@@ -173,15 +181,18 @@ def ask_agent(prompt, web_search):
 	from sales_engine.merchant.runtime import LangChainMerchantAgent
 
 	doc = merchant.settings()
-	required(doc, "anthropic_api_key")
-	config = merchant.build_config(doc).model_copy(update={**READ_ONLY, "enable_web_search": web_search})
+	key = doc.get_password("anthropic_api_key", raise_exception=False)
+	if not key:
+		raise NotSet("not set: anthropic_api_key")
+	config = merchant.build_config(doc).model_copy(update={**RANK_CONFIG, "enable_web_search": web_search})
 	agent = LangChainMerchantAgent(
 		backend=merchant.build_backend(config),
 		config=config,
-		api_key=doc.get_password("anthropic_api_key"),
+		api_key=key,
 		fallbacks=bool(doc.refusal_fallback),
 		reply_instructions=REPLY_INSTRUCTIONS,
 	)
+	agent._tools = [tool for tool in agent._tools if not changes_or_presents(tool["name"])]
 	history = []
 	asyncio.run(
 		agent.run_turn(
@@ -191,7 +202,14 @@ def ask_agent(prompt, web_search):
 			state=MerchantSessionState(),
 		)
 	)
-	content = history[-1].content
-	if isinstance(content, str):
-		return content
-	return "".join(block.get("text", "") for block in content if block.get("type") == "text")
+	for message in reversed(history):
+		if isinstance(message, AIMessage):
+			content = message.content if isinstance(message.content, list) else [{"type": "text", "text": message.content}]
+			text = "".join(block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text")
+			if text.strip():
+				return text
+	return ""
+
+
+def changes_or_presents(name):
+	return name.startswith(("stage_", "present_")) or name in ("apply_change", "discard_change", "save_memory")
