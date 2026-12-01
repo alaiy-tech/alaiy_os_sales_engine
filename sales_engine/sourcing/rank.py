@@ -17,7 +17,7 @@ from sales_engine.vendor.merchant_agent.types import MerchantSessionState
 # stages, applies, discards, presents or saves a memory is then taken off its list.
 RANK_CONFIG = {"enable_listing_edits": False, "enable_inventory": True, "enable_pricing": False, "enable_campaigns": False, "staging_followthrough_gate": False}
 REPLY_INSTRUCTIONS = "Reply with one JSON object and nothing else: no prose, no Markdown, no code fence."
-VARIANT_FIELDS = ("asp", "buy_box", "buy_box_gap", "offers", "nlc", "lane", "bsr", "monthly_sold", "rating", "reviews", "stock")
+VARIANT_FIELDS = ("asp", "buy_box", "buy_box_gap", "offers", "sva", "lane", "bsr", "monthly_sold", "rating", "reviews", "stock")
 PROMPT = """Score each product below for this retailer's Amazon store: how well will it sell?
 Today is {today}.
 

@@ -19,7 +19,7 @@ def priced(offer_id, asp, status="Priced"):
 		"status": status,
 		"rank": 1 if status == "Shown" else 0,
 		"product_data": frappe.as_json(item),
-		"variants": [{"variant_id": f"{offer_id}1", "passed": 1, "asin": "B0RED", "asp": asp, "buy_box": 693, "buy_box_gap": asp - 693, "monthly_sold": 300}],
+		"variants": [{"variant_id": f"{offer_id}1", "passed": 1, "asin": "B0RED", "asp": asp, "buy_box": 693, "buy_box_gap": asp - 693, "monthly_sold": 300, "nlc": 207.8, "sva": 640}],
 	}).insert(ignore_permissions=True)
 
 
@@ -69,6 +69,15 @@ class TestSourcingRank(IntegrationTestCase):
 		prompt = ask.call_args.args[0]
 		self.assertIn("Weigh what this store already sells well.", prompt)
 		self.assertIn("<merchant_data>\\nAuto-rotating cat ball\\n</merchant_data>", prompt)
+
+	def test_the_prompt_carries_what_the_retailer_pays_and_never_alaiys_cost(self):
+		item = priced("5101", 800)
+		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((item, 50))) as ask:
+			rank.run(new_run())
+		prompt = ask.call_args.args[0]
+		self.assertIn('"sva": 640', prompt)
+		for name in ("nlc", "sv", "svc", "207.8"):
+			self.assertNotIn(f'"{name}"' if name != "207.8" else name, prompt)
 
 	def test_a_candidate_pulled_before_live_search_is_stopped_and_the_rest_ranked(self):
 		old, fresh = priced("5201", 800), priced("5202", 800)
