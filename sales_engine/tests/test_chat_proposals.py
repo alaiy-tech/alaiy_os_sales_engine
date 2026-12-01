@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import frappe
 import requests
+from alaiy_os_commerce.tests.utils import pin_exchange_rate
 from frappe.tests import IntegrationTestCase
 
 from sales_engine import api, merchant, pipeline
@@ -150,12 +151,18 @@ class TestChatProposals(IntegrationTestCase):
 		frappe.get_doc({"doctype": "Amazon Product Listing", "name": sku, "sku": sku, "connection": STORE, "asin": asin}).db_insert()
 
 	def test_unit_cost_is_the_supplier_cost_of_the_listings_item(self):
-		frappe.db.set_value("Supplier Product", {"item": self.red}, {"cost_price": 230, "currency": "INR"})
-		frappe.db.set_value("Supplier Product", {"item": self.green}, {"cost_price": 240, "currency": "INR"})
+		frappe.db.set_value("Item", self.red, {"supplier_cost": 230, "supplier_cost_currency": "INR"})
+		frappe.db.set_value("Item", self.green, {"supplier_cost": 240, "supplier_cost_currency": "INR"})
 		frappe.get_doc({"doctype": "Amazon Product Listing", "name": "_T-CHAT-COST", "sku": "_T-CHAT-COST", "connection": STORE, "product": self.red}).db_insert()
 		frappe.get_doc({"doctype": "Amazon Product Listing", "name": "_T-CHAT-ELSEWHERE", "sku": "_T-CHAT-ELSEWHERE", "connection": "_T-OTHER-STORE", "product": self.green}).db_insert()
 		costs = self.backend()._unit_costs(["_T-CHAT-COST", "_T-CHAT-ELSEWHERE", PAUSED])
 		self.assertEqual(costs, {"_T-CHAT-COST": 230, "_T-CHAT-ELSEWHERE": None, PAUSED: None})
+
+	def test_a_supplier_cost_in_another_currency_is_converted(self):
+		pin_exchange_rate("USD", "INR", 88)
+		frappe.db.set_value("Item", self.red, {"supplier_cost": 2.5, "supplier_cost_currency": "USD"})
+		frappe.get_doc({"doctype": "Amazon Product Listing", "name": "_T-CHAT-USD", "sku": "_T-CHAT-USD", "connection": STORE, "product": self.red}).db_insert()
+		self.assertEqual(self.backend()._unit_costs(["_T-CHAT-USD"]), {"_T-CHAT-USD": 220})
 
 	def test_a_listing_edit_may_change_only_content_fields(self):
 		self.listing(PAUSED, "B0PAUSE")

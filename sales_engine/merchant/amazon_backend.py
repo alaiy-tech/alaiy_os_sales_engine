@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import quote
 
 import frappe
+from alaiy_os_commerce.pricing import convert
 from alaiy_os_connector_amazon_sp_api import api as amazon_api
 from alaiy_os_connector_amazon_sp_api.spapi.auth import LwaError
 from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiError
@@ -446,12 +447,13 @@ class AmazonMerchantBackend(MerchantBackend):
 		supplier_cost: dict[str, float] = {}
 		if item_of:
 			for row in frappe.get_all(
-				"Supplier Product",
-				filters=[["item", "in", sorted(set(item_of.values()))]],
-				fields=["item", "cost_price", "currency"],
+				"Item",
+				filters=[["name", "in", sorted(set(item_of.values()))], ["supplier_cost", ">", 0]],
+				fields=["name", "supplier_cost", "supplier_cost_currency"],
 			):
-				if row["cost_price"] and row["currency"] == self._marketplace["currency"]:
-					supplier_cost.setdefault(row["item"], row["cost_price"])
+				supplier_cost[row["name"]] = convert(
+					row["supplier_cost"], row["supplier_cost_currency"], self._marketplace["currency"]
+				)
 		return {sku: supplier_cost.get(item_of.get(sku)) or (self._listings().get(sku) or {}).get("unit_cost") for sku in skus}
 
 	def _buy_box(self, start: date, end: date, segment: str | None, period: str) -> MetricSeries:
