@@ -147,7 +147,7 @@ class TestSourcingRank(IntegrationTestCase):
 	def test_the_rank_agent_reads_alerts_and_orders_but_changes_nothing(self):
 		seen = {}
 		with patch("sales_engine.merchant.build_backend"), patch("sales_engine.merchant.runtime.LangChainMerchantAgent.run_turn", fake_turn(seen, [AIMessage(content='{"ranked": []}')])):
-			rank.ask_agent("Score these.", False)
+			rank.ask_agent("Score these.", False, frappe.new_doc("Rank Agent Run"))
 		self.assertIn("get_inventory_alerts", seen["tools"])
 		self.assertIn("get_order_issues", seen["tools"])
 		self.assertIn("query_metrics", seen["tools"])
@@ -161,7 +161,7 @@ class TestSourcingRank(IntegrationTestCase):
 			ToolMessage(content="ok", tool_call_id="chips"),
 		]
 		with patch("sales_engine.merchant.build_backend"), patch("sales_engine.merchant.runtime.LangChainMerchantAgent.run_turn", fake_turn({}, ending)):
-			self.assertEqual(rank.ask_agent("Score these.", True), answer)
+			self.assertEqual(rank.ask_agent("Score these.", True, frappe.new_doc("Rank Agent Run")), answer)
 
 	def test_an_agent_error_stops_at_once_with_its_traceback(self):
 		for error in (RuntimeError("Anthropic is down"), ValueError("the model stream broke")):
@@ -185,3 +185,47 @@ class TestSourcingRank(IntegrationTestCase):
 		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((waiting, 50))) as ask:
 			rank.run(new_run())
 		self.assertIs(ask.call_args.args[1], False)
+
+	def test_an_accepted_call_logs_prompt_reply_and_tool_calls(self):
+		item = priced("5801", 800)
+		answer = reply((item, 55))
+		ending = [
+			AIMessage(content="", tool_calls=[{"name": "query_metrics", "args": {"by": "category"}, "id": "t1"}]),
+			ToolMessage(content="x" * 3000, tool_call_id="t1"),
+			AIMessage(content=answer),
+		]
+		run = new_run()
+		with patch("sales_engine.merchant.build_backend"), patch("sales_engine.merchant.runtime.LangChainMerchantAgent.run_turn", fake_turn({}, ending)):
+			rank.run(run)
+		rows = frappe.get_all("Rank Agent Run", fields=["name", "sourcing_run", "candidates", "prompt", "reply", "status", "error", "seconds"])
+		self.assertEqual(len(rows), 1)
+		row = rows[0]
+		self.assertEqual((row.status, row.sourcing_run, row.candidates, row.reply, row.error), ("Accepted", run.name, item.name, answer, None))
+		self.assertIn("Score each product below", row.prompt)
+		self.assertGreaterEqual(row.seconds, 0)
+		calls = frappe.parse_json(frappe.db.get_value("Rank Agent Run", row.name, "tool_calls"))
+		self.assertEqual([(call["name"], call["input"], len(call["output"])) for call in calls], [("query_metrics", {"by": "category"}, 2000)])
+
+	def test_a_rejected_then_accepted_pair_logs_two_rows(self):
+		first, second = priced("5811", 800), priced("5812", 800)
+		with patch("sales_engine.sourcing.rank.ask_agent", side_effect=[reply((first, 60)), reply((first, 60), (second, 75))]):
+			rank.run(new_run())
+		rows = frappe.get_all("Rank Agent Run", fields=["status", "error"], order_by="creation asc")
+		self.assertEqual([row.status for row in rows], ["Rejected", "Accepted"])
+		self.assertIn(f"{second.name} is missing", rows[0].error)
+
+	def test_an_agent_exception_logs_an_error_row_with_the_traceback(self):
+		priced("5821", 800)
+		with patch("sales_engine.sourcing.rank.ask_agent", side_effect=RuntimeError("Anthropic is down")):
+			rank.run(new_run())
+		rows = frappe.get_all("Rank Agent Run", fields=["status", "error"])
+		self.assertEqual([row.status for row in rows], ["Error"])
+		self.assertIn("Traceback", rows[0].error)
+		self.assertIn("Anthropic is down", rows[0].error)
+
+	def test_ask_works_without_a_run(self):
+		item = priced("5831", 800)
+		settings = frappe.get_single("Sales Engine Settings")
+		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((item, 50))):
+			rank.ask(settings, [item])
+		self.assertEqual(frappe.get_all("Rank Agent Run", fields=["sourcing_run"])[0].sourcing_run, None)

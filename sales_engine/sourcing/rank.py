@@ -1,10 +1,11 @@
 import asyncio
 import json
 import re
+import time
 
 import frappe
 from frappe.utils import now_datetime, today
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from sales_engine import merchant
 from sales_engine.listing import draft
@@ -65,7 +66,7 @@ def run(run):
 	try:
 		for start in range(0, len(candidates), settings.rank_batch_size):
 			batch = candidates[start : start + settings.rank_batch_size]
-			for entry in ask(settings, batch):
+			for entry in ask(settings, batch, run):
 				ranked[entry["candidate"]] = entry
 			count(run, "rank", "agent calls")
 	except Exception as error:
@@ -101,7 +102,7 @@ def run(run):
 		frappe.db.commit()
 
 
-def ask(settings, batch):
+def ask(settings, batch, run=None):
 	prompt = PROMPT.format(
 		today=today(),
 		instructions=settings.ranking_instructions,
@@ -109,11 +110,36 @@ def ask(settings, batch):
 		products=json.dumps([facts(candidate) for candidate in batch], indent=1, ensure_ascii=False),
 	)
 	names = [candidate.name for candidate in batch]
-	reply = ask_agent(prompt, bool(settings.web_search_for_ranking))
+	web_search = bool(settings.web_search_for_ranking)
 	try:
-		return check_reply(reply, names)
+		return attempt(prompt, names, web_search, run)
 	except RejectedReply as error:
-		return check_reply(ask_agent(prompt + RETRY.format(why=error), bool(settings.web_search_for_ranking)), names)
+		return attempt(prompt + RETRY.format(why=error), names, web_search, run)
+
+
+def attempt(prompt, names, web_search, run):
+	record = frappe.new_doc("Rank Agent Run")
+	record.sourcing_run = run.name if run else None
+	record.candidates = "\n".join(names)
+	record.prompt = prompt
+	started = time.monotonic()
+	try:
+		record.reply = ask_agent(prompt, web_search, record)
+		entries = check_reply(record.reply, names)
+		record.status = "Accepted"
+		return entries
+	except RejectedReply as error:
+		record.status = "Rejected"
+		record.error = str(error)
+		raise
+	except Exception:
+		record.status = "Error"
+		record.error = frappe.get_traceback()
+		raise
+	finally:
+		record.seconds = time.monotonic() - started
+		record.insert(ignore_permissions=True)
+		frappe.db.commit()
 
 
 def facts(candidate):
@@ -183,7 +209,7 @@ def lowest_asp(candidate):
 	return min(row.asp for row in candidate.variants if row.passed)
 
 
-def ask_agent(prompt, web_search):
+def ask_agent(prompt, web_search, record):
 	from sales_engine.merchant.runtime import LangChainMerchantAgent
 
 	doc = merchant.settings()
@@ -208,6 +234,7 @@ def ask_agent(prompt, web_search):
 			state=MerchantSessionState(),
 		)
 	)
+	record.tool_calls = frappe.as_json(tool_calls(history))
 	for message in reversed(history):
 		if isinstance(message, AIMessage):
 			content = message.content if isinstance(message.content, list) else [{"type": "text", "text": message.content}]
@@ -215,6 +242,16 @@ def ask_agent(prompt, web_search):
 			if text.strip():
 				return text
 	return ""
+
+
+def tool_calls(history):
+	outputs = {message.tool_call_id: message.content for message in history if isinstance(message, ToolMessage)}
+	return [
+		{"name": call["name"], "input": call["args"], "output": str(outputs[call["id"]])[:2000] if call["id"] in outputs else None}
+		for message in history
+		if isinstance(message, AIMessage)
+		for call in message.tool_calls
+	]
 
 
 def changes_or_presents(name):

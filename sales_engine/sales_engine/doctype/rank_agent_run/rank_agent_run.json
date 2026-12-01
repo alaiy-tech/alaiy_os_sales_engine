@@ -1,0 +1,84 @@
+{
+ "actions": [],
+ "creation": "2026-12-01 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "sourcing_run",
+  "status",
+  "seconds",
+  "candidates",
+  "prompt",
+  "reply",
+  "tool_calls",
+  "error"
+ ],
+ "fields": [
+  {
+   "fieldname": "sourcing_run",
+   "fieldtype": "Link",
+   "label": "Sourcing Run",
+   "options": "Sourcing Run",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Accepted\nRejected\nError",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "seconds",
+   "fieldtype": "Float",
+   "label": "Seconds",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "candidates",
+   "fieldtype": "Small Text",
+   "label": "Candidates"
+  },
+  {
+   "fieldname": "prompt",
+   "fieldtype": "Long Text",
+   "label": "Prompt"
+  },
+  {
+   "fieldname": "reply",
+   "fieldtype": "Long Text",
+   "label": "Reply"
+  },
+  {
+   "fieldname": "tool_calls",
+   "fieldtype": "JSON",
+   "label": "Tool calls"
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Long Text",
+   "label": "Error"
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-01 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Engine",
+ "name": "Rank Agent Run",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Admin",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}
