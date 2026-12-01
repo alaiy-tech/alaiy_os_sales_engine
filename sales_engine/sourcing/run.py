@@ -1,10 +1,13 @@
 import frappe
-from frappe.utils import now_datetime, today
+from frappe.utils import get_fullname, now_datetime, today
 
 from sales_engine.sourcing import demand, gates, match, price, pull, rank
 from sales_engine.sourcing.common import INPUT_STATUS, NotSet, note_error, required, retailer
 
 STEPS = [("pull", pull), ("gates", gates), ("match", match), ("demand", demand), ("price", price), ("rank", rank)]
+STEP_NAMES = ["retry", *(step for step, _module in STEPS)]
+MANUAL_ROLES = ["Admin", "System Manager"]
+MAX_PRODUCTS = 100
 
 
 def nightly():
@@ -23,15 +26,56 @@ def nightly():
 		alert(stale, 0)
 	if now.hour != settings.run_hour:
 		return
-	if frappe.db.exists("Sourcing Run", {"started": [">=", now.date()]}):
+	if frappe.db.exists("Sourcing Run", {"started": [">=", now.date()], "products_asked": 0}):
 		return
 	frappe.enqueue("sales_engine.sourcing.run.start", queue="long", timeout=settings.run_timeout_s)
 
 
-def start():
-	if frappe.db.exists("Sourcing Run", {"status": "Running", "started": [">=", today()]}):
-		frappe.throw("A sourcing run is already running today.")
-	run = frappe.get_doc({"doctype": "Sourcing Run", "status": "Running", "started": now_datetime(), "summary": "{}"}).insert(ignore_permissions=True)
+@frappe.whitelist(methods=["POST"])
+def start_now(products):
+	frappe.only_for(MANUAL_ROLES)
+	return {"products": queue(products, frappe.session.user)}
+
+
+def queue(products, started_by):
+	products = asked(products)
+	refuse_if_running()
+	settings = frappe.get_single("Sales Engine Settings")
+	required(settings, "run_timeout_s")
+	frappe.enqueue("sales_engine.sourcing.run.start", queue="long", timeout=settings.run_timeout_s, products=products, started_by=started_by)
+	return products
+
+
+def asked(products):
+	try:
+		products = int(str(products))
+	except ValueError:
+		frappe.throw(f"Pick between 1 and {MAX_PRODUCTS} products.")
+	if not 1 <= products <= MAX_PRODUCTS:
+		frappe.throw(f"Pick between 1 and {MAX_PRODUCTS} products.")
+	return products
+
+
+def refuse_if_running():
+	if frappe.db.exists("Sourcing Run", {"status": "Running"}):
+		frappe.throw("A sourcing run is already running.")
+
+
+def start(products=None, started_by=None):
+	if products is None:
+		if frappe.db.exists("Sourcing Run", {"status": "Running", "started": [">=", today()]}):
+			frappe.throw("A sourcing run is already running today.")
+	else:
+		products = asked(products)
+		refuse_if_running()
+	run = frappe.get_doc({
+		"doctype": "Sourcing Run",
+		"status": "Running",
+		"started": now_datetime(),
+		"summary": "{}",
+		"products_asked": products or 0,
+		"started_by": started_by,
+	}).insert(ignore_permissions=True)
 	frappe.db.commit()
 
 	for step, module in [("retry", None), *STEPS]:
@@ -54,6 +98,31 @@ def start():
 	if run.errors or not shown:
 		alert(run, shown)
 	return run.name
+
+
+@frappe.whitelist()
+def latest():
+	frappe.only_for(MANUAL_ROLES)
+	names = frappe.get_all("Sourcing Run", order_by="creation desc", limit=1, pluck="name")
+	if not names:
+		return None
+	run = frappe.get_doc("Sourcing Run", names[0])
+	summary = frappe.parse_json(run.summary or "{}")
+	stopped = {step: values["stopped"] for step, values in summary.items() if isinstance(values.get("stopped"), str)}
+	errors = (run.errors or "").splitlines()
+	return {
+		"name": run.name,
+		"status": run.status,
+		"started": run.started,
+		"finished": run.finished,
+		"products_asked": run.products_asked,
+		"started_by": get_fullname(run.started_by) if run.started_by else None,
+		"pulled": summary.get("pull", {}).get("added", 0),
+		"shown": summary.get("rank", {}).get("shown", 0),
+		"stopped_at": [step for step in STEP_NAMES if step in stopped or any(line.startswith(f"{step}: ") for line in errors)],
+		"stopped": stopped,
+		"errors": run.errors or "",
+	}
 
 
 def retry_stopped(run):

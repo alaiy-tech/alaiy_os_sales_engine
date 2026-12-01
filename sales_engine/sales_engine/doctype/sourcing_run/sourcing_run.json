@@ -7,6 +7,8 @@
   "started",
   "finished",
   "status",
+  "products_asked",
+  "started_by",
   "keepa_asins",
   "summary",
   "errors"
@@ -31,6 +33,20 @@
    "in_list_view": 1
   },
   {
+   "fieldname": "products_asked",
+   "fieldtype": "Int",
+   "label": "Products asked",
+   "description": "0 for the nightly run",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "started_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Started by",
+   "description": "Empty for the nightly run"
+  },
+  {
    "fieldname": "keepa_asins",
    "fieldtype": "Int",
    "label": "Keepa ASINs read"
@@ -48,7 +64,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-24 12:00:00.000000",
+ "modified": "2026-12-01 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Run",

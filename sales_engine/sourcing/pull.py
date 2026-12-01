@@ -18,38 +18,70 @@ def run(run):
 	stores = {row["id"] for row in listing["stores"]}
 	filters = gate_filters(gates)
 
+	sources = []
 	for category in get_categories(customer):
 		by = "store_id" if category in stores else "category_id"
 		if category not in categories | stores:
 			count(run, "pull", "unknown category")
 			note_error(run, f"pull: {category} is neither a NayaGlobal category nor a NayaGlobal store")
 			continue
+		sources.append((category, offers(by, category, filters)))
+
+	if run.products_asked:
+		pull_in_turn(run, customer, sources, gates.reshow_days)
+		return
+	for category, summaries in sources:
 		added = 0
-		page = 1
 		while added < settings.products_per_category:
-			products, has_more = catalogue_api.list_products(by, category, filters, page)
-			for summary in products:
-				if added == settings.products_per_category:
-					break
-				if not wanted(customer, summary["id"], gates.reshow_days):
-					count(run, "pull", "already a candidate")
-					continue
-				frappe.db.savepoint("sourcing_candidate")
-				try:
-					add(customer, category, catalogue_api.detail(summary["id"]), run)
-				except NotSet:
-					raise
-				except Exception:
-					frappe.db.rollback(save_point="sourcing_candidate")
-					note_error(run, f"pull: product {summary['id']}: {frappe.get_traceback()}")
-					count(run, "pull", "error")
-					continue
-				added += 1
-				count(run, "pull", "added")
-				frappe.db.commit()
-			if not has_more or not products:
+			summary = next(summaries, None)
+			if summary is None:
 				break
-			page += 1
+			if take(run, customer, category, summary, gates.reshow_days):
+				added += 1
+
+
+def pull_in_turn(run, customer, sources, reshow_days):
+	added = 0
+	while sources and added < run.products_asked:
+		for source in list(sources):
+			if added == run.products_asked:
+				break
+			category, summaries = source
+			for summary in summaries:
+				if take(run, customer, category, summary, reshow_days):
+					added += 1
+					break
+			else:
+				sources.remove(source)
+
+
+def offers(by, category, filters):
+	page = 1
+	while True:
+		products, has_more = catalogue_api.list_products(by, category, filters, page)
+		yield from products
+		if not has_more or not products:
+			return
+		page += 1
+
+
+def take(run, customer, category, summary, reshow_days):
+	if not wanted(customer, summary["id"], reshow_days):
+		count(run, "pull", "already a candidate")
+		return False
+	frappe.db.savepoint("sourcing_candidate")
+	try:
+		add(customer, category, catalogue_api.detail(summary["id"]), run)
+	except NotSet:
+		raise
+	except Exception:
+		frappe.db.rollback(save_point="sourcing_candidate")
+		note_error(run, f"pull: product {summary['id']}: {frappe.get_traceback()}")
+		count(run, "pull", "error")
+		return False
+	count(run, "pull", "added")
+	frappe.db.commit()
+	return True
 
 
 def gate_filters(gates):
