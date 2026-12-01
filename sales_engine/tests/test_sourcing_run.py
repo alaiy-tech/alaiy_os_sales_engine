@@ -9,6 +9,7 @@ from sales_engine.sourcing import run as nightly_run
 from sales_engine.tests.sourcing_fixtures import (
 	CUSTOMER,
 	FakeBuyerApi,
+	agent_scores_everything,
 	new_run,
 	no_commit,
 	patched_api,
@@ -28,7 +29,8 @@ def priced(offer_id, monthly_sold):
 		"customer": CUSTOMER,
 		"offer_id": offer_id,
 		"status": "Priced",
-		"variants": [{"variant_id": f"{offer_id}-1", "passed": 1, "monthly_sold": monthly_sold}],
+		"product_data": frappe.as_json(product(offer_id, [variant(f"{offer_id}-1", "Red")])),
+		"variants": [{"variant_id": f"{offer_id}-1", "passed": 1, "monthly_sold": monthly_sold, "asp": 800}],
 	}).insert(ignore_permissions=True)
 
 
@@ -39,20 +41,16 @@ class TestSourcingRun(IntegrationTestCase):
 		self.no_commit.start()
 		set_up_store()
 		frappe.db.delete("Sourcing Run")
+		self.agent = patch("sales_engine.sourcing.rank.ask_agent", side_effect=agent_scores_everything)
+		self.agent.start()
 
 	def tearDown(self):
+		self.agent.stop()
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
 		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
-
-	def test_rank_shows_only_the_settings_count(self):
-		set_single("Sales Engine Settings", {"shown_per_night": 2})
-		low, top, middle = priced("4001", 100), priced("4002", 300), priced("4003", 200)
-		rank.run(new_run())
-		states = {doc.offer_id: (doc.status, doc.rank) for doc in (frappe.get_doc("Sourcing Candidate", d.name) for d in (low, top, middle))}
-		self.assertEqual(states, {"4002": ("Shown", 1), "4003": ("Shown", 2), "4001": ("Priced", 0)})
 
 	def test_rank_drafts_a_shown_new_listing_once(self):
 		set_single("Sales Engine Settings", {"shown_per_night": 3})
@@ -204,12 +202,3 @@ class TestSourcingRun(IntegrationTestCase):
 		self.assertEqual(stale.status, "Shortlisted")
 		self.assertEqual(frappe.parse_json(stale.product_data)["variants"][0]["weight_kg"], 0.3)
 
-	def test_rank_uses_bsr_when_monthly_sold_is_missing(self):
-		set_single("Sales Engine Settings", {"shown_per_night": 1})
-		fast = priced("4602", 0)
-		slow = priced("4601", 0)
-		frappe.db.set_value("Sourcing Candidate Variant", {"parent": slow.name}, {"bsr": 40000, "missing": '["monthly_sold"]'})
-		frappe.db.set_value("Sourcing Candidate Variant", {"parent": fast.name}, {"bsr": 900, "missing": '["monthly_sold"]'})
-		rank.run(new_run())
-		self.assertEqual(frappe.db.get_value("Sourcing Candidate", fast.name, "status"), "Shown")
-		self.assertEqual(frappe.db.get_value("Sourcing Candidate", slow.name, "status"), "Priced")

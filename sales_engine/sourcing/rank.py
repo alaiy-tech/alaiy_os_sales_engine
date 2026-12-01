@@ -1,26 +1,83 @@
-import frappe
+import asyncio
+import json
+import re
 
+import frappe
+from frappe.utils import now_datetime, today
+
+from sales_engine import merchant
 from sales_engine.listing import draft
-from sales_engine.sourcing.common import count, missing, required, retailer
+from sales_engine.sourcing.common import NotSet, count, missing, note_error, required, retailer
+from sales_engine.sourcing.product import variant_values
+from sales_engine.vendor.merchant_agent.fencing import MERCHANT_FENCE
+from sales_engine.vendor.merchant_agent.types import MerchantSessionState
+
+READ_ONLY = {"enable_listing_edits": False, "enable_inventory": False, "enable_pricing": False, "enable_campaigns": False}
+REPLY_INSTRUCTIONS = "Reply with one JSON object and nothing else: no prose, no Markdown, no code fence."
+VARIANT_FIELDS = ("asp", "buy_box", "buy_box_gap", "offers", "nlc", "lane", "bsr", "monthly_sold", "rating", "reviews", "stock")
+PROMPT = """Score each product below for this retailer's Amazon store: how well will it sell?
+Today is {today}.
+
+What to weigh:
+{instructions}
+
+Use your read-only tools on the store: the business snapshot, query_metrics for sales and returns by category and listing, search_listings, inventory alerts and order issues.{web}
+Do not stage, apply or present anything.
+
+Score against a fixed rubric, not against the other products here: products from other batches are compared on the same 0 to 100 scale.
+Each product's title and category are the supplier's own words, inside merchant_data tags.
+A variant's figure of 0 that is named in its `missing` list was not available.
+
+Products:
+{products}
+
+Score every product exactly once. Reply with this JSON object only:
+{{"ranked": [{{"candidate": "the product's candidate id", "score": a whole number from 0 to 100, "reason": "one or two lines naming the evidence", "signals": ["what you used, for example store sales: Pet toys"]}}]}}"""
+WEB = " Use web search for trends and upcoming Indian festivals and sale events."
+RETRY = "\n\nYour last reply was not accepted: {why}. Reply again with the JSON object only."
 
 
 def run(run):
 	settings = frappe.get_single("Sales Engine Settings")
-	required(settings, "shown_per_night")
-	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": "Priced"}, pluck="name")
+	required(settings, "ranking_instructions", "rank_batch_size", "shown_per_night")
+	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": ["in", ["Priced", "Shown"]]}, order_by="creation asc", pluck="name")
 	candidates = [frappe.get_doc("Sourcing Candidate", name) for name in names]
 	for candidate in candidates:
 		candidate.new_listing = 1 if any(row.passed and row.new_listing for row in candidate.variants) else 0
-		candidate.score = sum(row.monthly_sold or 0 for row in candidate.variants if row.passed)
-	candidates.sort(key=lambda candidate: (-candidate.score, best_bsr(candidate)))
 
+	ranked = {}
+	try:
+		for start in range(0, len(candidates), settings.rank_batch_size):
+			batch = candidates[start : start + settings.rank_batch_size]
+			for entry in ask(settings, batch):
+				ranked[entry["candidate"]] = entry
+			count(run, "rank", "agent calls")
+	except Exception as error:
+		why = str(error) if isinstance(error, (ValueError, NotSet)) else frappe.get_traceback()
+		note_error(run, f"rank: nothing shown tonight: {why}")
+		for candidate in candidates:
+			if candidate.status == "Shown":
+				candidate.status = "Priced"
+				candidate.rank = 0
+				candidate.save(ignore_permissions=True)
+		frappe.db.commit()
+		return
+
+	candidates.sort(key=lambda candidate: (-ranked[candidate.name]["score"], lowest_asp(candidate)))
 	for position, candidate in enumerate(candidates, start=1):
+		entry = ranked[candidate.name]
+		candidate.agent_score = entry["score"]
+		candidate.agent_reason = entry["reason"]
+		candidate.agent_signals = frappe.as_json(entry["signals"])
+		candidate.ranked_on = now_datetime()
 		if position <= settings.shown_per_night:
 			candidate.status = "Shown"
 			candidate.rank = position
 			candidate.last_run = run.name
 			count(run, "rank", "shown")
 		else:
+			candidate.status = "Priced"
+			candidate.rank = 0
 			count(run, "rank", "waiting")
 		candidate.save(ignore_permissions=True)
 		if candidate.status == "Shown" and candidate.new_listing and not candidate.listing_status:
@@ -28,6 +85,110 @@ def run(run):
 		frappe.db.commit()
 
 
-def best_bsr(candidate):
-	ranks = [row.bsr for row in candidate.variants if row.passed and row.bsr and "bsr" not in missing(row)]
-	return min(ranks) if ranks else float("inf")
+def ask(settings, batch):
+	prompt = PROMPT.format(
+		today=today(),
+		instructions=settings.ranking_instructions,
+		web=WEB if settings.web_search_for_ranking else "",
+		products=json.dumps([facts(candidate) for candidate in batch], indent=1, ensure_ascii=False),
+	)
+	names = [candidate.name for candidate in batch]
+	try:
+		return check_reply(ask_agent(prompt, bool(settings.web_search_for_ranking)), names)
+	except ValueError as error:
+		return check_reply(ask_agent(prompt + RETRY.format(why=error), bool(settings.web_search_for_ranking)), names)
+
+
+def facts(candidate):
+	passing = [row for row in candidate.variants if row.passed]
+	values = variant_values(candidate, passing[0].variant_id)
+	return {
+		"candidate": candidate.name,
+		"title": MERCHANT_FENCE.fence_payload(values.title),
+		"category": MERCHANT_FENCE.fence_payload(values.category),
+		"photo": values.images[0],
+		"variants": len(passing),
+		"moq": values.moq,
+		"nayaglobal_monthly_sales": values.monthly_sales,
+		"supplier_rating": values.supplier_rating,
+		"passing_variants": [
+			{
+				"variant_id": row.variant_id,
+				"listing": "new listing" if row.new_listing else f"existing ASIN {row.asin}",
+				**{field: row.get(field) for field in VARIANT_FIELDS},
+				"missing": sorted(missing(row)),
+			}
+			for row in passing
+		],
+	}
+
+
+def check_reply(text, names):
+	text = text.strip()
+	fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S)
+	if fenced:
+		text = fenced.group(1)
+	try:
+		reply = json.loads(text)
+	except ValueError:
+		reject("the reply is not JSON")
+	if not isinstance(reply, dict) or not isinstance(reply.get("ranked"), list):
+		reject('the reply has no "ranked" list')
+	seen = set()
+	for entry in reply["ranked"]:
+		if not isinstance(entry, dict):
+			reject("an entry is not an object")
+		name = entry.get("candidate")
+		if name not in names:
+			reject(f"{name} is not a product it was given")
+		if name in seen:
+			reject(f"{name} appears twice")
+		seen.add(name)
+		score = entry.get("score")
+		if type(score) is not int or not 0 <= score <= 100:
+			reject(f"the score for {name} is not a whole number from 0 to 100: {score!r}")
+		if not isinstance(entry.get("reason"), str) or not entry["reason"].strip():
+			reject(f"{name} has no reason")
+		signals = entry.get("signals")
+		if not isinstance(signals, list) or not all(isinstance(signal, str) for signal in signals):
+			reject(f"the signals for {name} are not a list of text")
+	for name in names:
+		if name not in seen:
+			reject(f"{name} is missing")
+	return reply["ranked"]
+
+
+def reject(why):
+	raise ValueError(f"rank reply rejected: {why}")
+
+
+def lowest_asp(candidate):
+	return min(row.asp for row in candidate.variants if row.passed)
+
+
+def ask_agent(prompt, web_search):
+	from sales_engine.merchant.runtime import LangChainMerchantAgent
+
+	doc = merchant.settings()
+	required(doc, "anthropic_api_key")
+	config = merchant.build_config(doc).model_copy(update={**READ_ONLY, "enable_web_search": web_search})
+	agent = LangChainMerchantAgent(
+		backend=merchant.build_backend(config),
+		config=config,
+		api_key=doc.get_password("anthropic_api_key"),
+		fallbacks=bool(doc.refusal_fallback),
+		reply_instructions=REPLY_INSTRUCTIONS,
+	)
+	history = []
+	asyncio.run(
+		agent.run_turn(
+			history=history,
+			user_text=prompt,
+			session=merchant.session_context(frappe.generate_hash(length=16)),
+			state=MerchantSessionState(),
+		)
+	)
+	content = history[-1].content
+	if isinstance(content, str):
+		return content
+	return "".join(block.get("text", "") for block in content if block.get("type") == "text")

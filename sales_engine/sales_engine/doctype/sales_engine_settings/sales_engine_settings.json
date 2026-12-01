@@ -114,6 +114,8 @@
   "run_timeout_s",
   "products_per_category",
   "shown_per_night",
+  "ranking_instructions",
+  "web_search_for_ranking",
   "column_sourcing",
   "match_results",
   "match_model",
@@ -800,6 +802,19 @@
    "label": "Products shown per night"
   },
   {
+   "description": "What the merchant agent weighs when it ranks the night's priced products. Empty stops the rank step.",
+   "fieldname": "ranking_instructions",
+   "fieldtype": "Long Text",
+   "label": "Ranking instructions"
+  },
+  {
+   "default": "1",
+   "description": "The agent may send product titles and categories to Claude's web search while it ranks.",
+   "fieldname": "web_search_for_ranking",
+   "fieldtype": "Check",
+   "label": "Web search for ranking"
+  },
+  {
    "fieldname": "column_sourcing",
    "fieldtype": "Column Break"
   },
@@ -903,7 +918,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-01 12:00:00.000000",
+ "modified": "2026-12-01 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Settings",

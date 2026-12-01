@@ -17,6 +17,9 @@ SETTINGS = {
 	"request_timeout_s": 5,
 	"products_per_category": 10,
 	"shown_per_night": 10,
+	"ranking_instructions": "Weigh what this store already sells well.",
+	"rank_batch_size": 20,
+	"web_search_for_ranking": 1,
 	"run_hour": 1,
 	"run_timeout_s": 14400,
 	"nightly_run": 1,
@@ -79,6 +82,12 @@ def set_up_store():
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "serp-test", "serpapi_api_key")
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", json.dumps(VERTEX_KEY), "vertex_service_account_key")
 	set_single("Sourcing Gates", GATES)
+
+
+def agent_scores_everything(prompt, web_search):
+	names = frappe.get_all("Sourcing Candidate", filters={"status": ["in", ["Priced", "Shown"]]}, pluck="name")
+	ranked = [{"candidate": name, "score": 50, "reason": "Sells", "signals": []} for name in names if f'"{name}"' in prompt]
+	return json.dumps({"ranked": ranked})
 
 
 def no_commit():

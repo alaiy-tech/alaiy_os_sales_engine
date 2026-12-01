@@ -11,8 +11,9 @@ from sales_engine.vendor.merchant_agent.types import MerchantSessionContext, Mer
 SESSION_TTL_S = 24 * 3600
 SETTINGS = "Sales Engine Settings"
 # Features the LangChain runtime doesn't run: memory needs a store and an extraction call,
-# analysis needs its delegate, web search is a server tool the loop doesn't handle. They
-# stay off whatever is saved.
+# analysis needs its delegate. They stay off whatever is saved. Web search stays off for
+# chat; the nightly rank (sourcing/rank.py) turns it on for its own turn only, where the
+# reply is read from the model's last message.
 UNSUPPORTED = {"enable_memory": False, "enable_analysis": False, "enable_web_search": False}
 # What Amazon has no system for; switched off so its tools disappear. Campaigns live in
 # the Amazon Ads API, not SP-API.

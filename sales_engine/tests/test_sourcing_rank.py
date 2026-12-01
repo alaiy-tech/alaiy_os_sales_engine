@@ -1,0 +1,119 @@
+import json
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from sales_engine.sourcing import rank
+from sales_engine.sourcing.common import NotSet
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, new_run, no_commit, product, set_single, set_up_store, variant
+
+
+def priced(offer_id, asp, status="Priced"):
+	item = product(offer_id, [variant(f"{offer_id}1", "Red")])
+	return frappe.get_doc({
+		"doctype": "Sourcing Candidate",
+		"customer": CUSTOMER,
+		"offer_id": offer_id,
+		"status": status,
+		"rank": 1 if status == "Shown" else 0,
+		"product_data": frappe.as_json(item),
+		"variants": [{"variant_id": f"{offer_id}1", "passed": 1, "asin": "B0RED", "asp": asp, "buy_box": 693, "buy_box_gap": asp - 693, "monthly_sold": 300}],
+	}).insert(ignore_permissions=True)
+
+
+def reply(*scores):
+	return json.dumps({"ranked": [{"candidate": candidate.name, "score": score, "reason": f"{candidate.offer_id} sells", "signals": ["store sales: Pet toys"]} for candidate, score in scores]})
+
+
+def state(candidate):
+	return frappe.db.get_value("Sourcing Candidate", candidate.name, ["status", "rank", "agent_score"])
+
+
+class TestSourcingRank(IntegrationTestCase):
+	def setUp(self):
+		frappe.db.savepoint("before_test")
+		self.no_commit = no_commit()
+		self.no_commit.start()
+		set_up_store()
+		set_single("Sales Engine Settings", {"shown_per_night": 2})
+
+	def tearDown(self):
+		self.no_commit.stop()
+		frappe.db.rollback(save_point="before_test")
+		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
+		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
+
+	def test_top_scores_are_shown_in_order(self):
+		low, top, middle = priced("5001", 800), priced("5002", 800), priced("5003", 800)
+		yesterday = priced("5004", 800, status="Shown")
+		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((low, 40), (top, 90), (middle, 70), (yesterday, 10))) as ask:
+			rank.run(new_run())
+		self.assertEqual(state(top), ("Shown", 1, 90))
+		self.assertEqual(state(middle), ("Shown", 2, 70))
+		self.assertEqual(state(low), ("Priced", 0, 40))
+		self.assertEqual(state(yesterday), ("Priced", 0, 10))
+		saved = frappe.get_doc("Sourcing Candidate", top.name)
+		self.assertEqual((saved.agent_reason, frappe.parse_json(saved.agent_signals)), ("5002 sells", ["store sales: Pet toys"]))
+		self.assertTrue(saved.ranked_on)
+		prompt = ask.call_args.args[0]
+		self.assertIn("Weigh what this store already sells well.", prompt)
+		self.assertIn("<merchant_data>\\nAuto-rotating cat ball\\n</merchant_data>", prompt)
+
+	def test_ties_go_to_the_lower_asp(self):
+		set_single("Sales Engine Settings", {"shown_per_night": 1})
+		dear, cheap = priced("5101", 950), priced("5102", 700)
+		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((dear, 80), (cheap, 80))):
+			rank.run(new_run())
+		self.assertEqual(state(cheap), ("Shown", 1, 80))
+		self.assertEqual(state(dear), ("Priced", 0, 80))
+
+	def test_missing_product_is_rejected_then_retried(self):
+		first, second = priced("5201", 800), priced("5202", 800)
+		with patch("sales_engine.sourcing.rank.ask_agent", side_effect=[reply((first, 60)), reply((first, 60), (second, 75))]) as ask:
+			rank.run(new_run())
+		self.assertEqual(ask.call_count, 2)
+		self.assertIn(f"rank reply rejected: {second.name} is missing", ask.call_args.args[0])
+		self.assertEqual(state(second), ("Shown", 1, 75))
+		self.assertEqual(state(first), ("Shown", 2, 60))
+
+	def test_second_rejection_shows_nothing_and_notes_why(self):
+		first, second = priced("5301", 800), priced("5302", 800)
+		yesterday = priced("5303", 800, status="Shown")
+		run = new_run()
+		twice = reply((first, 60), (first, 60), (second, 70), (yesterday, 50))
+		with patch("sales_engine.sourcing.rank.ask_agent", side_effect=[twice, twice]) as ask:
+			rank.run(run)
+		self.assertEqual(ask.call_count, 2)
+		for candidate in (first, second, yesterday):
+			self.assertEqual(state(candidate), ("Priced", 0, 0))
+		self.assertIn(f"rank: nothing shown tonight: rank reply rejected: {first.name} appears twice", run.errors)
+
+	def test_string_scores_are_rejected(self):
+		names = ["SC-1", "SC-2"]
+		row = {"reason": "Pet toys sell", "signals": ["store sales: Pet toys"]}
+		with self.assertRaisesRegex(ValueError, "rank reply rejected: the score for SC-1 is not a whole number from 0 to 100"):
+			rank.check_reply(json.dumps({"ranked": [{"candidate": "SC-1", "score": "86", **row}, {"candidate": "SC-2", "score": 50, **row}]}), names)
+		with self.assertRaisesRegex(ValueError, "rank reply rejected: the score for SC-2 is not a whole number from 0 to 100"):
+			rank.check_reply(json.dumps({"ranked": [{"candidate": "SC-1", "score": 50, **row}, {"candidate": "SC-2", "score": 104, **row}]}), names)
+		ranked = rank.check_reply(json.dumps({"ranked": [{"candidate": "SC-1", "score": 86, **row}, {"candidate": "SC-2", "score": 0, **row}]}), names)
+		self.assertEqual([entry["score"] for entry in ranked], [86, 0])
+
+	def test_empty_instructions_stop_with_not_set(self):
+		set_single("Sales Engine Settings", {"ranking_instructions": ""})
+		waiting = priced("5401", 800)
+		with patch("sales_engine.sourcing.rank.ask_agent") as ask, self.assertRaisesRegex(NotSet, "not set: ranking_instructions"):
+			rank.run(new_run())
+		ask.assert_not_called()
+		self.assertEqual(state(waiting), ("Priced", 0, 0))
+
+	def test_web_search_follows_the_setting(self):
+		waiting = priced("5501", 800)
+		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((waiting, 50))) as ask:
+			rank.run(new_run())
+		self.assertIs(ask.call_args.args[1], True)
+		set_single("Sales Engine Settings", {"web_search_for_ranking": 0})
+		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((waiting, 50))) as ask:
+			rank.run(new_run())
+		self.assertIs(ask.call_args.args[1], False)
