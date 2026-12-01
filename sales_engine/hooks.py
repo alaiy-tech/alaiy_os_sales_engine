@@ -160,7 +160,10 @@ fixtures = [{"dt": "Role", "filters": [["name", "in", ["Admin", "Operations", "B
 # Scheduled Tasks
 # ---------------
 
-scheduler_events = {"hourly": ["sales_engine.sourcing.run.nightly", "sales_engine.listing.stock.push_stock"]}
+scheduler_events = {"hourly": ["sales_engine.sourcing.run.nightly"]}
+
+# Commerce's hourly supplier stock sync calls this once it has read the stock.
+supplier_stock_synced = ["sales_engine.listing.stock.push_stock"]
 
 # scheduler_events = {
 # 	"all": [

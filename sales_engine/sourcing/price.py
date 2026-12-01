@@ -1,9 +1,9 @@
 import frappe
 from alaiy_os_commerce import catalogue_api, pricing_data, pricing_engine
-from alaiy_os_commerce.supplier_item import make_supplier_item
+from alaiy_os_commerce.supplier_item import make_supplier_item, set_supplier_stock
 from alaiy_os_commerce.utils import as_administrator
 
-from sales_engine.sourcing.common import NotSet, check, each, required, stop
+from sales_engine.sourcing.common import NotSet, check, each, missing, required, stop
 from sales_engine.sourcing.product import variant_values
 
 PRICE_LIST = "NayaGlobal India Amazon"
@@ -80,3 +80,5 @@ def make_item(candidate, row):
 	with as_administrator():
 		row.item = make_supplier_item(settings.supplier, variant_values(candidate, row.variant_id))
 	frappe.db.set_value("Item", row.item, "valuation_rate", row.nlc)
+	if "stock" not in missing(row):
+		set_supplier_stock({row.item: row.stock}, row.stock_read_at)

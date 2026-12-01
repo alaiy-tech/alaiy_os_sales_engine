@@ -1,12 +1,17 @@
 from unittest.mock import patch
 
 import frappe
+from alaiy_os_commerce import stock_sync
+from alaiy_os_commerce.patches.v0 import nayaglobal_price_lists
 from alaiy_os_commerce.supplier_item import get_bulk_warehouse
 from alaiy_os_commerce.tests.listing_helpers import make_customer, make_item, make_store_listing
+from alaiy_os_commerce.tests.utils import pin_exchange_rate
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.listing import stock
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, SUPPLIER, no_commit, set_single, set_up_store
+from sales_engine.sourcing import price
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, SUPPLIER, new_run, no_commit, set_single, set_up_store
+from sales_engine.tests.test_sourcing_price import ball, demand_checked
 
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
 OTHER = "_Test Stock Retailer"
@@ -134,3 +139,29 @@ class TestListingStock(IntegrationTestCase):
 		set_single("Sourcing Gates", {"stock_buffer": 0})
 		stock.push_stock()
 		self.assertEqual(self.quantities(), {self.first: 12, self.second: 12})
+
+	def test_a_priced_candidate_is_listed_from_its_stock_after_the_hourly_sync(self):
+		nayaglobal_price_lists.execute()
+		pin_exchange_rate("USD", "CNY", 8)
+		candidate = demand_checked(ball("8301"), stock=40)
+		price.run(new_run())
+		item = frappe.db.get_value("Sourcing Candidate Variant", {"parent": candidate.name}, "item")
+		self.assertEqual(frappe.db.get_value("Item", item, "supplier_stock"), 40)
+		frappe.db.set_value("Item", item, "delivered_by_supplier", 0, update_modified=False)
+		listing = make_store_listing(CUSTOMER, item, sku=f"{item}-A")
+		get_hooks = frappe.get_hooks
+
+		def hooks(hook=None, *args, **kwargs):
+			if hook == "supplier_stock_lookup":
+				return ["sales_engine.tests.test_listing_stock.supplier_answers"]
+			return get_hooks(hook, *args, **kwargs)
+
+		with patch("frappe.get_hooks", side_effect=hooks), patch.dict(frappe.local.conf, {"sales_engine_allow_live_writes": None}):
+			stock_sync.sync_supplier_stock()
+		self.sent.assert_not_called()
+		push = frappe.get_all("Listing Stock Push", {"item": item}, ["listing", "pool", "quantity", "sent"])
+		self.assertEqual([(p.listing, p.pool, p.quantity, p.sent) for p in push], [(listing, 25, 23, 0)])
+
+
+def supplier_answers(supplier, ids):
+	return {supplier_product_id: 25 for supplier_product_id in ids}
