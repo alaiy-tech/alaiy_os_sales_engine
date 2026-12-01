@@ -39,7 +39,10 @@ RETRY = "\n\nYour last reply was not accepted: {why}. Reply again with the JSON 
 
 def run(run):
 	settings = frappe.get_single("Sales Engine Settings")
-	required(settings, "ranking_instructions", "rank_batch_size", "shown_per_night")
+	required(settings, "ranking_instructions")
+	unset = [field for field in ("rank_batch_size", "shown_per_night") if not settings.get(field)]
+	if unset:
+		raise NotSet("not set: " + ", ".join(unset))
 	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": ["in", ["Priced", "Shown"]]}, order_by="creation asc", pluck="name")
 	candidates = [frappe.get_doc("Sourcing Candidate", name) for name in names]
 	for candidate in candidates:

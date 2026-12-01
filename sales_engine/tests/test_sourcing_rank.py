@@ -108,6 +108,15 @@ class TestSourcingRank(IntegrationTestCase):
 		ask.assert_not_called()
 		self.assertEqual(state(waiting), ("Priced", 0, 0))
 
+	def test_a_zero_batch_size_or_shown_count_stops_with_not_set(self):
+		waiting = priced("5601", 800)
+		for field in ("rank_batch_size", "shown_per_night"):
+			set_single("Sales Engine Settings", {"rank_batch_size": 20, "shown_per_night": 2, field: 0})
+			with patch("sales_engine.sourcing.rank.ask_agent") as ask, self.assertRaisesRegex(NotSet, f"^not set: {field}$"):
+				rank.run(new_run())
+			ask.assert_not_called()
+		self.assertEqual(state(waiting), ("Priced", 0, 0))
+
 	def test_web_search_follows_the_setting(self):
 		waiting = priced("5501", 800)
 		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((waiting, 50))) as ask:
