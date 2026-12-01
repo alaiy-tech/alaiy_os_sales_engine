@@ -52,7 +52,7 @@ def cards():
 def card(candidate, chosen):
 	passing = [row for row in candidate.variants if row.passed]
 	first = variant_values(candidate, passing[0].variant_id) if passing else None
-	out = {"name": candidate.name, "offer_id": candidate.offer_id, "rank": candidate.rank, "score": candidate.score, "title": first.title if first else None, "new_listing": bool(candidate.new_listing)}
+	out = {"name": candidate.name, "offer_id": candidate.offer_id, "rank": candidate.rank, "agent_score": candidate.agent_score, "title": first.title if first else None, "new_listing": bool(candidate.new_listing)}
 	if "ng_images" in chosen:
 		out["ng_images"] = (first.images or []) if first else []
 	if "ng_supplier_scores" in chosen:
