@@ -100,6 +100,11 @@ class TestSourcingPrice(IntegrationTestCase):
 
 		paise = self.priced(ball("8116"), buy_box=692.6)
 		self.assertEqual(price.buy_box_message(paise.variants[0]), "ASP ₹902 is ₹209 above the Buy Box ₹693")
+		half = self.priced(ball("8118"), buy_box=692.5)
+		self.assertEqual(price.buy_box_message(half.variants[0]), "ASP ₹902 is ₹209 above the Buy Box ₹693")
+		close = self.priced(ball("8119"), buy_box=901.6)
+		self.assertIsNone(price.buy_box_message(close.variants[0]))
+		self.assertEqual(self.reasons(close), ["ASP ₹902 is under the ₹1,000 cap"])
 
 		under = self.priced(ball("8106"), buy_box=949)
 		self.assertEqual((under.status, under.variants[0].buy_box_gap, price.buy_box_message(under.variants[0])), ("Priced", 0, None))

@@ -4,6 +4,7 @@ from frappe.utils import cint, now_datetime
 
 from sales_engine.listing import draft
 from sales_engine.proposals import checks, create, decide
+from sales_engine.sourcing import price
 from sales_engine.sourcing.common import gap, required
 
 NOT_DRAFTED = {
@@ -55,7 +56,7 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 			frappe.throw(f"Variant {variant_id} is not one of the product's passing variants.")
 		reprice(rows[variant_id], float(new_price), gates)
 
-	stock = {variant["id"]: variant.get("stock") for variant in catalogue_api.detail(candidate.offer_id)["variants"]}
+	stock = {str(variant["id"]): variant.get("stock") for variant in catalogue_api.detail(candidate.offer_id)["variants"]}
 	offers = {variant_id: kept_offer(candidate, rows[variant_id], gates, stock.get(variant_id)) for variant_id in keep}
 
 	candidate.status = "Approved"
@@ -89,7 +90,7 @@ def kept_offer(candidate, row, gates, stock):
 	row.stock = stock or 0
 	row.stock_read_at = now_datetime()
 	row.kept = 1
-	row.listed_qty = gates.max_listed_qty if stock is None else max(0, min(row.stock - gates.stock_buffer, gates.max_listed_qty))
+	row.listed_qty = 0 if stock is None else max(0, min(row.stock - gates.stock_buffer, gates.max_listed_qty))
 	offer = {
 		"sku": row.item,
 		"asin": row.asin,
@@ -110,6 +111,7 @@ def reprice(row, new_price, gates):
 	if failed:
 		frappe.throw(failed)
 	row.update(values)
+	price.set_buy_box_gap(row)
 
 
 @frappe.whitelist(methods=["POST"])

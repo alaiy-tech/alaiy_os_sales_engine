@@ -68,7 +68,7 @@ class TestSourcingPage(IntegrationTestCase):
 		row = page.cards()[0]["variants"][0]
 		self.assertEqual([row[key] for key in ("nlc", "sv", "svc", "sva", "asp", "buy_box_gap")], [407.8, 507.34, 577.34, 721.68, 902, 209])
 		self.assertEqual(row["buy_box_message"], "ASP ₹902 is ₹209 above the Buy Box ₹693")
-		frappe.db.set_value("Sourcing Candidate Variant", {"parent": candidate.name}, "buy_box_gap", 0)
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": candidate.name}, {"buy_box": 949, "buy_box_gap": 0})
 		self.assertIsNone(page.cards()[0]["variants"][0]["buy_box_message"])
 
 	def test_operations_never_get_nlc_sv_or_svc(self):

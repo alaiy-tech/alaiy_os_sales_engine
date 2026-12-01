@@ -13,7 +13,7 @@ APPLY_USER = "_test_proposal_apply@example.com"
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
 
 BALL = product("2001", [variant("21", "Red", stock=50), variant("22", "Green", stock=12)])
-DETAIL = {"id": "2001", "variants": [{"id": "21", "stock": 50}, {"id": "22", "stock": 12}]}
+DETAIL = {"id": 2001, "variants": [{"id": 21, "stock": 50}, {"id": 22, "stock": 12}]}
 
 
 def shown():
@@ -266,8 +266,11 @@ class TestSourcingApprove(IntegrationTestCase):
 	def test_a_changed_price_above_the_buy_box_is_not_refused(self):
 		self.approve(prices={"21": 950})
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Approved")
+		row = next(r for r in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants if r.variant_id == "21")
+		self.assertEqual((row.asp, row.buy_box_gap), (950, 257))
+		self.assertEqual(price.buy_box_message(row), "ASP ₹950 is ₹257 above the Buy Box ₹693")
 
-	def test_without_required_stock_the_offer_uses_the_maximum_quantity(self):
+	def test_without_a_stock_reading_the_offer_lists_zero(self):
 		from sales_engine.tests.sourcing_fixtures import set_single
 
 		set_single("Sourcing Gates", {"require_stock": 0})
@@ -275,5 +278,5 @@ class TestSourcingApprove(IntegrationTestCase):
 		with patch("alaiy_os_commerce.catalogue_api.detail", return_value=no_stock):
 			self.approve(keep=["21"])
 		row = next(r for r in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants if r.variant_id == "21")
-		self.assertEqual(frappe.parse_json(row.offer)["quantity"], 30)
+		self.assertEqual((frappe.parse_json(row.offer)["quantity"], row.listed_qty), (0, 0))
 

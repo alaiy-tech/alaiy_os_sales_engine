@@ -1,3 +1,5 @@
+import math
+
 import frappe
 from alaiy_os_commerce import catalogue_api, nayaglobal_prices, pricing_data, pricing_engine
 from alaiy_os_commerce.supplier_item import make_supplier_item, set_supplier_stock
@@ -15,9 +17,20 @@ def rupees(value):
 	return "₹" + f"{value:,.2f}".removesuffix(".00")
 
 
+def whole_rupees(value):
+	return math.floor(value + 0.5)
+
+
 def buy_box_message(row):
-	if row.buy_box_gap:
-		return f"ASP {rupees(round(row.asp))} is {rupees(round(row.buy_box_gap))} above the Buy Box {rupees(round(row.buy_box))}"
+	if not row.buy_box:
+		return None
+	asp, buy_box = whole_rupees(row.asp), whole_rupees(row.buy_box)
+	if asp > buy_box:
+		return f"ASP {rupees(asp)} is {rupees(asp - buy_box)} above the Buy Box {rupees(buy_box)}"
+
+
+def set_buy_box_gap(row):
+	row.buy_box_gap = row.asp - row.buy_box if row.buy_box and row.asp > row.buy_box else 0
 
 
 def formula(values):
@@ -65,7 +78,7 @@ def price_variant(candidate, row, gates):
 		return done("not enough data", "not enough data: weight or size")
 
 	row.update(formula(values))
-	row.buy_box_gap = row.asp - row.buy_box if row.buy_box and row.asp > row.buy_box else 0
+	set_buy_box_gap(row)
 	if row.asp >= gates.price_cap:
 		return done("fail", f"ASP {rupees(row.asp)} is above the {rupees(gates.price_cap)} cap")
 	return done("pass", buy_box_message(row) or f"ASP {rupees(row.asp)} is under the {rupees(gates.price_cap)} cap")

@@ -39,7 +39,7 @@ def resume_quantity(sku):
 		gates = frappe.get_single("Sourcing Gates")
 		required(gates, "stock_buffer", "max_listed_qty")
 		product_id = frappe.db.get_value("Sourcing Candidate", row.parent, "offer_id")
-		stock = {v["id"]: v.get("stock") for v in catalogue_api.detail(product_id)["variants"]}.get(row.variant_id)
+		stock = {str(v["id"]): v.get("stock") for v in catalogue_api.detail(product_id)["variants"]}.get(row.variant_id)
 		if stock is not None:
 			return max(0, min(stock - gates.stock_buffer, gates.max_listed_qty))
 	pauses = frappe.get_all(PROPOSAL, {"kind": "pause", "sku": sku, "status": "Applied"}, pluck="payload", order_by="modified desc, creation desc", limit=1)
@@ -67,7 +67,7 @@ def add_variants(proposal, variant_ids):
 	outcome = {variant_id: {"result": "skipped", "reason": "already kept or listed"} for variant_id in variant_ids if listed(rows[variant_id])}
 	to_price = [variant_id for variant_id in variant_ids if variant_id not in outcome]
 	candidate.checks = [c for c in candidate.checks if not (c.step == "price" and c.variant_id in to_price)]
-	stock = {variant["id"]: variant.get("stock") for variant in catalogue_api.detail(candidate.offer_id)["variants"]}
+	stock = {str(variant["id"]): variant.get("stock") for variant in catalogue_api.detail(candidate.offer_id)["variants"]}
 	offers = {}
 	for variant_id in to_price:
 		result, reason = price.price_variant(candidate, rows[variant_id], gates)

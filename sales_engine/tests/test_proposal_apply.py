@@ -156,7 +156,7 @@ class TestProposalApply(IntegrationTestCase):
 		detail.assert_called_once_with("2001")
 		self.assertEqual(frappe.parse_json(doc.result)["args"], {"sku": self.sku, "changes": {"quantity": 30}})
 
-		low = {"id": "2001", "variants": [{"id": "21", "stock": 20}]}
+		low = {"id": 2001, "variants": [{"id": 21, "stock": 20}]}
 		with patch("alaiy_os_commerce.catalogue_api.detail", return_value=low):
 			doc = self.applied(self.approved("resume", {}))
 		self.assertEqual(frappe.parse_json(doc.result)["args"]["changes"], {"quantity": 15})
