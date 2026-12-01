@@ -27,6 +27,11 @@ def last_quantity(listing, sent):
 	return frappe.db.get_value(PUSH, {"listing": listing, "sent": sent, "error": ("is", "not set")}, "quantity", order_by="creation desc")
 
 
+def paused(sku):
+	latest = frappe.get_all("Sales Engine Proposal", {"sku": sku, "status": "Applied"}, pluck="kind", order_by="modified desc, creation desc", limit=1)
+	return latest == ["pause"]
+
+
 def push_stock():
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "stock_buffer", "max_listed_qty")
@@ -40,6 +45,8 @@ def push_stock():
 	gate_open = live.allowed()
 	result = {"sent": 0, "recorded": 0}
 	for row in channels.supplier_rows(customers, {"items": items, "state": "live"}):
+		if paused(row["sku"]):
+			continue
 		quantity = listed_quantity(pools[row["item"]], gates)
 		if quantity == last_quantity(row["name"], int(gate_open)):
 			continue

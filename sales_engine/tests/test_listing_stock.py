@@ -140,6 +140,29 @@ class TestListingStock(IntegrationTestCase):
 		stock.push_stock()
 		self.assertEqual(self.quantities(), {self.first: 12, self.second: 12})
 
+	def applied(self, kind, sku, minutes_ago):
+		frappe.get_doc({
+			"doctype": "Sales Engine Proposal",
+			"name": frappe.generate_hash(length=10),
+			"kind": kind,
+			"sku": sku,
+			"customer": CUSTOMER,
+			"status": "Applied",
+			"modified": frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-minutes_ago),
+		}).db_insert()
+
+	def test_a_paused_listing_is_left_at_zero_until_it_is_resumed(self):
+		self.applied("price_change", self.first, 10)
+		self.applied("pause", self.first, 5)
+		stock.push_stock()
+		self.assertEqual(self.quantities(), {self.second: 10})
+		self.assertFalse(frappe.db.exists("Listing Stock Push", {"listing": self.first}))
+
+		self.applied("resume", self.first, 1)
+		self.sent.reset_mock()
+		stock.push_stock()
+		self.assertEqual(self.quantities(), {self.first: 10})
+
 	def test_a_priced_candidate_is_listed_from_its_stock_after_the_hourly_sync(self):
 		nayaglobal_price_lists.execute()
 		pin_exchange_rate("USD", "CNY", 8)
