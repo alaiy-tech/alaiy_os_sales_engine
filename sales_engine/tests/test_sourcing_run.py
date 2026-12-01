@@ -154,6 +154,7 @@ class TestSourcingRun(IntegrationTestCase):
 		from sales_engine.tests.sourcing_fixtures import gated, mariadb_commit
 
 		pin_exchange_rate("USD", "INR", 80)
+		pin_exchange_rate("INR", "CNY", 0.1)
 
 		good = gated(product("4401", [variant("44", "Red")]))
 		bad = gated(product("4402", [variant("45", "Red")]))
@@ -168,7 +169,7 @@ class TestSourcingRun(IntegrationTestCase):
 			frappe.db.set_value("Sourcing Candidate", candidate.name, "product_data", frappe.as_json(data))
 
 		def price_values(price_list, cost, currency, weight, run_date=None):
-			if cost == 2.00:
+			if cost == 160:
 				raise ZeroDivisionError("a step broke")
 			return {"price": 902, "saved": {"nlc": 407.8, "sv": 507.34, "svc": 577.34, "sva": 721.68, "asp": 902}}
 

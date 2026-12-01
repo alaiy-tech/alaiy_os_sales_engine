@@ -45,7 +45,8 @@ class TestProposalSourcing(IntegrationTestCase):
 
 	def usd_prices(self, *amounts):
 		nayaglobal_price_lists.execute()
-		pin_exchange_rate("USD", "CNY", 8)
+		pin_exchange_rate("USD", "INR", 80)
+		pin_exchange_rate("INR", "CNY", 0.1)
 		data = frappe.parse_json(self.candidate.product_data)
 		for row, amount in zip(data["variants"], amounts or (1.00, 2.00), strict=True):
 			row.update({"price": {"amount": amount, "currency": "usd"}, "weight_kg": 0.08, "dimensions": {"length": 5, "width": 5, "height": 5}})

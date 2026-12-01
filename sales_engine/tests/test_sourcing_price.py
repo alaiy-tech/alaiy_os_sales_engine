@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from alaiy_os_commerce import pricing_engine
+from alaiy_os_commerce import nayaglobal_prices, pricing, pricing_engine
 from alaiy_os_commerce.patches.v0 import nayaglobal_price_lists
 from alaiy_os_commerce.tests.utils import pin_exchange_rate
 from frappe.tests import IntegrationTestCase
@@ -48,8 +48,8 @@ class TestSourcingPrice(IntegrationTestCase):
 		self.no_commit.start()
 		set_up_store()
 		nayaglobal_price_lists.execute()
-		pin_exchange_rate("USD", "CNY", 8)
 		pin_exchange_rate("USD", "INR", 80)
+		pin_exchange_rate("INR", "CNY", 0.1)
 
 	def tearDown(self):
 		self.no_commit.stop()
@@ -120,6 +120,14 @@ class TestSourcingPrice(IntegrationTestCase):
 		price.run(new_run())
 		self.assertEqual(frappe.db.count("Item", {"supplier": SUPPLIER, "supplier_product_id": "81071"}), 1)
 
+	def test_card_prices_are_the_item_prices(self):
+		pin_exchange_rate("USD", "INR", 81)
+		pin_exchange_rate("USD", "CNY", 8)
+		candidate = self.priced(ball("8120"))
+		row = candidate.variants[0]
+		self.assertAlmostEqual(row.sva, pricing.get_item_rate(nayaglobal_prices.INDIA, row.item), 2)
+		self.assertEqual(row.asp, pricing.get_item_rate(nayaglobal_prices.AMAZON, row.item))
+
 	def test_a_stopped_or_failed_variant_gets_no_item(self):
 		item = ball("8108")
 		dear = variant("81082", "Blue", weight=0.08, size=(5, 5, 5))
@@ -181,8 +189,14 @@ class TestSourcingPrice(IntegrationTestCase):
 
 	def test_no_exchange_rate_stops_the_step(self):
 		candidate = demand_checked(ball("8115"))
-		for pair in (("USD", "CNY"), ("CNY", "USD")):
+		for pair in (("INR", "CNY"), ("CNY", "INR")):
 			frappe.db.delete("Currency Exchange", {"from_currency": pair[0], "to_currency": pair[1]})
 		with patch.object(pricing_engine, "get_exchange_rate", return_value=0):
-			self.assertRaisesRegex(NotSet, "^not set: USD to CNY rate$", price.run, new_run())
+			self.assertRaisesRegex(NotSet, "^not set: INR to CNY rate$", price.run, new_run())
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", candidate.name, "status"), "Demand checked")
+
+		for pair in (("USD", "INR"), ("INR", "USD")):
+			frappe.db.delete("Currency Exchange", {"from_currency": pair[0], "to_currency": pair[1]})
+		with patch.object(pricing, "get_exchange_rate", return_value=0):
+			self.assertRaisesRegex(NotSet, "^not set: USD to INR rate$", price.run, new_run())
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", candidate.name, "status"), "Demand checked")

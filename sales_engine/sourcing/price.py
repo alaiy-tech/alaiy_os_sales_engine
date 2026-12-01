@@ -1,7 +1,7 @@
 import math
 
 import frappe
-from alaiy_os_commerce import catalogue_api, nayaglobal_prices, pricing_data, pricing_engine
+from alaiy_os_commerce import catalogue_api, nayaglobal_prices, pricing, pricing_data, pricing_engine
 from alaiy_os_commerce.supplier_item import make_supplier_item, set_supplier_stock
 from alaiy_os_commerce.utils import as_administrator
 from frappe.utils import flt
@@ -37,10 +37,15 @@ def formula(values):
 	if not frappe.db.exists("Price List Rule", {"price_list": PRICE_LIST, "enabled": 1}):
 		raise NotSet(f"not set: {PRICE_LIST} rule")
 	weight = pricing_data._weight(values.weight, values.length, values.width, values.height, pricing_data.SUPPLIED)
+	currency = frappe.db.get_value("Price List", pricing.BUYING_PRICE_LIST, "currency")
 	try:
-		saved = pricing_engine.price_values(PRICE_LIST, values.cost_price, "USD", weight)["saved"]
+		cost = pricing.convert(values.cost_price, "USD", currency)
+	except frappe.ValidationError:
+		raise NotSet(f"not set: USD to {currency} rate")
+	try:
+		saved = pricing_engine.price_values(PRICE_LIST, cost, currency, weight)["saved"]
 	except pricing_engine.NoExchangeRateError:
-		raise NotSet("not set: USD to CNY rate")
+		raise NotSet(f"not set: {currency} to CNY rate")
 	return {key: saved[key] for key in FORMULA}
 
 

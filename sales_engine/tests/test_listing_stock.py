@@ -165,7 +165,8 @@ class TestListingStock(IntegrationTestCase):
 
 	def test_a_priced_candidate_is_listed_from_its_stock_after_the_hourly_sync(self):
 		nayaglobal_price_lists.execute()
-		pin_exchange_rate("USD", "CNY", 8)
+		pin_exchange_rate("USD", "INR", 80)
+		pin_exchange_rate("INR", "CNY", 0.1)
 		candidate = demand_checked(ball("8301"), stock=40)
 		price.run(new_run())
 		item = frappe.db.get_value("Sourcing Candidate Variant", {"parent": candidate.name}, "item")
