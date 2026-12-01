@@ -412,11 +412,39 @@ class TestListingDraft(IntegrationTestCase):
 		def rows(*options):
 			return [frappe._dict(options=frappe.as_json(o)) for o in options]
 
-		self.assertEqual(draft.variation_theme(rows({"Color": "Red"}, {"Color": "Blue"})), "COLOR")
-		self.assertEqual(draft.variation_theme(rows({"Colour": "Red"}, {"Colour": "Blue"})), "COLOR")
-		self.assertEqual(draft.variation_theme(rows({"Size": "S"}, {"Size": "M"})), "SIZE")
+		for name, theme in (
+			("Color", "COLOR"), ("Colour", "COLOR"),
+			("Size", "SIZE"), ("Dimensions", "SIZE"),
+			("Fragrance", "SCENT"), ("Fragrant type", "SCENT"), ("Scent", "SCENT"),
+			("Specifications", "STYLE"), ("Net content", "STYLE"), ("Model", "STYLE"), ("Specification model", "STYLE"),
+		):
+			self.assertEqual(draft.variation_theme(rows({name: "A"}, {name: "B"})), theme, name)
 		self.assertEqual(draft.variation_theme(rows({"Color": "Red", "Size": "S"}, {"Color": "Red", "Size": "M"})), "SIZE_COLOR")
-		self.assertRaisesRegex(ValueError, "no variation theme for the options Style", draft.variation_theme, rows({"Style": "A"}, {"Style": "B"}))
+		self.assertEqual(draft.variation_theme(rows({"Color": "Red", "Dimensions": "S"}, {"Color": "Red", "Dimensions": "M"})), "SIZE_COLOR")
+		self.assertEqual(draft.variation_theme(rows({"Color": "Red", "Specifications": "Big"}, {"Color": "Blue", "Specifications": "Big"})), "STYLE")
+		self.assertEqual(draft.variation_theme(rows({"Size": "S", "Scent": "Rose"}, {"Size": "M", "Scent": "Rose"})), "STYLE")
+		self.assertEqual(draft.variation_theme(rows({"Color": "Red", "Size": "S", "Model": "A"}, {"Color": "Red", "Size": "M", "Model": "A"})), "STYLE")
+		self.assertRaisesRegex(ValueError, "^no variation theme: the variants have no options$", draft.variation_theme, rows({}, {}))
+
+	def test_each_child_carries_its_values_in_the_theme_attribute(self):
+		self.assertEqual(draft.child_attributes("COLOR", {"Color": "Red"}), {"color": "Red"})
+		self.assertEqual(draft.child_attributes("SIZE", {"Dimensions": "10*5cm"}), {"size": "10*5cm"})
+		self.assertEqual(draft.child_attributes("SCENT", {"Fragrant type": "Rose"}), {"scent": "Rose"})
+		self.assertEqual(draft.child_attributes("STYLE", {"Model": "A1"}), {"style": "A1"})
+		self.assertEqual(draft.child_attributes("SIZE_COLOR", {"Color": "Red", "Size": "M"}), {"color": "Red", "size": "M"})
+		self.assertEqual(draft.child_attributes("STYLE", {"Color": "Red", "Specifications": "Big"}), {"style": "Red / Big"})
+
+	def test_a_family_of_other_options_is_drafted_as_style(self):
+		for variant_id, value in (("31", "Small box"), ("32", "Large box")):
+			frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": variant_id}, "options", frappe.as_json({"Specifications": value}))
+		self.candidate.reload()
+		draft.draft(self.candidate)
+		parent = frappe.get_doc("Amazon Product Listing", draft.parent_sku(self.candidate))
+		self.assertEqual(parent.variation_theme, "STYLE")
+		for variant_id, value in (("31", "Small box"), ("32", "Large box")):
+			child = self.rows()[variant_id]
+			self.assertEqual(child.variation_theme, "STYLE")
+			self.assertEqual(frappe.parse_json(child.extra_attributes)["style"], [{"value": value, "marketplace_id": "A21TJRUUN4KGV"}])
 
 	def test_mixed_product_family_holds_only_unmatched(self):
 		colours = {"41": "Red", "42": "Blue", "43": "Green", "44": "Yellow", "45": "Purple"}

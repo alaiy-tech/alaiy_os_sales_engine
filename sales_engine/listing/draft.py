@@ -10,7 +10,15 @@ from sales_engine.sourcing import amazon, claude
 from sales_engine.sourcing.common import NotSet, required
 
 NOT_APPLICABLE = [{"value": "not_applicable"}]
-THEMES = {"color": "COLOR", "colour": "COLOR", "size": "SIZE"}
+THEMES = {
+	"color": "COLOR",
+	"colour": "COLOR",
+	"size": "SIZE",
+	"dimensions": "SIZE",
+	"fragrance": "SCENT",
+	"fragrant type": "SCENT",
+	"scent": "SCENT",
+}
 
 
 def label(n, variants):
@@ -33,15 +41,26 @@ def parent_sku(candidate):
 	return channels.listing_sku(candidate.customer, candidate.offer_id)
 
 
+def theme_of(name):
+	return THEMES.get(name.strip().lower(), "STYLE")
+
+
 def variation_theme(rows):
 	names = list(dict.fromkeys(name for row in rows for name in frappe.parse_json(row.options or "{}")))
 	if not names:
 		raise ValueError("no variation theme: the variants have no options")
-	unknown = [name for name in names if name.strip().lower() not in THEMES]
-	if unknown:
-		raise ValueError(f"no variation theme for the options {', '.join(unknown)}")
-	themes = {THEMES[name.strip().lower()] for name in names}
-	return "SIZE_COLOR" if themes == {"SIZE", "COLOR"} else themes.pop()
+	themes = {theme_of(name) for name in names}
+	if themes == {"SIZE", "COLOR"}:
+		return "SIZE_COLOR"
+	return themes.pop() if len(themes) == 1 else "STYLE"
+
+
+def child_attributes(theme, options):
+	values = {}
+	for name, value in options.items():
+		attribute = theme_of(name) if theme == "SIZE_COLOR" else theme
+		values.setdefault(attribute.lower(), []).append(str(value))
+	return {attribute: " / ".join(parts) for attribute, parts in values.items()}
 
 
 def item_values(item):
@@ -210,8 +229,8 @@ def draft(candidate):
 			extra["supplier_declared_dg_hz_regulation"] = NOT_APPLICABLE
 		elif extra.get("supplier_declared_dg_hz_regulation") == NOT_APPLICABLE:
 			del extra["supplier_declared_dg_hz_regulation"]
-		for name, value in options.items():
-			extra[THEMES[name.strip().lower()].lower()] = [{"value": value, "marketplace_id": marketplace_id}]
+		for attribute, value in options.items():
+			extra[attribute] = [{"value": value, "marketplace_id": marketplace_id}]
 		listing.extra_attributes = frappe.as_json(extra)
 		listing.review_notes = "\n".join(notes)
 		listing.not_listable = 1 if not_listable else 0
@@ -247,7 +266,7 @@ def draft(candidate):
 			"variation_theme": theme,
 		}
 		main = [{**mains[row.variant_id], "is_main": 1}] if row.variant_id in mains else []
-		listing = write(row.item, values, notes, main + gallery, frappe.parse_json(row.options or "{}") if parent else {})
+		listing = write(row.item, values, notes, main + gallery, child_attributes(theme, frappe.parse_json(row.options or "{}")) if parent else {})
 		skus.append(listing.name)
 		log[listing.name] = {"model": settings.listing_model, "photos_kept": [image.image_url for image in listing.images], "photos_dropped": photo_notes, "error": None}
 	return skus, log
