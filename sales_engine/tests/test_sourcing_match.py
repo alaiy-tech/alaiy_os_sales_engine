@@ -301,6 +301,66 @@ class TestSourcingMatch(IntegrationTestCase):
 		self.assertNotIn("B0R1", self.ask.call_args.args[1])
 
 
+	def cat_ball(self):
+		colours = {"71": "Red", "72": "Blue", "73": "Green", "74": "Yellow", "75": "Purple"}
+		self.candidate = gated(product("7002", [{**variant(v, colour), "image": None} for v, colour in colours.items()]))
+		family = {"parent_asin": "B0PARENT", "children": [
+			{"asin": asin, "title": f"Cat ball {colour}", "image_url": f"https://x/{asin}.jpg", "product_type": "PET_TOY", "attributes": {"color": colour}}
+			for asin, colour in (("B0RED", "Red"), ("B0BLU", "Blue"), ("B0GRN", "Green"))
+		]}
+		cat_photo = "https://img.example.test/7002.jpg"
+		reply = pairs(("71", "B0RED"), ("72", "B0BLU"), ("73", "B0GRN"), ("74", None), ("75", None))
+		return self.matched({cat_photo: [found("B0RED", by=cat_photo)]}, [CHOSEN, reply], family=family, buy_box={"B0RED": 693.0, "B0BLU": 649.0, "B0GRN": 700.0})
+
+	def test_unpaired_variants_of_a_matched_family_become_new_listings(self):
+		candidate = self.cat_ball()
+		rows = self.rows(candidate)
+		self.assertEqual([(rows[v].asin, rows[v].new_listing, rows[v].passed) for v in ("71", "72", "73")], [("B0RED", 0, 1), ("B0BLU", 0, 1), ("B0GRN", 0, 1)])
+		for v in ("74", "75"):
+			self.assertEqual((rows[v].asin, rows[v].new_listing, rows[v].passed, rows[v].evidence_asin), (None, 1, 1, "B0RED"))
+			self.assertEqual(rows[v].match_reason, "no variant of the Amazon family is this one")
+		self.assertEqual((candidate.status, candidate.new_listing), ("Matched", 1))
+		self.assertEqual([m.asin for m in candidate.matches], ["B0RED"])
+		self.assertNotIn("no matching Amazon variant", [c.reason for c in candidate.checks])
+
+	def test_cat_ball_sells_three_on_the_family_and_drafts_a_family_of_two(self):
+		from sales_engine.listing import draft
+		from sales_engine.sourcing import demand, price
+		from sales_engine.tests.test_listing_draft import reply, store_connection
+		from sales_engine.tests.test_sourcing_demand import keepa_product
+
+		candidate = self.cat_ball()
+		set_single("Keepa Connector Settings", {"keepa_default_domain": 10})
+		products = {"B0RED": keepa_product(bsr=9000), "B0BLU": keepa_product(bsr=4000), "B0GRN": keepa_product(monthly_sold=50, bsr=20000)}
+		with patch("sales_engine.sourcing.demand.get_products", return_value=products) as keepa:
+			demand.run(new_run())
+		self.assertEqual(sorted(keepa.call_args.args[0]), ["B0BLU", "B0GRN", "B0RED"])
+		candidate.reload()
+		rows = self.rows(candidate)
+		self.assertEqual([rows[v].passed for v in ("71", "72", "73", "74", "75")], [1, 1, 0, 1, 1])
+		self.assertEqual([(rows[v].similar_asin, rows[v].bsr) for v in ("74", "75")], [("B0BLU", 4000)] * 2)
+
+		store_connection()
+		candidate.status = "Shown"
+		for row in candidate.variants:
+			if row.passed:
+				row.update({"nlc": 270.3, "sva": 519.2, "asp": 649})
+				price.make_item(candidate, row)
+		candidate.save(ignore_permissions=True)
+		with (
+			patch("sales_engine.listing.copy.write", return_value=(reply(title_per_variant={"74": "Cat Ball Yellow", "75": "Cat Ball Purple"}), [])),
+			patch("sales_engine.listing.images.edit", side_effect=lambda url, instruction, name: f"/files/e-{name}"),
+			patch("sales_engine.listing.images.check", return_value=(True, "")),
+			patch("sales_engine.sourcing.claude.image_bytes", return_value=(b"jpeg", "image/jpeg")),
+			patch("sales_engine.sourcing.amazon.read_items", return_value=[{"asin": "B0BLU", "productTypes": [{"productType": "PET_TOY"}]}]),
+		):
+			skus, _ = draft.draft(candidate)
+		self.assertEqual(skus, [rows["74"].item, rows["75"].item])
+		children = frappe.get_all("Amazon Product Listing", {"parent_listing": draft.parent_sku(candidate)}, pluck="name", order_by="name")
+		self.assertEqual(children, sorted(skus))
+		self.assertFalse(any(frappe.db.exists("Amazon Product Listing", rows[v].item) for v in ("71", "72")))
+		self.assertEqual(frappe.db.get_value("Amazon Product Listing", draft.parent_sku(candidate), "variation_theme"), "COLOR")
+
 class TestChooseFamily(IntegrationTestCase):
 	def chosen(self, reply, results=RESULTS):
 		with patch("sales_engine.sourcing.claude.ask", return_value=reply):

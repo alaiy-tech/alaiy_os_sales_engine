@@ -250,7 +250,7 @@ def match_group(candidate, rows, photo, candidates, product, settings, run, pair
 	for row in rows:
 		asin, pair_reason = pairs[row.variant_id]
 		if not asin:
-			fail(candidate, [row], "Pairing", "no matching Amazon variant")
+			new_listing(candidate, [row], "no variant of the Amazon family is this one", chosen)
 			continue
 		if asin in paired:
 			fail(candidate, [row], "Pairing", f"already paired with variant {paired[asin]}")
