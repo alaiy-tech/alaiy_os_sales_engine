@@ -355,10 +355,10 @@ class TestSourcingMatch(IntegrationTestCase):
 			patch("sales_engine.sourcing.amazon.read_items", return_value=[{"asin": "B0BLU", "productTypes": [{"productType": "PET_TOY"}]}]),
 		):
 			skus, _ = draft.draft(candidate)
-		self.assertEqual(skus, [rows["74"].item, rows["75"].item])
+		self.assertEqual(skus, [draft.child_sku(candidate, rows["74"]), draft.child_sku(candidate, rows["75"])])
 		children = frappe.get_all("Amazon Product Listing", {"parent_listing": draft.parent_sku(candidate)}, pluck="name", order_by="name")
 		self.assertEqual(children, sorted(skus))
-		self.assertFalse(any(frappe.db.exists("Amazon Product Listing", rows[v].item) for v in ("71", "72")))
+		self.assertFalse(any(frappe.db.exists("Amazon Product Listing", draft.child_sku(candidate, rows[v])) for v in ("71", "72")))
 		self.assertEqual(frappe.db.get_value("Amazon Product Listing", draft.parent_sku(candidate), "variation_theme"), "COLOR")
 
 class TestChooseFamily(IntegrationTestCase):
