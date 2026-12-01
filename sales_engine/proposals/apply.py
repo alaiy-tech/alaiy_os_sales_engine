@@ -1,11 +1,12 @@
 import frappe
+from alaiy_os_commerce import catalogue_api
 from alaiy_os_commerce.utils import as_administrator
 from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 
 from sales_engine.proposals import checks, create, gates_version
 from sales_engine.proposals.decide import may_decide
-from sales_engine.sourcing import approve, nayaglobal, price
+from sales_engine.sourcing import approve, price
 from sales_engine.sourcing.common import gap, required
 
 PROPOSAL = "Sales Engine Proposal"
@@ -15,6 +16,16 @@ OFFER_FIELDS = ("asin", "product_type", "price", "quantity", "condition", "fulfi
 NG_ORDER = "POST /v1/orders"
 LIVE_NOT_ALLOWED = "live writes are not allowed on this site (site config sales_engine_allow_live_writes)"
 OUTCOME = ("status", "result", "error", "dry_run", "checks_at_apply", "gates_version_at_apply", "payload", "follow_up")
+
+
+def order_body(product_id, variant_id, quantity, shipping_mode):
+	return {
+		"destination": catalogue_api.destination(),
+		"product_id": product_id,
+		"variant_id": variant_id,
+		"quantity": quantity,
+		"shipping_mode": shipping_mode,
+	}
 
 
 def update_listing(sku, changes):
@@ -27,7 +38,7 @@ def resume_quantity(sku):
 		gates = frappe.get_single("Sourcing Gates")
 		required(gates, "stock_buffer", "max_listed_qty")
 		product_id = frappe.db.get_value("Sourcing Candidate", row.parent, "offer_id")
-		stock = {v["id"]: v.get("stock") for v in nayaglobal.product_detail(product_id)["variants"]}.get(row.variant_id)
+		stock = {v["id"]: v.get("stock") for v in catalogue_api.detail(product_id)["variants"]}.get(row.variant_id)
 		if stock is not None:
 			return max(0, min(stock - gates.stock_buffer, gates.max_listed_qty))
 	pauses = frappe.get_all(PROPOSAL, {"kind": "pause", "sku": sku, "status": "Applied"}, pluck="payload", order_by="modified desc, creation desc", limit=1)
@@ -53,7 +64,7 @@ def add_variants(proposal, variant_ids):
 	outcome = {variant_id: {"result": "skipped", "reason": "already kept or listed"} for variant_id in variant_ids if listed(rows[variant_id])}
 	to_price = [variant_id for variant_id in variant_ids if variant_id not in outcome]
 	candidate.checks = [c for c in candidate.checks if not (c.step == "price" and c.variant_id in to_price)]
-	stock = {variant["id"]: variant.get("stock") for variant in nayaglobal.product_detail(candidate.offer_id)["variants"]}
+	stock = {variant["id"]: variant.get("stock") for variant in catalogue_api.detail(candidate.offer_id)["variants"]}
 	offers = {}
 	for variant_id in to_price:
 		result, reason = price.price_variant(candidate, rows[variant_id], gates, rates.get(candidate.category))
@@ -98,14 +109,16 @@ def build_call(proposal):
 		return {"function": f"{LISTINGS}.create_asin", "args": {"sku": sku}, "body": preview["attributes"]}
 	if kind in ("place_ng_order", "restock_po"):
 		key = f"{frappe.local.site}:{proposal.sales_order_item if kind == 'place_ng_order' else proposal.name}"
-		body = nayaglobal.order_body(payload["product_id"], payload["variant_id"], payload["quantity"], payload["shipping_mode"])
+		body = order_body(payload["product_id"], payload["variant_id"], payload["quantity"], payload["shipping_mode"])
 		return {"function": NG_ORDER, "headers": {"Idempotency-Key": key}, "body": body}
 	frappe.throw(f"Applying a {kind} proposal is not built yet")
 
 
 def send(call):
 	if call["function"] == NG_ORDER:
-		return nayaglobal.place_order(call["body"], call["headers"]["Idempotency-Key"])
+		body = call["body"]
+		client = catalogue_api.Client.from_settings()
+		return catalogue_api.place_order(client, body["product_id"], body["variant_id"], body["quantity"], body["destination"], body["shipping_mode"], call["headers"]["Idempotency-Key"])["order"]
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "store_connection")
 	function = frappe.get_attr(call["function"])

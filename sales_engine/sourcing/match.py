@@ -4,6 +4,7 @@ import frappe
 
 from sales_engine.sourcing import amazon, claude, lens
 from sales_engine.sourcing.common import NotSet, add_missing, cached, check, count, each, note_error, required, retailer, stop
+from sales_engine.sourcing.product import variant_values
 
 KINDS = ("same", "bundle", "other")
 FAMILY_SYSTEM = (
@@ -85,12 +86,12 @@ def pair_variants(variants, children, max_images):
 	return {variant_id: (row.get("asin"), row.get("reason") or "") for variant_id, row in pairs.items()}
 
 
-def images(supplier_product):
-	return frappe.get_all("Supplier Product Image", filters={"parent": supplier_product}, pluck="image_url", order_by="idx asc")
+def images(values):
+	return values.images or []
 
 
-def first_photo(row):
-	return (images(row.supplier_product) or [None])[0] if row.supplier_product else None
+def first_photo(candidate, row):
+	return (images(variant_values(candidate, row.variant_id)) or [None])[0]
 
 
 def run(run):
@@ -137,7 +138,7 @@ def match_candidate(candidate, settings, run):
 	for row in candidate.variants:
 		row.update({"new_listing": 0, "evidence_asin": None, "match_reason": None})
 	passing = [row for row in candidate.variants if row.passed]
-	photos = {row.variant_id: images(row.supplier_product) if row.supplier_product else [] for row in passing}
+	photos = {row.variant_id: images(variant_values(candidate, row.variant_id)) for row in passing}
 	fail(candidate, [row for row in passing if not photos[row.variant_id]], "Photo", "no photo to search with")
 
 	found = {}
@@ -151,8 +152,8 @@ def match_candidate(candidate, settings, run):
 			groups.setdefault(photos[row.variant_id][0], []).append(row)
 	gallery = [url for url in found if url not in groups]
 
-	first = frappe.get_doc("Supplier Product", passing[0].supplier_product)
-	product = {"title": first.title, "brand": first.brand, "attributes": frappe.parse_json(first.specs or "{}")}
+	first = variant_values(candidate, passing[0].variant_id)
+	product = {"title": first.title, "brand": first.brand, "attributes": first.specs}
 	paired = {}
 	for photo, rows in groups.items():
 		order = [photo] + [url for row in rows for url in photos[row.variant_id] if url != photo and url not in groups] + gallery
@@ -235,7 +236,7 @@ def match_group(candidate, rows, photo, candidates, product, settings, run, pair
 			new_listing(candidate, rows, "listing has no offers", chosen)
 			return
 	reason = by_asin[chosen].get("reason")
-	variants = [{"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}"), "image_url": first_photo(row)} for row in rows]
+	variants = [{"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}"), "image_url": first_photo(candidate, row)} for row in rows]
 	asked_for = json.dumps([variants, family["children"]], sort_keys=True)
 	try:
 		pairs = cached("pairing", asked_for, lambda: asked(run, pair_variants, variants, family["children"], settings.match_max_images))

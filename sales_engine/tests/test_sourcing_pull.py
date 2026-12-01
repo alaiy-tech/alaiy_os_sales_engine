@@ -1,26 +1,23 @@
-from unittest.mock import patch
+import copy
 
 import frappe
-import requests
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, now_datetime
-from frappe.utils.password import set_encrypted_password
 
-from sales_engine.sourcing import nayaglobal, pull
+from sales_engine.sourcing import product, pull
 from sales_engine.tests.sourcing_fixtures import (
 	CUSTOMER,
-	SUPPLIER,
 	FakeBuyerApi,
 	Reply,
 	new_run,
 	no_commit,
 	patched_api,
-	product,
 	set_up_store,
 	variant,
 )
+from sales_engine.tests.sourcing_fixtures import product as make_product
 
-CAT_BALL = product("9001", [variant("91", "Red"), variant("92", "Blue"), variant("93", "Green")])
+CAT_BALL = make_product("9001", [variant("91", "Red"), variant("92", "Blue"), variant("93", "Green")])
 
 
 class TestSourcingPull(IntegrationTestCase):
@@ -34,67 +31,41 @@ class TestSourcingPull(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
-	def test_a_429_waits_and_retries(self):
-		api = FakeBuyerApi()
-		api.queued = [Reply(429, {"success": False}, {"Retry-After": "0"})]
-		with patched_api(api):
-			self.assertEqual(nayaglobal.categories(), ["pet-supplies"])
-		self.assertEqual([path for path, _ in api.calls], ["/v1/categories", "/v1/categories"])
-
-	def test_429s_are_bounded_and_a_missing_retry_after_waits_a_second(self):
-		api = FakeBuyerApi()
-		api.queued = [Reply(429, {"success": False}) for _ in range(6)]
-		with patched_api(api), patch("sales_engine.sourcing.nayaglobal.time.sleep") as slept:
-			self.assertRaisesRegex(frappe.ValidationError, "^NayaGlobal /v1/categories: rate limited$", nayaglobal.categories)
-		self.assertEqual([c.args for c in slept.call_args_list], [(1,)] * 5)
-		self.assertEqual(len(api.calls), 6)
-
-	def test_a_timeout_is_named_without_the_request(self):
-		with patch("sales_engine.sourcing.nayaglobal.requests.request", side_effect=requests.Timeout("read timed out")):
-			with self.assertRaises(frappe.ValidationError) as caught:
-				nayaglobal.categories()
-		self.assertEqual(str(caught.exception), "NayaGlobal /v1/categories: Timeout")
-
-	def test_the_buyer_key_is_stripped(self):
-		set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", " ng_live_test\n", "buyer_api_key")
-		sent = []
-		api = FakeBuyerApi()
-
-		def request(method, url, headers=None, json=None, timeout=None):
-			sent.append(headers["Authorization"])
-			return api(method, url, headers=headers, json=json, timeout=timeout)
-
-		with patched_api(request):
-			nayaglobal.categories()
-		self.assertEqual(sent, ["Bearer ng_live_test"])
-
-	def test_an_api_error_names_its_code(self):
-		api = FakeBuyerApi()
-		api.queued = [Reply(401, {"success": False, "error": {"code": "BAD_KEY", "message": "no"}})]
-		with patched_api(api), self.assertRaises(frappe.ValidationError) as caught:
-			nayaglobal.categories()
-		self.assertIn("BAD_KEY", str(caught.exception))
-
-	def test_pull_writes_one_supplier_product_per_variant(self):
+	def test_pull_writes_product_data_and_no_supplier_product(self):
+		before = frappe.db.count("Supplier Product")
 		with patched_api(FakeBuyerApi([CAT_BALL])):
 			pull.run(new_run())
-		names = sorted(frappe.get_all("Supplier Product", {"supplier": SUPPLIER, "supplier_offer_id": "9001"}, pluck="name"))
-		self.assertEqual(names, [f"{SUPPLIER}-91", f"{SUPPLIER}-92", f"{SUPPLIER}-93"])
-		self.assertEqual(frappe.db.get_value("Supplier Product", f"{SUPPLIER}-91", "monthly_sales"), 2400)
-		self.assertFalse(frappe.db.get_value("Supplier Product", f"{SUPPLIER}-91", "supplier_stock"))
+		self.assertEqual(frappe.db.count("Supplier Product"), before)
 		candidate = frappe.get_doc("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"})
 		self.assertEqual(candidate.status, "Pulled")
 		self.assertEqual(candidate.category, "pet-supplies")
-		self.assertEqual([row.supplier_product for row in candidate.variants], [f"{SUPPLIER}-91", f"{SUPPLIER}-92", f"{SUPPLIER}-93"])
+		self.assertEqual(frappe.parse_json(candidate.product_data), CAT_BALL)
+		self.assertEqual([row.variant_id for row in candidate.variants], ["91", "92", "93"])
 		self.assertEqual(candidate.variants[0].stock, 50)
+		blue = product.variant_values(candidate, "92")
+		self.assertEqual((blue.supplier_offer_id, blue.monthly_sales, blue.images[0]), ("9001", 2400, "https://img.example.test/92.jpg"))
+
+	def test_refresh_updates_product_data_and_stock(self):
+		with patched_api(FakeBuyerApi([CAT_BALL])):
+			pull.run(new_run())
+		candidate = frappe.get_doc("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"})
+		changed = copy.deepcopy(CAT_BALL)
+		changed["variants"][1].update({"stock": 7, "weight_kg": 0.4})
+		before = frappe.db.count("Supplier Product")
+		with patched_api(FakeBuyerApi([changed])):
+			pull.refresh(candidate)
+		self.assertEqual(frappe.db.count("Supplier Product"), before)
+		self.assertEqual(frappe.parse_json(candidate.product_data), changed)
+		self.assertEqual(product.variant_values(candidate, "92").weight, 0.4)
+		self.assertEqual([row.stock for row in candidate.variants], [50, 7, 50])
 
 	def test_a_second_pull_refreshes_not_duplicates(self):
 		with patched_api(FakeBuyerApi([CAT_BALL])):
 			pull.run(new_run())
 			pull.run(new_run())
-		self.assertEqual(frappe.db.count("Supplier Product", {"supplier": SUPPLIER, "supplier_offer_id": "9001"}), 3)
 		self.assertEqual(frappe.db.count("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"}), 1)
 
 	def test_an_unknown_category_is_reported(self):
@@ -119,7 +90,7 @@ class TestSourcingPull(IntegrationTestCase):
 		self.assertEqual(frappe.db.count("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"}), 2)
 
 	def test_a_failed_detail_call_skips_only_that_product(self):
-		other = product("9002", [variant("94", "Red")])
+		other = make_product("9002", [variant("94", "Red")])
 		api = FakeBuyerApi([CAT_BALL, other])
 		real = api.__call__
 

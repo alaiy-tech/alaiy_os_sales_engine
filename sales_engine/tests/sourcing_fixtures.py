@@ -11,11 +11,9 @@ STORE = "_test-se-store"
 CATEGORY = "pet-supplies"
 VERTEX_KEY = {"type": "service_account", "project_id": "vertex-test-project", "client_email": "test@vertex-test-project.iam.gserviceaccount.com"}
 
+CATALOGUE_API = "Supplier Catalogue API Settings"
 SETTINGS = {
 	"store_connection": STORE,
-	"supplier_connection": SUPPLIER,
-	"buyer_api_url": "https://ng.example.test",
-	"destination_country": "IN",
 	"request_timeout_s": 5,
 	"products_per_category": 10,
 	"shown_per_night": 10,
@@ -85,7 +83,9 @@ def set_up_store():
 	if not frappe.db.exists("Retailer Channel", {"customer": CUSTOMER}):
 		frappe.get_doc({"doctype": "Retailer Channel", "customer": CUSTOMER, "marketplace": "Amazon", "connection": STORE}).insert(ignore_permissions=True)
 	set_single("Sales Engine Settings", SETTINGS)
-	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "ng_live_test", "buyer_api_key")
+	catalogue = frappe.get_doc(CATALOGUE_API)
+	catalogue.update({"supplier": SUPPLIER, "base_url": "https://ng.example.test", "destination_country": "IN", "api_key": "ng_live_test"})
+	catalogue.save(ignore_permissions=True)
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "sk-ant-test", "anthropic_api_key")
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", "serp-test", "serpapi_api_key")
 	set_encrypted_password("Sales Engine Settings", "Sales Engine Settings", json.dumps(VERTEX_KEY), "vertex_service_account_key")
@@ -99,6 +99,8 @@ def no_commit():
 class Reply:
 	def __init__(self, status, payload, headers=None):
 		self.status_code = status
+		self.ok = status < 400
+		self.reason = "OK" if status < 400 else "Error"
 		self.headers = headers or {}
 		self._payload = payload
 
@@ -168,10 +170,15 @@ def product(product_id, variants, title="Auto-rotating cat ball", brand=None, mo
 	}
 
 
+class Session:
+	def __init__(self, api):
+		self.request = api
+
+
 def patched_api(api):
 	stack = ExitStack()
-	stack.enter_context(patch("sales_engine.sourcing.nayaglobal.requests.request", api))
-	stack.enter_context(patch("sales_engine.sourcing.nayaglobal.time.sleep"))
+	stack.enter_context(patch("alaiy_os_commerce.catalogue_api.requests.Session", lambda: Session(api)))
+	stack.enter_context(patch("alaiy_os_commerce.catalogue_api.time.sleep"))
 	return stack
 
 

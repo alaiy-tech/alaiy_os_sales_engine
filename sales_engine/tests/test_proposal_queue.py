@@ -5,6 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import apply, create, queue
 from sales_engine.sourcing import page
+from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import CATEGORY, CUSTOMER, STORE, no_commit, set_single, set_up_store
 from sales_engine.tests.test_proposal_apply import OFFER
 from sales_engine.tests.test_proposal_checks import PROPOSAL
@@ -35,9 +36,9 @@ class TestProposalQueue(IntegrationTestCase):
 		set_single("Sourcing Gates", {"ng_order_operations_limit": 1000})
 		self.candidate = shown()
 		red, green = self.candidate.variants
-		self.sku = frappe.get_doc("Supplier Product", red.supplier_product).make_item()
+		self.sku = make_item(self.candidate, red)
 		frappe.db.set_value("Sourcing Candidate Variant", red.name, {"item": self.sku, "kept": 1})
-		self.unlisted = frappe.get_doc("Supplier Product", green.supplier_product).make_item()
+		self.unlisted = make_item(self.candidate, green)
 		if not frappe.db.exists("Customer", OTHER_CUSTOMER):
 			frappe.get_doc({"doctype": "Customer", "customer_name": OTHER_CUSTOMER, "customer_type": "Company"}).insert(ignore_permissions=True)
 		if not frappe.db.exists("User", OTHER_RETAILER):
@@ -55,7 +56,7 @@ class TestProposalQueue(IntegrationTestCase):
 			patch(f"{LISTINGS}.update_listing", side_effect=AssertionError("sent")),
 			patch(f"{LISTINGS}.create_asin", side_effect=AssertionError("sent")),
 			patch(f"{LISTINGS}.preview_asin_creation", return_value={"ready": True, "blockers": [], "attributes": {}}),
-			patch("sales_engine.sourcing.nayaglobal.requests.request", side_effect=AssertionError("sent")),
+			patch("alaiy_os_commerce.catalogue_api.Client.call", side_effect=AssertionError("sent")),
 			patch("frappe.enqueue"),
 		]
 		for p in self.patches:
@@ -70,6 +71,7 @@ class TestProposalQueue(IntegrationTestCase):
 		frappe.clear_cache(user=self.retailer)
 		frappe.clear_cache(user=OTHER_RETAILER)
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def make(self, kind, payload=None, customer=CUSTOMER, status=None, **kw):

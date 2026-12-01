@@ -12,6 +12,7 @@
   "stopped_step",
   "retry",
   "last_run",
+  "product_data",
   "column_main",
   "new_listing",
   "parent_asin",
@@ -79,6 +80,12 @@
    "fieldtype": "Link",
    "label": "Last Run",
    "options": "Sourcing Run"
+  },
+  {
+   "fieldname": "product_data",
+   "fieldtype": "JSON",
+   "label": "NayaGlobal reply",
+   "read_only": 1
   },
   {
    "fieldname": "column_main",
@@ -175,7 +182,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-25 12:00:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Candidate",

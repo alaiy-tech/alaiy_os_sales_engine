@@ -9,6 +9,7 @@ from frappe.tests import IntegrationTestCase
 from sales_engine import api, merchant, pipeline
 from sales_engine.merchant.amazon_backend import AmazonMerchantBackend
 from sales_engine.sourcing.common import NotSet
+from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
 from sales_engine.tests.test_proposal_checks import PROPOSAL
 from sales_engine.tests.test_sourcing_approve import shown
@@ -45,9 +46,10 @@ class TestChatProposals(IntegrationTestCase):
 		if not frappe.db.exists("Amazon Connection", STORE):
 			frappe.get_doc({"doctype": "Amazon Connection", "name": STORE, "connection_id": STORE, "primary_marketplace": "A21TJRUUN4KGV"}).db_insert()
 		frappe.db.set_value("Amazon Connection", STORE, "primary_marketplace", "A21TJRUUN4KGV")
-		red, green = shown().variants
-		self.red = frappe.get_doc("Supplier Product", red.supplier_product).make_item()
-		self.green = frappe.get_doc("Supplier Product", green.supplier_product).make_item()
+		candidate = shown()
+		red, green = candidate.variants
+		self.red = make_item(candidate, red)
+		self.green = make_item(candidate, green)
 		frappe.db.set_value("Sourcing Candidate Variant", red.name, {"item": self.red, "kept": 1})
 		frappe.db.set_value("Sourcing Candidate Variant", green.name, {"item": self.green, "kept": 1})
 		self.rows = {sku: row(sku) for sku in (self.red, self.green, PAUSED, RESUMED)}
@@ -60,12 +62,12 @@ class TestChatProposals(IntegrationTestCase):
 		self.patches = [
 			patch.object(AmazonMerchantBackend, "_listings", lambda backend: self.rows),
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
-			patch("sales_engine.proposals.sources.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}}),
+			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}}),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.pricing.competitive_summary", return_value={}),
 			patch(f"{LISTINGS}.create_listing", side_effect=AssertionError("sent")),
 			patch(f"{LISTINGS}.update_listing", side_effect=AssertionError("sent")),
 			patch(f"{LISTINGS}.create_asin", side_effect=AssertionError("sent")),
-			patch("sales_engine.sourcing.nayaglobal.requests.request", side_effect=AssertionError("sent")),
+			patch("alaiy_os_commerce.catalogue_api.Client.call", side_effect=AssertionError("sent")),
 			patch("frappe.enqueue"),
 		]
 		for p in self.patches:
@@ -79,6 +81,7 @@ class TestChatProposals(IntegrationTestCase):
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_cache(user=self.retailer)
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def backend(self):
@@ -123,7 +126,7 @@ class TestChatProposals(IntegrationTestCase):
 		self.assertFalse(frappe.db.exists(PROPOSAL, {"sku": PAUSED}))
 
 	def test_a_timeout_on_a_later_item_leaves_no_proposals(self):
-		with patch("sales_engine.proposals.sources.nayaglobal.cost_estimate", side_effect=[{"unit": {"total": 230.0}}, requests.Timeout("slow")]):
+		with patch("alaiy_os_commerce.catalogue_api.cost_estimate", side_effect=[{"unit": {"total": 230.0}}, requests.Timeout("slow")]):
 			self.assertRaises(requests.Timeout, self.stage_inventory, [
 				{"listing_id": self.red, "action": "restock", "quantity": 10},
 				{"listing_id": self.green, "action": "restock", "quantity": 10},

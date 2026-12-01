@@ -2,31 +2,32 @@ import re
 
 import frappe
 
+from sales_engine.sourcing import product
 from sales_engine.sourcing.common import check, each, missing, required, stop
 
 OK = ("pass", "not checked")
 
 
-def has_size(supplier_product):
-	return all((supplier_product.length, supplier_product.width, supplier_product.height))
+def has_size(values):
+	return all((values.length, values.width, values.height))
 
 
-def chargeable_kg(supplier_product, gates):
-	weight = supplier_product.weight
+def chargeable_kg(values, gates):
+	weight = values.weight
 	if not weight:
 		return None
-	if not has_size(supplier_product):
+	if not has_size(values):
 		return None if gates.require_size else weight
-	return max(weight, supplier_product.length * supplier_product.width * supplier_product.height / gates.volumetric_divisor)
+	return max(weight, values.length * values.width * values.height / gates.volumetric_divisor)
 
 
-def variant_results(row, supplier_product, gates):
+def variant_results(row, values, gates):
 	no_stock = "stock" in missing(row)
 	skip_stock = no_stock and not gates.require_stock
-	sizes = [("length", supplier_product.length), ("width", supplier_product.width), ("height", supplier_product.height)] if gates.require_size else []
+	sizes = [("length", values.length), ("width", values.width), ("height", values.height)] if gates.require_size else []
 	absent = [
 		name
-		for name, value in [("weight", supplier_product.weight), *sizes, ("cost", supplier_product.cost_price)]
+		for name, value in [("weight", values.weight), *sizes, ("cost", values.cost_price)]
 		if not value
 	]
 	if no_stock and not skip_stock:
@@ -42,20 +43,20 @@ def variant_results(row, supplier_product, gates):
 	else:
 		results.append(("Stock", "pass", f"stock {row.stock}"))
 
-	kg = chargeable_kg(supplier_product, gates)
+	kg = chargeable_kg(values, gates)
 	if kg is None:
 		results.append(("Size", "not enough data", "not enough data: weight or size"))
 	elif kg > gates.max_chargeable_kg:
 		results.append(("Size", "fail", f"chargeable weight {round(kg, 2)} kg is above {gates.max_chargeable_kg} kg"))
-	elif not has_size(supplier_product):
+	elif not has_size(values):
 		results.append(("Size", "pass", f"{round(kg, 2)} kg; size not given: checked on weight only"))
 	else:
 		results.append(("Size", "pass", f"chargeable weight {round(kg, 2)} kg"))
 	return results
 
 
-def product_results(candidate, supplier_products, gates):
-	first = supplier_products[0]
+def product_results(candidate, values_list, gates):
+	first = values_list[0]
 	results = []
 
 	if not first.moq:
@@ -79,8 +80,8 @@ def product_results(candidate, supplier_products, gates):
 		results.append(("Brand", "pass", first.brand or "no brand"))
 
 	texts = [("title", first.title), ("bullet points", first.bullet_points), ("description", first.description)]
-	for supplier_product in supplier_products:
-		for value in (frappe.parse_json(supplier_product.specs or "{}") or {}).values():
+	for values in values_list:
+		for value in (values.specs or {}).values():
 			texts.append(("specs", " ".join(value) if isinstance(value, list) else str(value)))
 	blocked = None
 	for row in gates.blocked_terms:
@@ -106,17 +107,15 @@ def run(run):
 
 
 def gate(candidate, gates):
-	supplier_products = {row.supplier_product: frappe.get_doc("Supplier Product", row.supplier_product) for row in candidate.variants}
-
 	failures = []
-	for check_name, result, reason in product_results(candidate, list(supplier_products.values()), gates):
+	for check_name, result, reason in product_results(candidate, product.all_values(candidate), gates):
 		check(candidate, "gates", check_name, result, reason)
 		if result != "pass":
 			failures.append((result, reason))
 
 	variant_failures = []
 	for row in candidate.variants:
-		results = variant_results(row, supplier_products[row.supplier_product], gates)
+		results = variant_results(row, product.variant_values(candidate, row.variant_id), gates)
 		for check_name, result, reason in results:
 			check(candidate, "gates", check_name, result, reason, row.variant_id)
 		row.passed = 1 if all(result in OK for _, result, _ in results) else 0

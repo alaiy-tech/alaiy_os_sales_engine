@@ -5,6 +5,7 @@ from alaiy_os import image_store
 from alaiy_os_commerce.permissions import allowed_customers
 
 from sales_engine.sourcing.common import missing, retailer
+from sales_engine.sourcing.product import variant_values
 
 ROLES = ["Operations", "Retailer", "Admin", "System Manager"]
 STAFF = {"Operations", "Admin", "System Manager"}
@@ -50,12 +51,12 @@ def cards():
 
 def card(candidate, chosen, net_gate, rates):
 	passing = [row for row in candidate.variants if row.passed]
-	first = frappe.get_doc("Supplier Product", passing[0].supplier_product) if passing and passing[0].supplier_product else None
+	first = variant_values(candidate, passing[0].variant_id) if passing else None
 	out = {"name": candidate.name, "offer_id": candidate.offer_id, "rank": candidate.rank, "score": candidate.score, "title": first.title if first else None, "new_listing": bool(candidate.new_listing)}
 	rate = rates.get(candidate.category)
 	out.update(hs_code=rate.hs_code if rate else None, gst_rate=rate.rate if rate else None)
 	if "ng_images" in chosen:
-		out["ng_images"] = [row.image_url for row in first.images] if first else []
+		out["ng_images"] = (first.images or []) if first else []
 	if "ng_supplier_scores" in chosen:
 		out["ng_supplier_scores"] = {"rating": first.supplier_rating if first else None}
 	if "ng_monthly_sales" in chosen:

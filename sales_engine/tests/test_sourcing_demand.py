@@ -35,6 +35,7 @@ class TestSourcingDemand(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 		frappe.clear_document_cache("Keepa Connector Settings", "Keepa Connector Settings")
 

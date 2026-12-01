@@ -5,6 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import checks, create, gates_version
 from sales_engine.sourcing import approve, price
+from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
 from sales_engine.tests.test_sourcing_approve import shown
 
@@ -20,9 +21,9 @@ class TestProposalChecks(IntegrationTestCase):
 		set_single("Sourcing Gates", {"ng_order_operations_limit": 1000})
 		self.candidate = shown()
 		self.red, self.green = self.candidate.variants
-		self.sourced = frappe.get_doc("Supplier Product", self.red.supplier_product).make_item()
+		self.sourced = make_item(self.candidate, self.red)
 		frappe.db.set_value("Sourcing Candidate Variant", self.red.name, {"item": self.sourced, "kept": 1})
-		self.unsourced = frappe.get_doc("Supplier Product", self.green.supplier_product).make_item()
+		self.unsourced = make_item(self.candidate, self.green)
 		self.summary = {}
 		self.patches = [
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
@@ -30,7 +31,7 @@ class TestProposalChecks(IntegrationTestCase):
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_listing", side_effect=AssertionError("sent")),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.update_listing", side_effect=AssertionError("sent")),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_asin", side_effect=AssertionError("sent")),
-			patch("sales_engine.sourcing.nayaglobal.requests.request", side_effect=AssertionError("sent")),
+			patch("alaiy_os_commerce.catalogue_api.Client.call", side_effect=AssertionError("sent")),
 		]
 		self.mocks = [p.start() for p in self.patches]
 
@@ -41,6 +42,7 @@ class TestProposalChecks(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def gates(self):

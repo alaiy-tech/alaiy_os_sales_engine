@@ -30,6 +30,7 @@ class TestSourcingPrice(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def test_worked_example_launches_at_609(self):
@@ -66,7 +67,7 @@ class TestSourcingPrice(IntegrationTestCase):
 		candidate.variants[0].update({"asin": "B0RED", "buy_box": 649})
 		candidate.save(ignore_permissions=True)
 		with (
-			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
+			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 		):
 			price.run(new_run())
@@ -84,7 +85,7 @@ class TestSourcingPrice(IntegrationTestCase):
 		candidate.variants[0].update({"asin": "B0RED", "buy_box": 649})
 		candidate.save(ignore_permissions=True)
 		with (
-			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
+			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 		):
 			price.run(new_run())
@@ -104,7 +105,7 @@ class TestSourcingPrice(IntegrationTestCase):
 		candidate.variants[0].update({"asin": "B0RED", "buy_box": 649, "manual_landed_cost": LANDED})
 		candidate.save(ignore_permissions=True)
 		with (
-			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate") as estimate,
+			patch("alaiy_os_commerce.catalogue_api.cost_estimate") as estimate,
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 		):
 			price.run(new_run())
@@ -129,7 +130,7 @@ class TestSourcingPrice(IntegrationTestCase):
 		candidate.variants[0].update({"asin": "B0RED", "buy_box": 0, "lowest_new": 0, "offers": 4, "missing": '["buy_box", "lowest_new"]'})
 		candidate.save(ignore_permissions=True)
 		with (
-			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
+			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 		):
 			price.run(new_run())
@@ -149,7 +150,7 @@ class TestSourcingPrice(IntegrationTestCase):
 		rows["55"].update({"asin": "B0BLUE", "buy_box": 693, "lowest_new": 693, "offers": 3})
 		candidate.save(ignore_permissions=True)
 		with (
-			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
+			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0) as fee,
 		):
 			price.run(new_run())
@@ -196,7 +197,7 @@ class TestSourcingPrice(IntegrationTestCase):
 		candidate.variants[0].update({"asin": "B0RED", "buy_box": 649})
 		candidate.save(ignore_permissions=True)
 		with (
-			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
+			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}),
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 		):
 			price.run(new_run())
@@ -238,7 +239,7 @@ class TestSourcingPrice(IntegrationTestCase):
 	def test_clearing_goes_back_to_the_estimate(self):
 		candidate = self.priced("Priced", manual=200)
 		with (
-			patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}) as estimate,
+			patch("alaiy_os_commerce.catalogue_api.cost_estimate", return_value={"unit": {"total": 230.0}, "duty": None}) as estimate,
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 		):
 			price.set_landed_cost(candidate.name, "52", "")

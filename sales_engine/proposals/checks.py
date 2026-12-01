@@ -5,6 +5,7 @@ from alaiy_os_connector_amazon_sp_api.spapi import listings, pricing
 from sales_engine.sourcing import price
 from sales_engine.sourcing.common import required
 from sales_engine.sourcing.gates import chargeable_kg
+from sales_engine.sourcing.product import variant_values
 
 NO_COST = "not enough data (landed cost or weight)"
 NO_MAIN = "This draft has no main photo. Draft again, or ask for the variant's photo to be fixed."
@@ -62,7 +63,7 @@ def price_checks(row, new_price, gates):
 		results.append(check("Amazon price", True, reason))
 
 	asin = row.asin or row.similar_asin
-	kg = chargeable_kg(frappe.get_doc("Supplier Product", row.supplier_product), gates)
+	kg = chargeable_kg(variant_values(frappe.get_doc("Sourcing Candidate", row.parent), row.variant_id), gates)
 	fee = price.amazon_fee(asin, new_price, kg, gates)
 	if fee is None:
 		results.append({"check": "Margin", "result": "not enough data", "reason": f"no Amazon fee estimate for {asin} at ₹{new_price:g}; try again later"})
@@ -110,7 +111,7 @@ def run(proposal):
 	if kind == "price_change":
 		gates, _ = price.price_gates()
 		row = sourced_row(proposal.sku)
-		if not (row and row.landed_cost and chargeable_kg(frappe.get_doc("Supplier Product", row.supplier_product), gates)):
+		if not (row and row.landed_cost and chargeable_kg(variant_values(frappe.get_doc("Sourcing Candidate", row.parent), row.variant_id), gates)):
 			return [{"check": "Cost", "result": "not enough data", "reason": NO_COST, "refuse": True}]
 		return [{"check": "Cost", "result": "pass", "reason": "landed cost and weight are set", "refuse": True}, *price_checks(row, payload["price"], gates)[0]]
 

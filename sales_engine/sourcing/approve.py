@@ -1,10 +1,10 @@
 import frappe
-from alaiy_os_commerce.curation import make_item_as_system
+from alaiy_os_commerce import catalogue_api
 from frappe.utils import cint, now_datetime
 
 from sales_engine.listing import draft
 from sales_engine.proposals import checks, create, decide
-from sales_engine.sourcing import nayaglobal
+from sales_engine.sourcing import product
 from sales_engine.sourcing.common import gap, required
 
 NOT_DRAFTED = {
@@ -54,7 +54,7 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 			frappe.throw(f"Variant {variant_id} is not one of the product's passing variants.")
 		reprice(rows[variant_id], float(new_price), gates)
 
-	stock = {variant["id"]: variant.get("stock") for variant in nayaglobal.product_detail(candidate.offer_id)["variants"]}
+	stock = {variant["id"]: variant.get("stock") for variant in catalogue_api.detail(candidate.offer_id)["variants"]}
 	offers = {variant_id: kept_offer(candidate, rows[variant_id], gates, stock.get(variant_id)) for variant_id in keep}
 
 	candidate.status = "Approved"
@@ -81,7 +81,7 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 def kept_offer(candidate, row, gates, stock):
 	if stock is None and gates.require_stock:
 		frappe.throw(f"NayaGlobal gives no stock for variant {row.variant_id}; approve again once it does.")
-	item = row.item or make_item_as_system(row.supplier_product)
+	item = row.item or product.make_item(candidate, row)
 	frappe.db.set_value("Item", item, "valuation_rate", row.landed_cost)
 	row.stock = stock or 0
 	row.stock_read_at = now_datetime()

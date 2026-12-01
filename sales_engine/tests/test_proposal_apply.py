@@ -4,6 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import apply, checks, create, gates_version
+from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
 from sales_engine.tests.test_proposal_checks import PROPOSAL
 from sales_engine.tests.test_sourcing_approve import DETAIL, shown
@@ -23,9 +24,9 @@ class TestProposalApply(IntegrationTestCase):
 		set_single("Sourcing Gates", {"ng_order_operations_limit": 1000})
 		candidate = shown()
 		red, green = candidate.variants
-		self.sku = frappe.get_doc("Supplier Product", red.supplier_product).make_item()
+		self.sku = make_item(candidate, red)
 		frappe.db.set_value("Sourcing Candidate Variant", red.name, {"item": self.sku, "kept": 1})
-		self.unsourced = frappe.get_doc("Supplier Product", green.supplier_product).make_item()
+		self.unsourced = make_item(candidate, green)
 		if not frappe.db.exists("User", APPLY_USER):
 			frappe.get_doc({"doctype": "User", "email": APPLY_USER, "first_name": "Apply", "send_welcome_email": 0}).insert(ignore_permissions=True)
 		set_single("Sales Engine Settings", {"apply_user": APPLY_USER, "live_writes": 0})
@@ -42,7 +43,7 @@ class TestProposalApply(IntegrationTestCase):
 			"update_listing": patch(f"{LISTINGS}.update_listing", side_effect=AssertionError("sent")),
 			"create_asin": patch(f"{LISTINGS}.create_asin", side_effect=AssertionError("sent")),
 			"preview": patch(f"{LISTINGS}.preview_asin_creation", side_effect=lambda sku: self.preview),
-			"request": patch("sales_engine.sourcing.nayaglobal.requests.request", side_effect=AssertionError("sent")),
+			"request": patch("alaiy_os_commerce.catalogue_api.Client.call", side_effect=AssertionError("sent")),
 			"enqueue": patch("frappe.enqueue"),
 		}
 		self.mocks = {name: p.start() for name, p in self.patches.items()}
@@ -55,6 +56,7 @@ class TestProposalApply(IntegrationTestCase):
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_cache(user=self.retailer)
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def approved(self, kind, payload, sku=None, decided_by=None):
@@ -151,13 +153,13 @@ class TestProposalApply(IntegrationTestCase):
 		self.assertEqual(frappe.parse_json(doc.result), {"function": f"{LISTINGS}.update_listing", "args": {"sku": self.sku, "changes": {"quantity": 0}}})
 
 	def test_resume_uses_live_stock_or_the_last_pause(self):
-		with patch("sales_engine.sourcing.nayaglobal.product_detail", return_value=DETAIL) as detail:
+		with patch("alaiy_os_commerce.catalogue_api.detail", return_value=DETAIL) as detail:
 			doc = self.applied(self.approved("resume", {}))
 		detail.assert_called_once_with("2001")
 		self.assertEqual(frappe.parse_json(doc.result)["args"], {"sku": self.sku, "changes": {"quantity": 30}})
 
 		low = {"id": "2001", "variants": [{"id": "21", "stock": 20}]}
-		with patch("sales_engine.sourcing.nayaglobal.product_detail", return_value=low):
+		with patch("alaiy_os_commerce.catalogue_api.detail", return_value=low):
 			doc = self.applied(self.approved("resume", {}))
 		self.assertEqual(frappe.parse_json(doc.result)["args"]["changes"], {"quantity": 15})
 
@@ -251,7 +253,7 @@ class TestProposalApply(IntegrationTestCase):
 		self.listing(self.sku, asin="B0RED", quantity=9)
 		self.applied(self.approved("pause", {}))
 		no_stock = {"id": "2001", "variants": [{"id": "21", "stock": None}]}
-		with patch("sales_engine.sourcing.nayaglobal.product_detail", return_value=no_stock) as detail:
+		with patch("alaiy_os_commerce.catalogue_api.detail", return_value=no_stock) as detail:
 			doc = self.applied(self.approved("resume", {}))
 		detail.assert_called_once_with("2001")
 		self.assertEqual((doc.status, frappe.parse_json(doc.result)["args"]), ("Applied", {"sku": self.sku, "changes": {"quantity": 9}}))

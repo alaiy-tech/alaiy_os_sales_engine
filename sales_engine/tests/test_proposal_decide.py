@@ -4,6 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import create, decide
+from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, no_commit, set_single, set_up_store
 from sales_engine.tests.test_proposal_checks import PROPOSAL
 from sales_engine.tests.test_sourcing_approve import shown
@@ -19,7 +20,7 @@ class TestProposalDecide(IntegrationTestCase):
 		set_single("Sourcing Gates", {"ng_order_operations_limit": 1000})
 		candidate = shown()
 		red = candidate.variants[0]
-		self.sku = frappe.get_doc("Supplier Product", red.supplier_product).make_item()
+		self.sku = make_item(candidate, red)
 		frappe.db.set_value("Sourcing Candidate Variant", red.name, {"item": self.sku, "kept": 1})
 		self.patches = [
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
@@ -27,7 +28,7 @@ class TestProposalDecide(IntegrationTestCase):
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_listing", side_effect=AssertionError("sent")),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.update_listing", side_effect=AssertionError("sent")),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_asin", side_effect=AssertionError("sent")),
-			patch("sales_engine.sourcing.nayaglobal.requests.request", side_effect=AssertionError("sent")),
+			patch("alaiy_os_commerce.catalogue_api.Client.call", side_effect=AssertionError("sent")),
 		]
 		for p in self.patches:
 			p.start()
@@ -49,6 +50,7 @@ class TestProposalDecide(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def make(self, kind="pause", payload=None, **kw):

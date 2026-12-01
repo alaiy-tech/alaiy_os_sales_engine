@@ -48,8 +48,8 @@ def title(proposal):
 	if proposal.sku:
 		return frappe.db.get_value("Item", proposal.sku, "item_name")
 	if proposal.sourcing_candidate:
-		supplier_product = frappe.db.get_value("Sourcing Candidate Variant", {"parent": proposal.sourcing_candidate, "parenttype": "Sourcing Candidate", "supplier_product": ("is", "set")}, "supplier_product", order_by="idx asc")
-		return frappe.db.get_value("Supplier Product", supplier_product, "title") if supplier_product else None
+		product_data = frappe.db.get_value("Sourcing Candidate", proposal.sourcing_candidate, "product_data")
+		return frappe.parse_json(product_data)["title"] if product_data else None
 
 
 @frappe.whitelist()

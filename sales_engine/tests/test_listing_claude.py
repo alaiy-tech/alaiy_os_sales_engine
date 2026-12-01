@@ -21,6 +21,7 @@ class TestListingClaude(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 
 	def test_local_file_is_read_from_the_image_store(self):
 		with patch("alaiy_os.image_store.read", return_value=(b"png", "image/png")), patch("sales_engine.sourcing.claude.requests.get") as get:

@@ -1,11 +1,11 @@
 from unittest.mock import patch
 
 import frappe
-from alaiy_os_commerce.curation import make_item_as_system
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.listing import draft, images
 from sales_engine.sourcing.common import NotSet
+from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import STORE, gated, no_commit, product, set_single, set_up_store, variant
 
 CAT = product("3001", [variant("31", "Red"), variant("32", "Blue")])
@@ -48,11 +48,18 @@ def shown_gap():
 	return candidate
 
 
+def change_product(candidate, change):
+	data = frappe.parse_json(candidate.product_data)
+	change(data)
+	frappe.db.set_value("Sourcing Candidate", candidate.name, "product_data", frappe.as_json(data))
+	candidate.reload()
+
+
 def gap_with_items():
 	candidate = shown_gap()
 	candidate.listing_status = "Drafted"
 	for row in candidate.variants:
-		row.item = make_item_as_system(row.supplier_product)
+		row.item = make_item(candidate, row)
 	candidate.save(ignore_permissions=True)
 	return candidate
 
@@ -81,6 +88,7 @@ class TestListingDraft(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def rows(self):
@@ -92,7 +100,7 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertEqual(len(skus), 2)
 		variants = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
 		self.assertEqual([variants[v].item for v in ("31", "32")], skus)
-		self.assertEqual([frappe.db.get_value("Supplier Product", variants[v].supplier_product, "item") for v in ("31", "32")], skus)
+		self.assertEqual([frappe.db.get_value("Item", sku, "supplier_product_id") for sku in skus], ["31", "32"])
 		for variant_id, row in self.rows().items():
 			self.assertEqual((row.listing_status, row.connection), ("incomplete", STORE))
 			self.assertEqual((row.price, row.quantity), (649, 0))
@@ -251,7 +259,7 @@ class TestListingDraft(IntegrationTestCase):
 			set_single("Sales Engine Settings", {field: "Naya"})
 
 	def test_single_photo_product(self):
-		frappe.db.delete("Supplier Product Image", {"parent": ("in", [row.supplier_product for row in self.candidate.variants]), "idx": (">", 1)})
+		change_product(self.candidate, lambda data: data.update({"images": []}))
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, "passed", 0)
 		self.candidate.reload()
 		self.mocks["write"].return_value = (reply(title_per_variant={"31": "Cat Ball Red"}, photos=[{"photo": 1, "use": "variant_main", "action": "clean", "remove": "the logo"}]), [])
@@ -326,8 +334,7 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertRaisesRegex(NotSet, "image_model", draft.draft, self.candidate)
 
 	def test_variants_sharing_their_first_photo_share_the_main(self):
-		blue = next(row.supplier_product for row in self.candidate.variants if row.variant_id == "32")
-		frappe.db.set_value("Supplier Product Image", {"parent": blue, "idx": 1}, "image_url", RED)
+		change_product(self.candidate, lambda data: data["variants"][1].update({"image": RED}))
 		self.mocks["write"].return_value = (reply(photos=[
 			{"photo": 1, "use": "variant_main", "action": "keep", "remove": ""},
 			{"photo": 2, "use": "gallery", "action": "keep", "remove": ""},

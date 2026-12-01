@@ -1,20 +1,26 @@
 import frappe
-from alaiy_os_commerce.api.supplier_products import upsert_supplier_products
+from alaiy_os_commerce import catalogue_api
 from alaiy_os_commerce.curation import get_categories
 from frappe.utils import add_days, now_datetime
 
-from sales_engine.sourcing import nayaglobal
 from sales_engine.sourcing.common import NotSet, count, note_error, required, retailer
 
 
 def run(run):
 	settings = frappe.get_single("Sales Engine Settings")
 	gates = frappe.get_single("Sourcing Gates")
-	required(settings, "products_per_category", "supplier_connection")
+	required(settings, "products_per_category")
 	required(gates, "max_moq", "min_supplier_rating", "min_ng_price", "max_ng_price", "reshow_days")
+	required(catalogue_api.settings(), "base_url", "api_key")
 	customer = retailer()
-	categories = set(nayaglobal.categories())
-	stores = set(nayaglobal.stores())
+	listing = catalogue_api.categories_and_stores()
+	categories = {row["id"] for row in listing["categories"]}
+	stores = {row["id"] for row in listing["stores"]}
+	filters = {
+		"max_moq": gates.max_moq,
+		"min_supplier_rating": gates.min_supplier_rating,
+		"price": {"min": gates.min_ng_price, "max": gates.max_ng_price},
+	}
 
 	for category in get_categories(customer):
 		by = "store_id" if category in stores else "category_id"
@@ -25,7 +31,7 @@ def run(run):
 		added = 0
 		page = 1
 		while added < settings.products_per_category:
-			products, has_more = nayaglobal.list_products(category, page, by)
+			products, has_more = catalogue_api.list_products(by, category, filters, page)
 			for summary in products:
 				if added == settings.products_per_category:
 					break
@@ -34,7 +40,7 @@ def run(run):
 					continue
 				frappe.db.savepoint("sourcing_candidate")
 				try:
-					add(customer, category, nayaglobal.product_detail(summary["id"]), settings.supplier_connection, run)
+					add(customer, category, catalogue_api.detail(summary["id"]), run)
 				except NotSet:
 					raise
 				except Exception:
@@ -92,12 +98,6 @@ def supplier_rows(product):
 	return rows
 
 
-def write_supplier_products(supplier, product):
-	result = upsert_supplier_products(supplier, supplier_rows(product))
-	if result["errors"]:
-		frappe.throw(f"product {product['id']} not written: {result['errors']}")
-
-
 def variant_stock(variant):
 	return {
 		"stock": variant.get("stock") or 0,
@@ -107,17 +107,15 @@ def variant_stock(variant):
 
 
 def refresh(candidate):
-	product = nayaglobal.product_detail(candidate.offer_id)
-	write_supplier_products(frappe.get_single("Sales Engine Settings").supplier_connection, product)
+	product = catalogue_api.detail(candidate.offer_id)
+	candidate.product_data = frappe.as_json(product)
 	variants = {str(variant["id"]): variant for variant in product["variants"]}
 	for row in candidate.variants:
 		if row.variant_id in variants:
 			row.update(variant_stock(variants[row.variant_id]))
 
 
-def add(customer, category, product, supplier, run):
-	write_supplier_products(supplier, product)
-
+def add(customer, category, product, run):
 	frappe.get_doc({
 		"doctype": "Sourcing Candidate",
 		"customer": customer,
@@ -125,9 +123,9 @@ def add(customer, category, product, supplier, run):
 		"category": category,
 		"status": "Pulled",
 		"last_run": run.name,
+		"product_data": frappe.as_json(product),
 		"variants": [
 			{
-				"supplier_product": f"{supplier}-{variant['id']}",
 				"variant_id": variant["id"],
 				"options": frappe.as_json(variant.get("options") or {}),
 				**variant_stock(variant),

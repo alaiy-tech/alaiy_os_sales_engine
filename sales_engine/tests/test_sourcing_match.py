@@ -59,6 +59,7 @@ class TestSourcingMatch(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def matched(self, by_photo, replies=(), family=FAMILY, buy_box=BUY_BOX, offers=None, items=()):
@@ -77,6 +78,11 @@ class TestSourcingMatch(IntegrationTestCase):
 
 	def rows(self, candidate):
 		return {row.variant_id: row for row in candidate.variants}
+
+	def change_product(self, change):
+		data = frappe.parse_json(self.candidate.product_data)
+		change(data)
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "product_data", frappe.as_json(data))
 
 	def test_a_crash_late_in_a_card_keeps_its_searches_and_answers_for_the_retry(self):
 		results = {P61: RESULTS, P62: [found("B0BLU", by=P62)]}
@@ -139,7 +145,7 @@ class TestSourcingMatch(IntegrationTestCase):
 		self.assertEqual((candidate.status, candidate.retry), ("Stopped", 1))
 
 	def test_a_groups_check_never_sees_a_siblings_first_photo_results(self):
-		frappe.get_doc({"doctype": "Supplier Product Image", "parent": self.rows(self.candidate)["61"].supplier_product, "parenttype": "Supplier Product", "parentfield": "images", "image_url": P62, "idx": 2}).db_insert()
+		self.change_product(lambda data: data.update({"images": [P62, GALLERY]}))
 		self.matched({P61: [found("B0RED")], P62: [found("B0SIB", by=P62)], GALLERY: [found("B0GAL", by=GALLERY)]}, [NOT_SAME, NOT_SAME])
 		first_check = self.ask.call_args_list[0].args[1]
 		self.assertNotIn("B0SIB", first_check)
@@ -229,7 +235,11 @@ class TestSourcingMatch(IntegrationTestCase):
 		self.assertEqual((candidate.status, len(candidate.matches)), ("Shortlisted", 0))
 
 	def test_a_variant_without_a_photo_fails(self):
-		frappe.db.delete("Supplier Product Image", {"parent": self.rows(self.candidate)["63"].supplier_product})
+		def no_green_photo(data):
+			data["images"] = []
+			data["variants"][2]["image"] = None
+
+		self.change_product(no_green_photo)
 		candidate = self.matched({})
 		row = self.rows(candidate)["63"]
 		self.assertEqual(row.passed, 0)

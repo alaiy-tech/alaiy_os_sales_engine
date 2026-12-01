@@ -8,7 +8,6 @@ from sales_engine.sourcing import rank
 from sales_engine.sourcing import run as nightly_run
 from sales_engine.tests.sourcing_fixtures import (
 	CUSTOMER,
-	SUPPLIER,
 	FakeBuyerApi,
 	new_run,
 	no_commit,
@@ -45,6 +44,7 @@ class TestSourcingRun(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def test_rank_shows_only_the_settings_count(self):
@@ -93,11 +93,9 @@ class TestSourcingRun(IntegrationTestCase):
 				first = frappe.get_doc("Sourcing Run", nightly_run.start())
 			self.assertEqual(first.status, "Failed")
 			self.assertIn("Keepa down", first.errors)
-			products_before = frappe.db.count("Supplier Product", {"supplier": SUPPLIER})
 			with patch("sales_engine.sourcing.demand.get_products", return_value={"B0RED": keepa_product(), "B0GRN": keepa_product()}) as keepa:
 				nightly_run.start()
 		keepa.assert_called_once_with(["B0RED", "B0GRN"])
-		self.assertEqual(frappe.db.count("Supplier Product", {"supplier": SUPPLIER}), products_before)
 		self.assertEqual(frappe.db.count("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "4101"}), 1)
 
 	def test_an_empty_gate_stops_its_step_and_the_run_says_so(self):
@@ -174,7 +172,7 @@ class TestSourcingRun(IntegrationTestCase):
 			with (
 				mariadb_commit(),
 				patch("frappe.sendmail") as sendmail,
-				patch("sales_engine.sourcing.price.nayaglobal.cost_estimate", side_effect=lambda product_id, *a: estimates[product_id]),
+				patch("alaiy_os_commerce.catalogue_api.cost_estimate", side_effect=lambda client, product_id, *a: estimates[product_id]),
 				patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 				patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.gates.run"), patch("sales_engine.sourcing.match.run"), patch("sales_engine.sourcing.demand.run"),
 			):
@@ -198,7 +196,7 @@ class TestSourcingRun(IntegrationTestCase):
 			nightly_run.start()
 		stale.reload()
 		self.assertEqual(stale.status, "Shortlisted")
-		self.assertEqual(frappe.db.get_value("Supplier Product", f"{SUPPLIER}-46", "weight"), 0.3)
+		self.assertEqual(frappe.parse_json(stale.product_data)["variants"][0]["weight_kg"], 0.3)
 
 	def test_rank_uses_bsr_when_monthly_sold_is_missing(self):
 		set_single("Sales Engine Settings", {"shown_per_night": 1})

@@ -1,11 +1,11 @@
 from unittest.mock import patch
 
 import frappe
-from alaiy_os_commerce.curation import make_item_as_system
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.sourcing import approve
+from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, SUPPLIER, gated, no_commit, product, set_single, set_up_store, variant
 from sales_engine.tests.test_sourcing_records import make_user
 
@@ -34,13 +34,13 @@ class TestSourcingApprove(IntegrationTestCase):
 		set_up_store()
 		self.candidate = shown()
 		self.patches = [
-			patch("sales_engine.sourcing.approve.nayaglobal.product_detail", return_value=DETAIL),
+			patch("alaiy_os_commerce.catalogue_api.detail", return_value=DETAIL),
 			patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.pricing.competitive_summary", return_value={}),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_listing", side_effect=AssertionError("published")),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.update_listing", side_effect=AssertionError("published")),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_asin", side_effect=AssertionError("published")),
-			patch("sales_engine.sourcing.nayaglobal.requests.request", side_effect=AssertionError("sent")),
+			patch("alaiy_os_commerce.catalogue_api.Client.call", side_effect=AssertionError("sent")),
 		]
 		for p in self.patches:
 			p.start()
@@ -55,6 +55,7 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def approve(self, **overrides):
@@ -71,7 +72,7 @@ class TestSourcingApprove(IntegrationTestCase):
 		red = frappe.parse_json(rows["21"].offer)
 		self.assertEqual((red["asin"], red["price"], red["quantity"], red["sku"]), ("B0RED", 649, 30, result["items"][0]))
 		self.assertEqual(frappe.parse_json(rows["22"].offer)["quantity"], 7)
-		self.assertEqual(frappe.db.get_value("Supplier Product", f"{SUPPLIER}-21", "item"), result["items"][0])
+		self.assertEqual(frappe.db.get_value("Item", {"supplier": SUPPLIER, "supplier_product_id": "21"}), result["items"][0])
 
 	def test_approval_saves_listed_qty_and_item(self):
 		result = self.approve()
@@ -101,7 +102,7 @@ class TestSourcingApprove(IntegrationTestCase):
 		candidate.update({"new_listing": 1, "listing_status": "Drafted"})
 		for row in candidate.variants:
 			row.new_listing = 1
-			row.item = make_item_as_system(row.supplier_product)
+			row.item = make_item(candidate, row)
 			listings.draft_listing(row.item, title=f"Ball {row.variant_id}", price=649, quantity=0, product=row.item, images=[{"url": "/files/m.png", "is_main": 1}], connection=STORE, ignore_permissions=True)
 		candidate.save(ignore_permissions=True)
 		return {row.variant_id: row.item for row in candidate.variants}
@@ -244,7 +245,7 @@ class TestSourcingApprove(IntegrationTestCase):
 
 		set_single("Sourcing Gates", {"require_stock": 0})
 		no_stock = {"id": "2001", "variants": [{"id": "21", "stock": None}, {"id": "22", "stock": None}]}
-		with patch("sales_engine.sourcing.approve.nayaglobal.product_detail", return_value=no_stock):
+		with patch("alaiy_os_commerce.catalogue_api.detail", return_value=no_stock):
 			self.approve(keep=["21"])
 		row = next(r for r in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants if r.variant_id == "21")
 		self.assertEqual(frappe.parse_json(row.offer)["quantity"], 30)

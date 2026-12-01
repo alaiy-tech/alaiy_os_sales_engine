@@ -1,10 +1,11 @@
 from unittest.mock import patch
 
 import frappe
+from alaiy_os_commerce import catalogue_api
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import apply, create, decide, sources
-from sales_engine.sourcing import nayaglobal
+from sales_engine.sourcing.product import make_item
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, FakeBuyerApi, Reply, no_commit, patched_api, set_single, set_up_store
 from sales_engine.tests.test_proposal_checks import PROPOSAL
 from sales_engine.tests.test_sourcing_approve import BALL, shown
@@ -40,8 +41,9 @@ class TestProposalNgOrders(IntegrationTestCase):
 		self.no_commit.start()
 		set_up_store()
 		set_single("Sourcing Gates", {"ng_order_operations_limit": 1000})
-		red = shown().variants[0]
-		self.sku = frappe.get_doc("Supplier Product", red.supplier_product).make_item()
+		candidate = shown()
+		red = candidate.variants[0]
+		self.sku = make_item(candidate, red)
 		frappe.db.set_value("Sourcing Candidate Variant", red.name, {"item": self.sku, "kept": 1})
 		if not frappe.db.exists("User", APPLY_USER):
 			frappe.get_doc({"doctype": "User", "email": APPLY_USER, "first_name": "Apply", "send_welcome_email": 0}).insert(ignore_permissions=True)
@@ -74,6 +76,7 @@ class TestProposalNgOrders(IntegrationTestCase):
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_cache(user=self.retailer)
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def approve(self, name, user=None):
@@ -105,7 +108,7 @@ class TestProposalNgOrders(IntegrationTestCase):
 		return {"destination": {"country": "IN"}, "product_id": "2001", "variant_id": "21", "quantity": quantity, "shipping_mode": "CIF (Air)"}
 
 	def test_order_body_is_exactly_the_five_fields(self):
-		self.assertEqual(nayaglobal.order_body("2001", "21", 2, "CIF (Air)"), self.body())
+		self.assertEqual(apply.order_body("2001", "21", 2, "CIF (Air)"), self.body())
 
 		proposal = sources.propose_ng_order(ORDER_ITEM)
 		self.assertEqual(frappe.parse_json(proposal.payload), {"product_id": "2001", "variant_id": "21", "quantity": 2, "shipping_mode": "CIF (Air)", "cost": 460.0})
@@ -127,7 +130,7 @@ class TestProposalNgOrders(IntegrationTestCase):
 		self.live()
 		doc = self.ordered()
 		self.assertEqual((doc.status, doc.dry_run, doc.error), ("Applied", 0, None))
-		self.assertEqual(self.api.orders, [{"method": "POST", "headers": {"Authorization": f"Bearer {KEY}", "Idempotency-Key": self.key(ORDER_ITEM)}, "body": self.body()}])
+		self.assertEqual(self.api.orders, [{"method": "POST", "headers": {"Authorization": f"Bearer {KEY}", "Accept": "application/json", "Idempotency-Key": self.key(ORDER_ITEM)}, "body": self.body()}])
 		self.assertEqual(frappe.db.get_value("Sales Order Item", ORDER_ITEM, "ng_order_id"), "NG-ORD-1")
 		result = frappe.parse_json(doc.result)
 		self.assertEqual((result["returned"]["id"], result["headers"]), ("NG-ORD-1", {"Idempotency-Key": self.key(ORDER_ITEM)}))
@@ -144,24 +147,23 @@ class TestProposalNgOrders(IntegrationTestCase):
 		self.assertEqual(len(self.api.orders), 1)
 		self.assertEqual(frappe.db.get_value("Sales Order Item", ORDER_ITEM, "ng_order_id"), "NG-ORD-1")
 
-	def test_502_fails_and_reapproving_resends_the_same_key(self):
+	def test_a_lasting_502_fails_and_reapproving_resends_the_same_key(self):
 		self.live()
-		self.api.replies.append(Reply(502, {"success": False, "error": {"code": "UPSTREAM_ERROR", "message": "timeout"}}))
+		self.api.replies += [Reply(502, {"success": False, "error": {"code": "UPSTREAM_ERROR", "message": "timeout"}}) for _ in range(catalogue_api.TRIES)]
 		doc = self.ordered()
-		self.assertEqual((doc.status, doc.error), ("Failed", "NayaGlobal /v1/orders: outcome unknown (HTTP 502)"))
+		self.assertEqual((doc.status, doc.error), ("Failed", "UPSTREAM_ERROR: timeout"))
 		self.assertFalse(frappe.db.get_value("Sales Order Item", ORDER_ITEM, "ng_order_id"))
 		logged = frappe.get_all("Error Log", {"method": f"Apply {PROPOSAL} {doc.name}"}, pluck="error", order_by="creation desc", limit=1)
-		self.assertIn("outcome unknown", logged[0])
+		self.assertIn("UPSTREAM_ERROR", logged[0])
 		self.assertNotIn(KEY, logged[0])
 
 		self.approve(doc.name)
 		doc = self.applied(doc.name)
 		self.assertEqual(doc.status, "Applied")
-		first, second = self.api.orders
-		self.assertEqual(first["headers"]["Idempotency-Key"], self.key(ORDER_ITEM))
-		self.assertEqual(second["headers"]["Idempotency-Key"], self.key(ORDER_ITEM))
-		self.assertEqual(first["body"], second["body"])
-		self.assertEqual(frappe.db.get_value("Sales Order Item", ORDER_ITEM, "ng_order_id"), "NG-ORD-2")
+		self.assertEqual(len(self.api.orders), catalogue_api.TRIES + 1)
+		self.assertEqual({order["headers"]["Idempotency-Key"] for order in self.api.orders}, {self.key(ORDER_ITEM)})
+		self.assertEqual(len({frappe.as_json(order["body"]) for order in self.api.orders}), 1)
+		self.assertEqual(frappe.db.get_value("Sales Order Item", ORDER_ITEM, "ng_order_id"), f"NG-ORD-{catalogue_api.TRIES + 1}")
 
 	def test_restock_key_is_the_proposal(self):
 		payload = sources.ng_payload(self.sku, 10)
@@ -170,7 +172,7 @@ class TestProposalNgOrders(IntegrationTestCase):
 		name = create.create("restock_po", CUSTOMER, "chat", payload, "low stock", status="Approved", sku=self.sku, decided_by=self.admin).name
 		doc = self.applied(name)
 		self.assertEqual(doc.status, "Applied")
-		self.assertEqual(self.api.orders, [{"method": "POST", "headers": {"Authorization": f"Bearer {KEY}", "Idempotency-Key": self.key(name)}, "body": self.body(10)}])
+		self.assertEqual(self.api.orders, [{"method": "POST", "headers": {"Authorization": f"Bearer {KEY}", "Accept": "application/json", "Idempotency-Key": self.key(name)}, "body": self.body(10)}])
 		result = frappe.parse_json(doc.result)
 		self.assertEqual((result["headers"], result["returned"]["id"]), ({"Idempotency-Key": self.key(name)}, "NG-ORD-1"))
 		self.assertFalse(frappe.db.get_value("Sales Order Item", ORDER_ITEM, "ng_order_id"))

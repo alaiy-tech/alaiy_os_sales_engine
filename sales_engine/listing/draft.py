@@ -1,5 +1,4 @@
 import frappe
-from alaiy_os_commerce.curation import make_item_as_system
 from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings, product_types
 from frappe.utils import now_datetime
@@ -7,6 +6,7 @@ from frappe.utils import now_datetime
 from sales_engine.listing import copy, images
 from sales_engine.sourcing import amazon, claude
 from sales_engine.sourcing.common import NotSet, required
+from sales_engine.sourcing.product import make_item, variant_values
 
 NOT_APPLICABLE = [{"value": "not_applicable"}]
 
@@ -70,25 +70,25 @@ def draft(candidate):
 		raise ValueError(f"{candidate.name} has no variants to draft")
 	for row in rows:
 		if not row.item:
-			row.item = make_item_as_system(row.supplier_product)
+			row.item = make_item(candidate, row)
 			frappe.db.set_value("Sourcing Candidate Variant", row.name, "item", row.item)
-	sources = {row.variant_id: frappe.get_doc("Supplier Product", row.supplier_product) for row in rows}
+	sources = {row.variant_id: variant_values(candidate, row.variant_id) for row in rows}
 
 	photos, by_url = [], {}
 	for row in rows:
-		own = sources[row.variant_id].images[:1]
+		own = (sources[row.variant_id].images or [])[:1]
 		if not own:
 			continue
-		if own[0].image_url in by_url:
-			by_url[own[0].image_url]["variants"].append(row.variant_id)
+		if own[0] in by_url:
+			by_url[own[0]]["variants"].append(row.variant_id)
 		else:
-			by_url[own[0].image_url] = {"url": own[0].image_url, "variants": [row.variant_id]}
-			photos.append(by_url[own[0].image_url])
+			by_url[own[0]] = {"url": own[0], "variants": [row.variant_id]}
+			photos.append(by_url[own[0]])
 	for row in rows:
-		for image in sources[row.variant_id].images[1:]:
-			if image.image_url not in by_url:
-				by_url[image.image_url] = {"url": image.image_url, "variants": []}
-				photos.append(by_url[image.image_url])
+		for url in (sources[row.variant_id].images or [])[1:]:
+			if url not in by_url:
+				by_url[url] = {"url": url, "variants": []}
+				photos.append(by_url[url])
 	unloaded = [p["url"] for p in photos if not claude.image_bytes(p["url"], settings.request_timeout_s)]
 	photos = [p for p in photos if p["url"] not in unloaded][: settings.listing_max_images]
 
@@ -97,7 +97,7 @@ def draft(candidate):
 		"title": first.title,
 		"description": first.description,
 		"bullets": (first.bullet_points or "").splitlines(),
-		"specs": frappe.parse_json(first.specs or "{}"),
+		"specs": first.specs,
 		"brand": settings.listing_brand,
 		"variants": [{"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}")} for row in rows],
 	}

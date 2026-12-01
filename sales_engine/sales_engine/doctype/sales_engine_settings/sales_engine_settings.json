@@ -90,7 +90,6 @@
   "change_intent_cues",
   "store_section",
   "store_connection",
-  "supplier_connection",
   "column_break_store",
   "warehouse_connection",
   "run_section",
@@ -111,9 +110,6 @@
   "min_margin_amount",
   "min_margin_percent",
   "section_sourcing",
-  "buyer_api_url",
-  "buyer_api_key",
-  "destination_country",
   "run_hour",
   "run_timeout_s",
   "products_per_category",
@@ -682,12 +678,6 @@
    "description": "Name of the Store Connection on this site."
   },
   {
-   "fieldname": "supplier_connection",
-   "fieldtype": "Link",
-   "label": "Supplier Connection",
-   "options": "Supplier"
-  },
-  {
    "fieldname": "column_break_store",
    "fieldtype": "Column Break"
   },
@@ -786,23 +776,6 @@
    "fieldname": "section_sourcing",
    "fieldtype": "Section Break",
    "label": "Sourcing"
-  },
-  {
-   "fieldname": "buyer_api_url",
-   "fieldtype": "Data",
-   "label": "NayaGlobal Buyer API URL"
-  },
-  {
-   "fieldname": "buyer_api_key",
-   "fieldtype": "Password",
-   "label": "NayaGlobal Buyer API key",
-   "description": "An ng_live_ key with the catalogue:read scope."
-  },
-  {
-   "fieldname": "destination_country",
-   "fieldtype": "Data",
-   "label": "Destination country",
-   "description": "ISO country code NayaGlobal prices for, for example IN."
   },
   {
    "fieldname": "run_hour",
@@ -930,7 +903,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-30 13:00:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Settings",

@@ -2,7 +2,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.sourcing import page
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, no_commit, set_up_store
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, no_commit, product, set_up_store, variant
 from sales_engine.tests.test_sourcing_records import make_user
 
 
@@ -15,6 +15,7 @@ def shown(offer_id, rank):
 		"rank": rank,
 		"parent_asin": "B0PARENT",
 		"family_reason": "same shell",
+		"product_data": frappe.as_json(product(offer_id, [variant(f"{offer_id}-1", "Red")])),
 		"variants": [{
 			"variant_id": f"{offer_id}-1",
 			"passed": 1,
@@ -48,6 +49,7 @@ class TestSourcingPage(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def test_cards_carry_only_the_chosen_fields(self):

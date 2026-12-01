@@ -51,7 +51,7 @@ def run(run):
 		candidate = frappe.get_doc("Sourcing Candidate", name)
 		for row in candidate.variants:
 			if row.passed and gap(candidate, row):
-				photo = match.first_photo(row)
+				photo = match.first_photo(candidate, row)
 				asins += [m.asin for m in candidate.matches if m.asin and m.group_photo == photo]
 			elif row.passed and row.asin:
 				asins.append(row.asin)
@@ -75,7 +75,7 @@ def judge(candidate, products, gates):
 			continue
 		new = gap(candidate, row)
 		if new:
-			photo = match.first_photo(row)
+			photo = match.first_photo(candidate, row)
 			if photo not in similar:
 				similar[photo] = best_similar(candidate, products, photo)
 			similar_asin, figures = similar[photo]

@@ -1,11 +1,13 @@
 import math
 
 import frappe
+from alaiy_os_commerce import catalogue_api
 from frappe.utils import flt
 
-from sales_engine.sourcing import amazon, nayaglobal
+from sales_engine.sourcing import amazon
 from sales_engine.sourcing.common import check, each, gap, missing, required, stop
 from sales_engine.sourcing.gates import chargeable_kg
+from sales_engine.sourcing.product import variant_values
 
 NO_FEES = "not enough data: Amazon fees"
 FEE_BAND_TOP = 1000
@@ -208,8 +210,8 @@ def price_variant(candidate, row, gates, gst_pct):
 		landed, lines = row.manual_landed_cost, {"manual entry": row.manual_landed_cost}
 	else:
 		try:
-			estimate = nayaglobal.cost_estimate(candidate.offer_id, row.variant_id, gates.shipping_mode)
-		except frappe.ValidationError as error:
+			estimate = catalogue_api.cost_estimate(catalogue_api.Client.from_settings(), candidate.offer_id, row.variant_id, 1, catalogue_api.destination(), gates.shipping_mode)
+		except catalogue_api.CatalogueAPIError as error:
 			return fail("not enough data", f"not enough data: cost estimate ({error})", "Margin")
 		landed, lines, missing_line = landed_cost(estimate, gates)
 		if missing_line:
@@ -217,7 +219,7 @@ def price_variant(candidate, row, gates, gst_pct):
 	if gst_pct is None:
 		return fail("not enough data", "not enough data: GST", "Margin")
 
-	kg = chargeable_kg(frappe.get_doc("Supplier Product", row.supplier_product), gates)
+	kg = chargeable_kg(variant_values(candidate, row.variant_id), gates)
 	absent = missing(row)
 	competitor = row.buy_box if "buy_box" not in absent else (row.lowest_new if "lowest_new" not in absent else None)
 	new = gap(candidate, row)

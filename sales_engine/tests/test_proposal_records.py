@@ -29,6 +29,7 @@ class TestProposalRecords(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache(SETTINGS, SETTINGS)
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def test_store_agent_can_create_but_not_read_others_or_delete(self):

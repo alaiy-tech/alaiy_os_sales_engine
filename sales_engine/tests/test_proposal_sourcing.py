@@ -10,7 +10,7 @@ from sales_engine.tests.test_sourcing_approve import APPLY_USER, DETAIL, PROPOSA
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
 
 
-def estimate(product_id, variant_id, shipping_mode):
+def estimate(client, product_id, variant_id, quantity, destination, shipping_mode):
 	return {"unit": {"total": 230.0 if variant_id == "21" else 900.0}, "duty": None}
 
 
@@ -25,15 +25,15 @@ class TestProposalSourcing(IntegrationTestCase):
 		set_single("Sales Engine Settings", {"apply_user": APPLY_USER, "live_writes": 0})
 		self.candidate = shown()
 		self.patches = {
-			"detail": patch("sales_engine.sourcing.nayaglobal.product_detail", return_value=DETAIL),
-			"estimate": patch("sales_engine.sourcing.nayaglobal.cost_estimate", side_effect=estimate),
+			"detail": patch("alaiy_os_commerce.catalogue_api.detail", return_value=DETAIL),
+			"estimate": patch("alaiy_os_commerce.catalogue_api.cost_estimate", side_effect=estimate),
 			"fee": patch("sales_engine.sourcing.price.amazon_fee", return_value=88.0),
 			"summary": patch("alaiy_os_connector_amazon_sp_api.spapi.pricing.competitive_summary", return_value={}),
 			"create_listing": patch(f"{LISTINGS}.create_listing", side_effect=AssertionError("sent")),
 			"update_listing": patch(f"{LISTINGS}.update_listing", side_effect=AssertionError("sent")),
 			"create_asin": patch(f"{LISTINGS}.create_asin", side_effect=AssertionError("sent")),
 			"preview": patch(f"{LISTINGS}.preview_asin_creation", return_value={"ready": True, "blockers": []}),
-			"request": patch("sales_engine.sourcing.nayaglobal.requests.request", side_effect=AssertionError("sent")),
+			"request": patch("alaiy_os_commerce.catalogue_api.Client.call", side_effect=AssertionError("sent")),
 			"enqueue": patch("frappe.enqueue"),
 		}
 		self.mocks = {name: p.start() for name, p in self.patches.items()}
@@ -45,6 +45,7 @@ class TestProposalSourcing(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def gst(self):
@@ -91,7 +92,7 @@ class TestProposalSourcing(IntegrationTestCase):
 
 	def test_a_partway_failure_leaves_nothing_behind_and_approving_again_makes_one(self):
 		self.gst()
-		self.mocks["estimate"].side_effect = lambda product_id, variant_id, mode: {"unit": {"total": 230.0}, "duty": None}
+		self.mocks["estimate"].side_effect = lambda client, product_id, variant_id, quantity, destination, mode: {"unit": {"total": 230.0}, "duty": None}
 		self.mocks["detail"].return_value = {"id": "2001", "variants": [{"id": "21", "stock": 50}, {"id": "22", "stock": None}]}
 		items_before = frappe.db.count("Item")
 		proposal = self.add_variants(["21", "22"])

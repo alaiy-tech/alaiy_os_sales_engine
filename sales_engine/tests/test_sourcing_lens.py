@@ -31,6 +31,7 @@ class TestSourcingLens(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 
 	def searched(self, payload, status=200):
 		with patch("sales_engine.sourcing.lens.requests.get", return_value=Answer(status, payload)) as self.get:

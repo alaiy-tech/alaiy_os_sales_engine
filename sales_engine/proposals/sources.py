@@ -1,7 +1,7 @@
 import frappe
+from alaiy_os_commerce import catalogue_api
 
 from sales_engine.proposals import checks, create
-from sales_engine.sourcing import nayaglobal
 from sales_engine.sourcing.common import gap, required
 
 
@@ -12,7 +12,7 @@ def ng_payload(sku, quantity):
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "shipping_mode")
 	product_id = frappe.db.get_value("Sourcing Candidate", row.parent, "offer_id")
-	unit = nayaglobal.cost_estimate(product_id, row.variant_id, gates.shipping_mode)["unit"]["total"]
+	unit = catalogue_api.cost_estimate(catalogue_api.Client.from_settings(), product_id, row.variant_id, 1, catalogue_api.destination(), gates.shipping_mode)["unit"]["total"]
 	return {"product_id": product_id, "variant_id": row.variant_id, "quantity": quantity, "shipping_mode": gates.shipping_mode, "cost": unit * quantity}
 
 

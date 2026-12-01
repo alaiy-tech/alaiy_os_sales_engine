@@ -32,6 +32,7 @@ class TestListingImages(IntegrationTestCase):
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
+		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 
 	def test_edit_sends_instruction_and_saves_the_image(self):
 		reply = gemini([{"text": "here"}, {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(b"img").decode()}}])
