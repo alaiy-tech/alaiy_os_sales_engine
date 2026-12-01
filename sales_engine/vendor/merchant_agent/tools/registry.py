@@ -241,10 +241,13 @@ def build_tools(
             "name": "search_supplier_products",
             "description": (
                 "Search the supplier's live catalogue for products to sell: one category or "
-                "store id, a sort and a page. Returns product_id, title, price, currency, "
+                "store id, a sort and a page. Returns product_id, title, price_from_inr, "
                 "image and monthly_sales, with the Sourcing Gates' MOQ, rating and price "
-                "limits already applied. With an empty category_or_store it returns the "
-                "category and store ids to search. Reads only; it adds nothing to the store."
+                "limits already applied. price_from_inr is the retailer's own price in INR "
+                "(the lowest of its variants, what the retailer would pay Alaiy), never the "
+                "supplier's cost; when it is null, price_note says why. With an empty "
+                "category_or_store it returns the category and store ids to search. Reads "
+                "only; it adds nothing to the store."
             ),
             "input_schema": {
                 "type": "object",

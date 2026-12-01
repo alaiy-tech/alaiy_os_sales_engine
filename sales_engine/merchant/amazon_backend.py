@@ -8,13 +8,15 @@ from urllib.parse import quote
 import frappe
 from alaiy_os_commerce import catalogue_api, nayaglobal_prices
 from alaiy_os_commerce.pricing import get_item_rate
+from alaiy_os_commerce.team_access import is_staff
 from alaiy_os_connector_amazon_sp_api import api as amazon_api
 from alaiy_os_connector_amazon_sp_api.spapi.auth import LwaError
 from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiError
 
 from sales_engine.proposals import create, decide, queue, sources
 from sales_engine.sourcing.common import NotSet, required, retailer
-from sales_engine.sourcing.pull import gate_filters
+from sales_engine.sourcing import price
+from sales_engine.sourcing.pull import gate_filters, supplier_rows
 from sales_engine.vendor.commerce_common.fencing import truncate_display
 from sales_engine.vendor.merchant_agent import (
 	ActorKind,
@@ -86,6 +88,21 @@ def _period(period: str | None, today: date, default_days: int) -> tuple[date, d
 	if not match:
 		raise ValueError(f"Can't read period {period!r}. Use last_N_days, last_N_weeks, last_N_months or YYYY-MM-DD to YYYY-MM-DD.")
 	return today - timedelta(days=int(match[1]) * PERIOD_UNITS[match[2]]), today
+
+
+def retailer_price(product):
+	prices, reasons = [], []
+	for values in map(frappe._dict, supplier_rows(product)):
+		if reason := price.not_enough_data(values):
+			reasons.append(reason)
+			continue
+		try:
+			prices.append(price.formula(values)["sva"])
+		except NotSet as error:
+			reasons.append(str(error))
+	if prices:
+		return price.whole_rupees(min(prices)), None
+	return None, "; ".join(dict.fromkeys(reasons))
 
 
 class AmazonMerchantBackend(MerchantBackend):
@@ -594,17 +611,23 @@ class AmazonMerchantBackend(MerchantBackend):
 			raise ChangeNotApplicable(f"{category_or_store} is neither a NayaGlobal category nor a NayaGlobal store.")
 		by = "store_id" if category_or_store in stores else "category_id"
 		products, has_more = catalogue_api.list_products(by, category_or_store, gate_filters(frappe.get_single("Sourcing Gates")), page)
-		rows = [
-			{
+		staff = is_staff()
+		rows = []
+		for product in products:
+			price_from, note = retailer_price(catalogue_api.detail(product["id"]))
+			row = {
 				"product_id": product["id"],
 				"title": product["title"],
-				"price": (product.get("price") or {}).get("amount"),
-				"currency": (product.get("price") or {}).get("currency"),
+				"price_from_inr": price_from,
 				"image": product["image_url"],
 				"monthly_sales": product.get("monthly_sales"),
 			}
-			for product in products
-		]
+			if note:
+				row["price_note"] = note
+			if staff:
+				row["price"] = (product.get("price") or {}).get("amount")
+				row["currency"] = (product.get("price") or {}).get("currency")
+			rows.append(row)
 		return {"products": rows, "has_more": has_more}
 
 	async def get_order_issues(self, session: MerchantSessionContext) -> list[OrderIssue]:

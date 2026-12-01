@@ -49,6 +49,13 @@ def formula(values):
 	return {key: saved[key] for key in FORMULA}
 
 
+def not_enough_data(values):
+	if not values.cost_price or values.currency != "USD":
+		return "not enough data: price"
+	if not (values.weight or (values.length and values.width and values.height)):
+		return "not enough data: weight or size"
+
+
 def run(run):
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "price_cap")
@@ -77,10 +84,8 @@ def price_variant(candidate, row, gates):
 		return result, reason
 
 	values = variant_values(candidate, row.variant_id)
-	if not values.cost_price or values.currency != "USD":
-		return done("not enough data", "not enough data: price")
-	if not (values.weight or (values.length and values.width and values.height)):
-		return done("not enough data", "not enough data: weight or size")
+	if reason := not_enough_data(values):
+		return done("not enough data", reason)
 
 	row.update(formula(values))
 	set_buy_box_gap(row)
