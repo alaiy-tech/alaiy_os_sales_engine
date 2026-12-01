@@ -13,12 +13,11 @@ def has_size(values):
 
 
 def chargeable_kg(values, gates):
-	weight = values.weight
-	if not weight:
-		return None
-	if not has_size(values):
-		return None if gates.require_size else weight
-	return max(weight, values.length * values.width * values.height / gates.volumetric_divisor)
+	if has_size(values):
+		return max(values.weight or 0, values.length * values.width * values.height / gates.volumetric_divisor)
+	if values.weight and not gates.require_size:
+		return values.weight
+	return None
 
 
 def variant_results(row, values, gates):
@@ -27,7 +26,7 @@ def variant_results(row, values, gates):
 	sizes = [("length", values.length), ("width", values.width), ("height", values.height)] if gates.require_size else []
 	absent = [
 		name
-		for name, value in [("weight", values.weight), *sizes, ("cost", values.cost_price)]
+		for name, value in [("weight", values.weight or has_size(values)), *sizes, ("cost", values.cost_price)]
 		if not value
 	]
 	if no_stock and not skip_stock:

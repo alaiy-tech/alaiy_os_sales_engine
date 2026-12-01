@@ -194,7 +194,7 @@ class TestSourcingRun(IntegrationTestCase):
 	def test_a_gates_retry_reads_nayaglobal_again(self):
 		from sales_engine.tests.sourcing_fixtures import gated
 
-		stale = gated(product("4501", [variant("46", "Red", weight=None)]))
+		stale = gated(product("4501", [variant("46", "Red", weight=None, size=None)]))
 		self.assertEqual((stale.status, stale.stopped_step, stale.retry), ("Stopped", "gates", 1))
 		frappe.db.set_value("Sourcing Run", {"status": "Running"}, "status", "Done")
 		fixed = product("4501", [variant("46", "Red", weight=0.3)])

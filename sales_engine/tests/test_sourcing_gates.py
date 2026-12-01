@@ -25,11 +25,18 @@ class TestSourcingGates(IntegrationTestCase):
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 	def test_a_variant_with_no_weight_is_not_enough_data(self):
-		candidate = gated(product("8001", [variant("81", "Red", weight=None)]))
+		candidate = gated(product("8001", [variant("81", "Red", weight=None, size=None)]))
 		data = results(candidate, "Data")[0]
 		self.assertEqual(data.result, "not enough data")
 		self.assertIn("weight", data.reason)
 		self.assertEqual(candidate.status, "Stopped")
+
+	def test_a_variant_with_a_size_but_no_weight_is_judged_on_its_volume(self):
+		light = gated(product("8012", [variant("72", "Red", weight=None, size=(20, 10, 5))]))
+		self.assertEqual((light.status, results(light, "Data")[0].result), ("Shortlisted", "pass"))
+		self.assertEqual(results(light, "Size")[0].reason, "chargeable weight 0.2 kg")
+		bulky = gated(product("8013", [variant("73", "Red", weight=None, size=(30, 20, 10))]))
+		self.assertEqual(results(bulky, "Size")[0].reason, "chargeable weight 1.2 kg is above 1.0 kg")
 
 	def test_chargeable_weight_uses_volume(self):
 		candidate = gated(product("8002", [variant("82", "Red", weight=0.3, size=(30, 20, 10))]))
@@ -53,7 +60,7 @@ class TestSourcingGates(IntegrationTestCase):
 		self.assertEqual([row.variant_id for row in candidate.variants if row.passed], ["85", "87"])
 
 	def test_only_not_enough_data_failures_are_retried(self):
-		missing = gated(product("8006", [variant("88", "Red", weight=None)]))
+		missing = gated(product("8006", [variant("88", "Red", weight=None, size=None)]))
 		self.assertEqual(missing.retry, 1)
 		too_many = gated(product("8007", [variant("89", "Red")], moq=10))
 		self.assertEqual(too_many.status, "Stopped")
@@ -99,7 +106,7 @@ class TestSourcingGates(IntegrationTestCase):
 		self.assertEqual(results(famous, "Brand")[0].result, "fail")
 
 	def test_a_variant_no_longer_offered_fails_and_the_others_carry_on(self):
-		stale = gated(product("8020", [variant("74", "Red", weight=None), variant("75", "Blue", weight=None)]))
+		stale = gated(product("8020", [variant("74", "Red", weight=None, size=None), variant("75", "Blue", weight=None, size=None)]))
 		self.assertEqual((stale.status, stale.retry), ("Stopped", 1))
 		with patched_api(FakeBuyerApi([product("8020", [variant("74", "Red")])])):
 			nightly_run.retry_stopped(new_run())
@@ -112,7 +119,7 @@ class TestSourcingGates(IntegrationTestCase):
 		self.assertFalse(run.errors)
 
 	def test_a_product_whose_only_variant_is_no_longer_offered_is_not_retried(self):
-		stale = gated(product("8021", [variant("76", "Red", weight=None)]))
+		stale = gated(product("8021", [variant("76", "Red", weight=None, size=None)]))
 		with patched_api(FakeBuyerApi([product("8021", [variant("77", "Blue")])])):
 			nightly_run.retry_stopped(new_run())
 		gates.run(new_run())

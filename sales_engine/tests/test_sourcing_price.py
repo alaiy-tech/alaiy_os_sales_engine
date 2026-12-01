@@ -12,6 +12,7 @@ from sales_engine.tests.sourcing_fixtures import (
 	CATEGORY,
 	CUSTOMER,
 	SUPPLIER,
+	gated,
 	new_run,
 	no_commit,
 	product,
@@ -151,6 +152,17 @@ class TestSourcingPrice(IntegrationTestCase):
 		bulky = self.priced(ball("8113", weight=0.05, size=(10, 10, 10)))
 		# y = 10 x 10 x 10 / 5000 = 0.2 kg: 21.87 x 8 + 1698 x 0.2 + 97
 		self.assertAlmostEqual(bulky.variants[0].nlc, 611.56, 2)
+
+		through_gates = gated(ball("8117", weight=None, size=(5, 5, 5)))
+		self.assertEqual(through_gates.status, "Shortlisted")
+		through_gates.status = "Demand checked"
+		through_gates.save(ignore_permissions=True)
+		price.run(new_run())
+		through_gates.reload()
+		# y = 5 x 5 x 5 / 5000 = 0.025 kg: 21.87 x 8 + 1698 x 0.025 + 97
+		self.assertAlmostEqual(through_gates.variants[0].nlc, 314.41, 2)
+		self.assertEqual((through_gates.status, through_gates.variants[0].asp), ("Priced", 767))
+		self.assertTrue(through_gates.variants[0].item)
 
 		neither = self.priced(ball("8114", weight=None, size=None))
 		self.assertEqual((neither.status, neither.retry), ("Stopped", 1))
