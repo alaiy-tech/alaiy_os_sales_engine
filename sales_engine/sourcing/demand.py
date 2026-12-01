@@ -49,32 +49,44 @@ def run(run):
 	asins = []
 	for name in names:
 		candidate = frappe.get_doc("Sourcing Candidate", name)
+		paired = paired_asins(candidate)
+		asins += paired
 		for row in candidate.variants:
-			if row.passed and gap(candidate, row):
+			if row.passed and gap(candidate, row) and not paired:
 				photo = match.first_photo(candidate, row)
 				asins += [m.asin for m in candidate.matches if m.asin and m.group_photo == photo]
-			elif row.passed and row.asin:
-				asins.append(row.asin)
 	asins = list(dict.fromkeys(asins))
 	products = get_products(asins) if asins else {}
 	run.keepa_asins = (run.keepa_asins or 0) + len(asins)
 	each(run, "demand", lambda candidate: judge(candidate, products, gates))
 
 
-def best_similar(candidate, products, group_photo):
-	read_all = [(row.asin, read(products.get(row.asin) or {})) for row in candidate.matches if row.asin and row.group_photo == group_photo]
+def paired_asins(candidate):
+	return [row.asin for row in candidate.variants if row.passed and row.asin and not gap(candidate, row)]
+
+
+def lowest_bsr(asins, products):
+	read_all = [(asin, read(products.get(asin) or {})) for asin in asins]
 	ranked = sorted((item for item in read_all if item[1]["bsr"] is not None), key=lambda item: item[1]["bsr"])
 	return ranked[0] if ranked else (read_all[0] if read_all else (None, read({})))
+
+
+def best_similar(candidate, products, group_photo):
+	return lowest_bsr([row.asin for row in candidate.matches if row.asin and row.group_photo == group_photo], products)
 
 
 def judge(candidate, products, gates):
 	failures = []
 	similar = {}
+	paired = paired_asins(candidate)
+	family = lowest_bsr(paired, products) if paired else None
 	for row in candidate.variants:
 		if not row.passed:
 			continue
 		new = gap(candidate, row)
-		if new:
+		if new and family:
+			similar_asin, figures = family
+		elif new:
 			photo = match.first_photo(candidate, row)
 			if photo not in similar:
 				similar[photo] = best_similar(candidate, products, photo)
@@ -98,7 +110,11 @@ def judge(candidate, products, gates):
 			result, reason = "pass", f"BSR {bsr}, {row.lane}; monthly sold not given: judged on BSR only"
 		else:
 			result, reason = "pass", f"{sold} sold a month, BSR {bsr}, {row.lane}"
-		if new:
+		if new and family:
+			reason = f"family ASIN {similar_asin}: {reason}"
+			if result != "pass":
+				reason = f"no demand for this variant on its own: {reason}"
+		elif new:
 			reason = f"similar item {similar_asin}: {reason}"
 		check(candidate, "demand", "Demand", result, reason, row.variant_id)
 		if result != "pass":

@@ -113,13 +113,33 @@ class TestSourcingDemand(IntegrationTestCase):
 		self.assertEqual((rows["60062"].similar_asin, rows["60062"].bsr, rows["60062"].lane), ("B0SIMC", 2000, "new"))
 		self.assertEqual(candidate.status, "Demand checked")
 
-	def test_a_mixed_card_reads_matched_variants_on_their_own_asin(self):
-		candidate = self.lens_card("6007", {"60071": {"asin": "B0OWN"}, "60072": {"new_listing": 1}}, [("B0OWN", "60071"), ("B0SIMA", "60072")])
-		products = {"B0OWN": keepa_product(monthly_sold=300), "B0SIMA": keepa_product(monthly_sold=150, bsr=20000)}
+	def test_unmatched_variant_judged_on_the_family(self):
+		from sales_engine.tests.sourcing_fixtures import set_single
+
+		set_single("Keepa Connector Settings", {"keepa_default_domain": 10})
+		weak = self.lens_card("6007", {"60071": {"asin": "B0OWNA"}, "60072": {"asin": "B0OWNB"}, "60073": {"new_listing": 1}}, [("B0SIMA", "60073")])
+		strong = self.lens_card("6008", {"60081": {"asin": "B0OWNC"}, "60082": {"new_listing": 1}}, [("B0SIMB", "60082")])
+		products = {
+			"B0OWNA": keepa_product(monthly_sold=50, bsr=3000),
+			"B0OWNB": keepa_product(monthly_sold=300, bsr=9000),
+			"B0OWNC": keepa_product(monthly_sold=300, bsr=2000),
+			"B0SIMA": keepa_product(monthly_sold=400, bsr=1000),
+			"B0SIMB": keepa_product(monthly_sold=50, bsr=1000),
+		}
 		with patch("sales_engine.sourcing.demand.get_products", return_value=products) as keepa:
 			demand.run(new_run())
-		self.assertEqual(sorted(keepa.call_args.args[0]), ["B0OWN", "B0SIMA"])
-		candidate.reload()
-		rows = {row.variant_id: row for row in candidate.variants}
-		self.assertEqual((rows["60071"].lane, rows["60071"].similar_asin), ("proven", None))
-		self.assertEqual((rows["60072"].lane, rows["60072"].similar_asin), ("new", "B0SIMA"))
+		self.assertEqual(sorted(keepa.call_args.args[0]), ["B0OWNA", "B0OWNB", "B0OWNC"])
+
+		weak.reload()
+		rows = {row.variant_id: row for row in weak.variants}
+		self.assertEqual((rows["60072"].lane, rows["60072"].similar_asin, rows["60072"].passed), ("proven", None, 1))
+		self.assertEqual((rows["60073"].similar_asin, rows["60073"].bsr, rows["60073"].lane, rows["60073"].passed), ("B0OWNA", 3000, "new", 0))
+		reason = next(c.reason for c in weak.checks if c.check == "Demand" and c.variant_id == "60073")
+		self.assertEqual(reason, "no demand for this variant on its own: family ASIN B0OWNA: 50 sold a month is below 100")
+		self.assertEqual(weak.status, "Demand checked")
+
+		strong.reload()
+		rows = {row.variant_id: row for row in strong.variants}
+		self.assertEqual((rows["60082"].similar_asin, rows["60082"].monthly_sold, rows["60082"].lane, rows["60082"].passed), ("B0OWNC", 300, "new", 1))
+		reason = next(c.reason for c in strong.checks if c.check == "Demand" and c.variant_id == "60082")
+		self.assertEqual(reason, "family ASIN B0OWNC: 300 sold a month, BSR 2000, new")

@@ -4,7 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.listing import draft, images
-from sales_engine.sourcing import price
+from sales_engine.sourcing import page, price
 from sales_engine.sourcing.common import NotSet
 from sales_engine.tests.sourcing_fixtures import STORE, gated, no_commit, product, set_single, set_up_store, variant
 
@@ -201,7 +201,8 @@ class TestListingDraft(IntegrationTestCase):
 		draft.draft(self.candidate)
 		self.mocks["write"].return_value = (reply(title_per_variant={"31": "Round Cat Ball Red", "32": "Round Cat Ball Blue"}), [])
 		draft.draft(self.candidate)
-		self.assertEqual(frappe.db.count("Amazon Product Listing", {"connection": STORE, "listing_status": "incomplete"}), 2)
+		self.assertEqual(frappe.db.count("Amazon Product Listing", {"connection": STORE, "listing_status": "incomplete", "is_variation_parent": 0}), 2)
+		self.assertEqual(frappe.db.count("Amazon Product Listing", {"connection": STORE, "listing_status": "incomplete", "is_variation_parent": 1}), 1)
 		row = self.rows()["31"]
 		self.assertEqual(row.title, "Round Cat Ball Red")
 		self.assertEqual(len(row.images), 2)
@@ -385,3 +386,52 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertEqual(len(rows), 2)
 		self.assertTrue(all(len(row) <= 140 for row in rows))
 		self.assertEqual(" ".join(rows), words)
+
+	def test_two_new_variants_draft_one_family(self):
+		skus, _ = draft.draft(self.candidate)
+		parent = frappe.get_doc("Amazon Product Listing", draft.parent_sku(self.candidate))
+		self.assertEqual(parent.name, f"3001-{frappe.db.get_value('Customer', self.candidate.customer, 'sku_tag')}")
+		self.assertEqual((parent.is_variation_parent, parent.variation_theme, parent.price, parent.quantity, parent.product), (1, "COLOR", 0, 0, None))
+		self.assertEqual((parent.listing_status, parent.connection, parent.title), ("incomplete", STORE, "Cat Ball Red"))
+		self.assertEqual(len(skus), 2)
+		for variant_id, colour in (("31", "Red"), ("32", "Blue")):
+			child = self.rows()[variant_id]
+			self.assertEqual((child.parent_listing, child.variation_theme, child.is_variation_parent, child.price), (parent.name, "COLOR", 0, 649))
+			self.assertEqual(frappe.parse_json(child.extra_attributes)["color"], [{"value": colour, "marketplace_id": "A21TJRUUN4KGV"}])
+
+	def test_one_new_variant_drafts_a_single_listing(self):
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, "passed", 0)
+		self.candidate.reload()
+		skus, _ = draft.draft(self.candidate)
+		self.assertEqual(skus, [self.rows()["31"].name])
+		self.assertFalse(frappe.db.exists("Amazon Product Listing", draft.parent_sku(self.candidate)))
+		self.assertEqual((self.rows()["31"].parent_listing, self.rows()["31"].variation_theme), (None, None))
+		self.assertNotIn("color", frappe.parse_json(self.rows()["31"].extra_attributes))
+
+	def test_theme_from_options(self):
+		def rows(*options):
+			return [frappe._dict(options=frappe.as_json(o)) for o in options]
+
+		self.assertEqual(draft.variation_theme(rows({"Color": "Red"}, {"Color": "Blue"})), "COLOR")
+		self.assertEqual(draft.variation_theme(rows({"Colour": "Red"}, {"Colour": "Blue"})), "COLOR")
+		self.assertEqual(draft.variation_theme(rows({"Size": "S"}, {"Size": "M"})), "SIZE")
+		self.assertEqual(draft.variation_theme(rows({"Color": "Red", "Size": "S"}, {"Color": "Red", "Size": "M"})), "SIZE_COLOR")
+		self.assertRaisesRegex(ValueError, "no variation theme for the options Style", draft.variation_theme, rows({"Style": "A"}, {"Style": "B"}))
+
+	def test_mixed_product_family_holds_only_unmatched(self):
+		colours = {"41": "Red", "42": "Blue", "43": "Green", "44": "Yellow", "45": "Purple"}
+		candidate = gated(product("4001", [variant(v, colour) for v, colour in colours.items()]))
+		candidate.update({"status": "Shown", "new_listing": 1})
+		for row in candidate.variants:
+			matched = row.variant_id in ("41", "42", "43")
+			row.update({"passed": 1, "new_listing": 0 if matched else 1, "asin": f"B0{row.variant_id}" if matched else None, "nlc": 270.3, "sva": 519.2, "asp": 649})
+			price.make_item(candidate, row)
+		candidate.save(ignore_permissions=True)
+		self.mocks["write"].return_value = (reply(title_per_variant={"44": "Cat Ball Yellow", "45": "Cat Ball Purple"}), [])
+		skus, _ = draft.draft(candidate)
+		rows = {row.variant_id: row for row in candidate.variants}
+		self.assertEqual(skus, [rows["44"].item, rows["45"].item])
+		parent = draft.parent_sku(candidate)
+		self.assertEqual(frappe.get_all("Amazon Product Listing", {"parent_listing": parent}, pluck="name", order_by="name"), sorted(skus))
+		self.assertFalse(any(frappe.db.exists("Amazon Product Listing", rows[v].item) for v in ("41", "42", "43")))
+		self.assertEqual([page.variant(rows[v], set())["page"] for v in colours], ["existing page"] * 3 + ["new family"] * 2)

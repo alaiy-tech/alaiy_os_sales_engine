@@ -1,4 +1,5 @@
 import frappe
+from alaiy_os_commerce import channels
 from alaiy_os_commerce.supplier_item import get_item_images
 from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings, product_types
@@ -9,6 +10,7 @@ from sales_engine.sourcing import amazon, claude
 from sales_engine.sourcing.common import NotSet, required
 
 NOT_APPLICABLE = [{"value": "not_applicable"}]
+THEMES = {"color": "COLOR", "colour": "COLOR", "size": "SIZE"}
 
 
 def label(n, variants):
@@ -25,6 +27,21 @@ def keyword_rows(text, limit=140):
 		else:
 			rows.append(word[:limit])
 	return rows
+
+
+def parent_sku(candidate):
+	return channels.listing_sku(candidate.customer, candidate.offer_id)
+
+
+def variation_theme(rows):
+	names = list(dict.fromkeys(name for row in rows for name in frappe.parse_json(row.options or "{}")))
+	if not names:
+		raise ValueError("no variation theme: the variants have no options")
+	unknown = [name for name in names if name.strip().lower() not in THEMES]
+	if unknown:
+		raise ValueError(f"no variation theme for the options {', '.join(unknown)}")
+	themes = {THEMES[name.strip().lower()] for name in names}
+	return "SIZE_COLOR" if themes == {"SIZE", "COLOR"} else themes.pop()
 
 
 def item_values(item):
@@ -172,28 +189,20 @@ def draft(candidate):
 	if not marketplace_id:
 		raise ValueError(f"{settings.store_connection} has no primary marketplace")
 
-	skus, log = [], {}
-	for row in rows:
-		notes = [not_listable] if not_listable else []
-		notes += list(reply.get("needs_review") or []) + list(reply.get("notes") or []) + problems + photo_notes
-		if row.variant_id not in mains:
-			notes.append(f"Variant {row.variant_id} has no main photo")
-		notes.append(type_note)
-		values = {
-			"product_type": product_type,
-			"title": titles.get(row.variant_id) or "",
-			"brand": settings.listing_brand,
-			"description": reply.get("description") or "",
-			"price": row.asp,
-			"quantity": row.listed_qty or 0,
-			"fulfillment_channel": gates.fulfillment_channel,
-			"product": row.item,
-		}
-		if not frappe.db.exists("Amazon Product Listing", row.item):
-			listings.draft_listing(row.item, **values, connection=settings.store_connection, ignore_permissions=True)
-		listing = frappe.get_doc("Amazon Product Listing", row.item, for_update=True)
+	shared = ([not_listable] if not_listable else []) + list(reply.get("needs_review") or []) + list(reply.get("notes") or []) + problems + photo_notes
+	common = {
+		"product_type": product_type,
+		"brand": settings.listing_brand,
+		"description": reply.get("description") or "",
+		"fulfillment_channel": gates.fulfillment_channel,
+	}
+
+	def write(sku, values, notes, pictures, options):
+		if not frappe.db.exists("Amazon Product Listing", sku):
+			listings.draft_listing(sku, connection=settings.store_connection, ignore_permissions=True)
+		listing = frappe.get_doc("Amazon Product Listing", sku, for_update=True)
 		if listing.asin or listing.listing_status != "incomplete":
-			raise ValueError(f"{row.item} is already on Amazon; it was not drafted again")
+			raise ValueError(f"{sku} is already on Amazon; it was not drafted again")
 		listing.update(values)
 		extra = frappe.parse_json(listing.extra_attributes or "{}")
 		extra["country_of_origin"] = [{"value": settings.listing_country_of_origin, "marketplace_id": marketplace_id}]
@@ -201,17 +210,44 @@ def draft(candidate):
 			extra["supplier_declared_dg_hz_regulation"] = NOT_APPLICABLE
 		elif extra.get("supplier_declared_dg_hz_regulation") == NOT_APPLICABLE:
 			del extra["supplier_declared_dg_hz_regulation"]
+		for name, value in options.items():
+			extra[THEMES[name.strip().lower()].lower()] = [{"value": value, "marketplace_id": marketplace_id}]
 		listing.extra_attributes = frappe.as_json(extra)
 		listing.review_notes = "\n".join(notes)
 		listing.not_listable = 1 if not_listable else 0
 		listing.set("bullet_points", [{"bullet": b} for b in reply.get("bullets") or [] if b])
 		listing.set("keywords", [{"keyword": k} for k in keyword_rows(reply.get("keywords") if isinstance(reply.get("keywords"), str) else "")])
-		main = [{**mains[row.variant_id], "is_main": 1}] if row.variant_id in mains else []
 		listing.set("images", [
 			{"image_url": image["url"], "original_url": image["original_url"], "is_main": image.get("is_main", 0)}
-			for image in main + gallery
+			for image in pictures
 		])
 		listing.save(ignore_permissions=True)
+		return listing
+
+	parent, theme = None, None
+	if len(rows) > 1:
+		theme = variation_theme(rows)
+		parent = parent_sku(candidate)
+		values = {**common, "title": titles.get(rows[0].variant_id) or "", "price": None, "quantity": 0, "is_variation_parent": 1, "variation_theme": theme}
+		write(parent, values, shared + [type_note], gallery, {})
+
+	skus, log = [], {}
+	for row in rows:
+		notes = list(shared)
+		if row.variant_id not in mains:
+			notes.append(f"Variant {row.variant_id} has no main photo")
+		notes.append(type_note)
+		values = {
+			**common,
+			"title": titles.get(row.variant_id) or "",
+			"price": row.asp,
+			"quantity": row.listed_qty or 0,
+			"product": row.item,
+			"parent_listing": parent,
+			"variation_theme": theme,
+		}
+		main = [{**mains[row.variant_id], "is_main": 1}] if row.variant_id in mains else []
+		listing = write(row.item, values, notes, main + gallery, frappe.parse_json(row.options or "{}") if parent else {})
 		skus.append(listing.name)
 		log[listing.name] = {"model": settings.listing_model, "photos_kept": [image.image_url for image in listing.images], "photos_dropped": photo_notes, "error": None}
 	return skus, log

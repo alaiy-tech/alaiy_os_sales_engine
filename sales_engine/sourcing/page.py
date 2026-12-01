@@ -91,6 +91,7 @@ def variant(row, chosen):
 		"variant_id": row.variant_id,
 		"options": frappe.parse_json(row.options or "{}"),
 		"new_listing": bool(row.new_listing),
+		"page": "new family" if row.new_listing else "existing page",
 		"evidence_asin": row.evidence_asin,
 		"evidence_url": amazon_url(row.evidence_asin) if row.evidence_asin else None,
 		"match_reason": row.match_reason,

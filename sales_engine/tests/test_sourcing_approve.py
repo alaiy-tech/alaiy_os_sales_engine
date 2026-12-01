@@ -177,6 +177,22 @@ class TestSourcingApprove(IntegrationTestCase):
 		self.assertEqual({row.variant_id: row.item for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}, skus)
 		self.assertTrue(all(frappe.db.exists("Item", sku) for sku in skus.values()))
 
+	def test_family_approval_is_refused(self):
+		from sales_engine.listing import draft
+
+		skus = self.drafted_gap()
+		parent = draft.parent_sku(self.candidate)
+		listings.draft_listing(parent, title="Ball", quantity=0, connection=STORE, ignore_permissions=True)
+		frappe.db.set_value("Amazon Product Listing", parent, {"is_variation_parent": 1, "variation_theme": "COLOR"})
+		for sku in skus.values():
+			frappe.db.set_value("Amazon Product Listing", sku, {"parent_listing": parent, "variation_theme": "COLOR"})
+		for keep in (["21", "22"], ["22"]):
+			self.assertRaisesRegex(frappe.ValidationError, "^variation families are not supported by the connector yet$", self.approve, keep=keep)
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "status"), "Shown")
+		self.assertEqual(frappe.db.count(PROPOSAL, {"sourcing_candidate": self.candidate.name}), 0)
+		approve.reject(self.candidate.name, "Not for this store")
+		self.assertFalse(any(frappe.db.exists("Amazon Product Listing", sku) for sku in [parent, *skus.values()]))
+
 	def test_draft_again_queues_the_draft(self):
 		self.assertRaisesRegex(frappe.ValidationError, "no draft", approve.draft_again, self.candidate.name)
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, {"new_listing": 1, "listing_status": "Failed"})

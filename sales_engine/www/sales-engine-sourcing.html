@@ -115,8 +115,8 @@ function variantTable(card) {
 		if ("asin" in v) {
 			const a = el("td");
 			if (v.asin_image) { const img = el("img"); img.src = v.asin_image; a.appendChild(img); a.appendChild(el("br")); }
+			a.appendChild(el("div", v.new_listing ? "pass" : null, v.page));
 			if (v.new_listing) {
-				a.appendChild(el("div", "pass", "New listing"));
 				if (v.evidence_url) { a.appendChild(document.createTextNode("Evidence: ")); a.appendChild(link(v.evidence_url, v.evidence_asin)); a.appendChild(el("br")); }
 				if (v.similar_url) { a.appendChild(document.createTextNode("Similar: ")); a.appendChild(link(v.similar_url, v.similar_asin)); }
 			} else if (v.asin) a.appendChild(link(v.amazon_url, v.asin));

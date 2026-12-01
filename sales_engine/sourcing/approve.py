@@ -45,6 +45,8 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	undrafted = [v for v in new_kept if not (rows[v].item and frappe.db.exists("Amazon Product Listing", rows[v].item))]
 	if undrafted:
 		frappe.throw(f"Variant {', '.join(undrafted)} has no listing draft; draft the listing again, then approve.")
+	if any(frappe.db.get_value("Amazon Product Listing", rows[v].item, "parent_listing") for v in new_kept):
+		frappe.throw("variation families are not supported by the connector yet")
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "stock_buffer", "max_listed_qty", "fulfillment_channel", "price_cap")
 
@@ -60,7 +62,7 @@ def approve(candidate, keep, prices, paired_ok, no_approval_needed):
 	candidate.decided_by = frappe.session.user
 	candidate.decided_on = now_datetime()
 	if candidate.new_listing:
-		discard_drafts(row for row in candidate.variants if gap(candidate, row) and not row.kept)
+		discard_drafts(row.item for row in candidate.variants if gap(candidate, row) and not row.kept)
 		for variant_id in new_kept:
 			frappe.db.set_value("Amazon Product Listing", offers[variant_id]["sku"], {"price": offers[variant_id]["price"], "quantity": offers[variant_id]["quantity"]})
 	candidate.save(ignore_permissions=True)
@@ -120,7 +122,7 @@ def reject(candidate, reason):
 	candidate.decided_by = frappe.session.user
 	candidate.decided_on = now_datetime()
 	if candidate.new_listing:
-		discard_drafts(candidate.variants)
+		discard_drafts([row.item for row in candidate.variants] + [draft.parent_sku(candidate)])
 	candidate.save(ignore_permissions=True)
 
 
@@ -135,7 +137,7 @@ def draft_again(candidate):
 	return {"queued": True}
 
 
-def discard_drafts(rows):
-	for row in rows:
-		if row.item and frappe.db.get_value("Amazon Product Listing", {"name": row.item, "asin": ("is", "not set"), "listing_status": "incomplete"}):
-			frappe.delete_doc("Amazon Product Listing", row.item, ignore_permissions=True)
+def discard_drafts(skus):
+	for sku in skus:
+		if sku and frappe.db.get_value("Amazon Product Listing", {"name": sku, "asin": ("is", "not set"), "listing_status": "incomplete"}):
+			frappe.delete_doc("Amazon Product Listing", sku, ignore_permissions=True)

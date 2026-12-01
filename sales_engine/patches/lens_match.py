@@ -31,7 +31,7 @@ def reset_design_cards():
 		if not frappe.db.exists("Sourcing Candidate", name):
 			continue
 		candidate = frappe.get_doc("Sourcing Candidate", name)
-		discard_drafts(candidate.variants)
+		discard_drafts(row.item for row in candidate.variants)
 		failed_gates = {c.variant_id for c in candidate.checks if c.step == "gates" and c.result not in OK and c.variant_id}
 		candidate.checks = [c for c in candidate.checks if c.step == "gates"]
 		candidate.matches = []
