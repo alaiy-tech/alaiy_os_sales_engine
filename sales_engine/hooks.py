@@ -160,7 +160,7 @@ fixtures = [{"dt": "Role", "filters": [["name", "in", ["Admin", "Operations", "B
 # Scheduled Tasks
 # ---------------
 
-scheduler_events = {"hourly": ["sales_engine.sourcing.run.nightly"]}
+scheduler_events = {"hourly": ["sales_engine.sourcing.run.nightly", "sales_engine.listing.stock.push_stock"]}
 
 # scheduler_events = {
 # 	"all": [

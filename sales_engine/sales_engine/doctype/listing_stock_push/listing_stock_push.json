@@ -1,0 +1,37 @@
+{
+ "actions": [],
+ "creation": "2026-12-01 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "item",
+  "customer",
+  "listing",
+  "pool",
+  "quantity",
+  "sent",
+  "error"
+ ],
+ "fields": [
+  {"fieldname": "item", "fieldtype": "Link", "label": "Item", "options": "Item", "in_list_view": 1},
+  {"fieldname": "customer", "fieldtype": "Link", "label": "Customer", "options": "Customer", "in_list_view": 1},
+  {"fieldname": "listing", "fieldtype": "Data", "label": "Listing", "in_list_view": 1},
+  {"fieldname": "pool", "fieldtype": "Float", "label": "Pool"},
+  {"fieldname": "quantity", "fieldtype": "Int", "label": "Quantity", "in_list_view": 1},
+  {"fieldname": "sent", "fieldtype": "Check", "label": "Sent", "in_list_view": 1},
+  {"fieldname": "error", "fieldtype": "Small Text", "label": "Error"}
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-01 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Engine",
+ "name": "Listing Stock Push",
+ "owner": "Administrator",
+ "permissions": [
+  {"role": "System Manager", "read": 1, "delete": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

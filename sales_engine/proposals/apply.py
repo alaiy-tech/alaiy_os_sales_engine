@@ -4,6 +4,7 @@ from alaiy_os_commerce.utils import as_administrator
 from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 
+from sales_engine import live
 from sales_engine.proposals import checks, create, gates_version
 from sales_engine.proposals.decide import may_decide
 from sales_engine.sourcing import approve, price
@@ -164,7 +165,7 @@ def apply(proposal, settings):
 		proposal.dry_run, proposal.status, proposal.error = 0, "Applied", None
 		return
 
-	if settings.live_writes and not frappe.conf.get("sales_engine_allow_live_writes"):
+	if settings.live_writes and not live.allowed():
 		proposal.status, proposal.error = "Failed", LIVE_NOT_ALLOWED
 		return
 	call = build_call(proposal)
