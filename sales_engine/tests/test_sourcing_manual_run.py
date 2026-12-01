@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.utils import add_to_date, now_datetime
 
 from sales_engine.sourcing import pull
 from sales_engine.sourcing import run as sourcing_run
@@ -111,8 +112,9 @@ class TestSourcingManualRun(IntegrationTestCase):
 		self.assertEqual((nightly.products_asked, nightly.started_by), (0, None))
 
 	def test_start_now_queues_the_run_with_the_number(self):
-		with patch("frappe.enqueue") as enqueue:
-			self.assertEqual(sourcing_run.start_now("5"), {"products": 5})
+		now = datetime(2026, 12, 1, 14, 3)
+		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=now):
+			self.assertEqual(sourcing_run.start_now("5"), {"products": 5, "queued_at": now})
 		enqueue.assert_called_once_with("sales_engine.sourcing.run.start", queue="long", timeout=14400, products=5, started_by="Administrator")
 
 	def test_a_number_outside_1_to_100_is_refused(self):
@@ -165,3 +167,57 @@ class TestSourcingManualRun(IntegrationTestCase):
 		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 1)):
 			sourcing_run.nightly()
 		enqueue.assert_called_once_with("sales_engine.sourcing.run.start", queue="long", timeout=14400)
+
+	def test_a_run_running_past_the_timeout_is_failed_and_a_manual_run_is_accepted(self):
+		dead = run_with(3)
+		dead.db_set("started", add_to_date(now_datetime(), seconds=-14401))
+		with patch("frappe.enqueue") as enqueue, patch("frappe.sendmail") as sendmail:
+			sourcing_run.start_now(5)
+		enqueue.assert_called_once()
+		sendmail.assert_called_once()
+		dead.reload()
+		self.assertEqual(dead.status, "Failed")
+		self.assertIn("The run never finished", dead.errors)
+
+	def test_start_fails_a_dead_run_before_it_checks(self):
+		dead = run_with(0)
+		dead.db_set("started", add_to_date(now_datetime(), seconds=-14401))
+		with (
+			patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.gates.run"), patch("sales_engine.sourcing.match.run"),
+			patch("sales_engine.sourcing.demand.run"), patch("sales_engine.sourcing.price.run"), patch("sales_engine.sourcing.rank.run"), patch("frappe.sendmail"),
+		):
+			done = frappe.get_doc("Sourcing Run", sourcing_run.start())
+		self.assertEqual(done.status, "Done")
+		self.assertEqual(frappe.db.get_value("Sourcing Run", dead.name, "status"), "Failed")
+
+	def test_nightly_fails_a_dead_run_even_when_the_nightly_run_is_off(self):
+		set_single("Sales Engine Settings", {"nightly_run": 0})
+		dead = run_with(3)
+		dead.db_set("started", datetime(2026, 11, 25, 9))
+		with patch("frappe.enqueue") as enqueue, patch("frappe.sendmail"), patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 14)):
+			sourcing_run.nightly()
+		enqueue.assert_not_called()
+		self.assertEqual(frappe.db.get_value("Sourcing Run", dead.name, "status"), "Failed")
+
+	def test_nightly_waits_for_a_running_manual_run_then_catches_up(self):
+		manual = run_with(3)
+		manual.db_set("started", datetime(2026, 11, 25, 0, 30))
+		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 1)):
+			sourcing_run.nightly()
+		enqueue.assert_not_called()
+		manual.db_set("status", "Done")
+		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 2)):
+			sourcing_run.nightly()
+		enqueue.assert_called_once_with("sales_engine.sourcing.run.start", queue="long", timeout=14400)
+
+	def test_nightly_runs_once_a_day(self):
+		frappe.get_doc({"doctype": "Sourcing Run", "status": "Done", "started": datetime(2026, 11, 25, 1), "summary": "{}"}).insert(ignore_permissions=True)
+		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 5)):
+			sourcing_run.nightly()
+		enqueue.assert_not_called()
+
+	def test_a_manual_run_needs_no_products_per_category(self):
+		set_single("Sales Engine Settings", {"products_per_category": None})
+		with patched_api(Shelves({CATEGORY: PETS, KITCHEN: POTS})):
+			pull.run(run_with(2))
+		self.assertEqual(pulled_ids(), ["511", "521"])

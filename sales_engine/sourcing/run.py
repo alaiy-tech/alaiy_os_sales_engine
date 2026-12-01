@@ -1,5 +1,5 @@
 import frappe
-from frappe.utils import get_fullname, now_datetime, today
+from frappe.utils import add_to_date, get_fullname, now_datetime, today
 
 from sales_engine.sourcing import demand, gates, match, price, pull, rank
 from sales_engine.sourcing.common import INPUT_STATUS, NotSet, note_error, required, retailer
@@ -12,11 +12,26 @@ MAX_PRODUCTS = 100
 
 def nightly():
 	settings = frappe.get_single("Sales Engine Settings")
+	fail_dead_runs()
 	if not settings.nightly_run:
 		return
 	required(settings, "run_hour", "run_timeout_s")
 	now = now_datetime()
-	for name in frappe.get_all("Sourcing Run", filters={"status": "Running", "started": ["<", now.date()]}, pluck="name"):
+	if now.hour < settings.run_hour:
+		return
+	if frappe.db.exists("Sourcing Run", {"started": [">=", now.date()], "products_asked": 0}):
+		return
+	if frappe.db.exists("Sourcing Run", {"status": "Running"}):
+		return
+	frappe.enqueue("sales_engine.sourcing.run.start", queue="long", timeout=settings.run_timeout_s)
+
+
+def fail_dead_runs():
+	settings = frappe.get_single("Sales Engine Settings")
+	required(settings, "run_timeout_s")
+	now = now_datetime()
+	cutoff = add_to_date(now, seconds=-settings.run_timeout_s)
+	for name in frappe.get_all("Sourcing Run", filters={"status": "Running", "started": ["<", cutoff]}, pluck="name"):
 		stale = frappe.get_doc("Sourcing Run", name)
 		note_error(stale, "The run never finished: its job was stopped or the site went down.")
 		stale.status = "Failed"
@@ -24,17 +39,12 @@ def nightly():
 		stale.save(ignore_permissions=True)
 		frappe.db.commit()
 		alert(stale, 0)
-	if now.hour != settings.run_hour:
-		return
-	if frappe.db.exists("Sourcing Run", {"started": [">=", now.date()], "products_asked": 0}):
-		return
-	frappe.enqueue("sales_engine.sourcing.run.start", queue="long", timeout=settings.run_timeout_s)
 
 
 @frappe.whitelist(methods=["POST"])
 def start_now(products):
 	frappe.only_for(MANUAL_ROLES)
-	return {"products": queue(products, frappe.session.user)}
+	return queue(products, frappe.session.user)
 
 
 def queue(products, started_by):
@@ -43,7 +53,7 @@ def queue(products, started_by):
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "run_timeout_s")
 	frappe.enqueue("sales_engine.sourcing.run.start", queue="long", timeout=settings.run_timeout_s, products=products, started_by=started_by)
-	return products
+	return {"products": products, "queued_at": now_datetime()}
 
 
 def asked(products):
@@ -57,12 +67,14 @@ def asked(products):
 
 
 def refuse_if_running():
+	fail_dead_runs()
 	if frappe.db.exists("Sourcing Run", {"status": "Running"}):
 		frappe.throw("A sourcing run is already running.")
 
 
 def start(products=None, started_by=None):
 	if products is None:
+		fail_dead_runs()
 		if frappe.db.exists("Sourcing Run", {"status": "Running", "started": [">=", today()]}):
 			frappe.throw("A sourcing run is already running today.")
 	else:

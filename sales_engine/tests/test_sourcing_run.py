@@ -132,7 +132,7 @@ class TestSourcingRun(IntegrationTestCase):
 		self.assertIn("Failed", sendmail.call_args.kwargs["subject"])
 
 	def test_nightly_waits_for_the_run_hour(self):
-		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 3)):
+		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 0)):
 			nightly_run.nightly()
 		enqueue.assert_not_called()
 		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 25, 1)):
