@@ -1,6 +1,6 @@
 import frappe
 from alaiy_os_commerce import catalogue_api
-from alaiy_os_commerce.curation import get_categories
+from alaiy_os_commerce.categories import get_categories
 from frappe.utils import add_days, now_datetime
 
 from sales_engine.sourcing.common import NotSet, count, note_error, required, retailer

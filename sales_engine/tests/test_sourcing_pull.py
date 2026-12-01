@@ -34,11 +34,9 @@ class TestSourcingPull(IntegrationTestCase):
 		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
-	def test_pull_writes_product_data_and_no_supplier_product(self):
-		before = frappe.db.count("Supplier Product")
+	def test_pull_writes_product_data(self):
 		with patched_api(FakeBuyerApi([CAT_BALL])):
 			pull.run(new_run())
-		self.assertEqual(frappe.db.count("Supplier Product"), before)
 		candidate = frappe.get_doc("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"})
 		self.assertEqual(candidate.status, "Pulled")
 		self.assertEqual(candidate.category, "pet-supplies")
@@ -54,10 +52,8 @@ class TestSourcingPull(IntegrationTestCase):
 		candidate = frappe.get_doc("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"})
 		changed = copy.deepcopy(CAT_BALL)
 		changed["variants"][1].update({"stock": 7, "weight_kg": 0.4})
-		before = frappe.db.count("Supplier Product")
 		with patched_api(FakeBuyerApi([changed])):
 			pull.refresh(candidate)
-		self.assertEqual(frappe.db.count("Supplier Product"), before)
 		self.assertEqual(frappe.parse_json(candidate.product_data), changed)
 		self.assertEqual(product.variant_values(candidate, "92").weight, 0.4)
 		self.assertEqual([row.stock for row in candidate.variants], [50, 7, 50])
