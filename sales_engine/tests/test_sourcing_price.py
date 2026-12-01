@@ -116,6 +116,7 @@ class TestSourcingPrice(IntegrationTestCase):
 		item = frappe.db.get_value("Item", row.item, ["supplier", "supplier_product_id", "supplier_cost", "supplier_cost_currency", "valuation_rate"], as_dict=True)
 		self.assertEqual((item.supplier, item.supplier_product_id, item.supplier_cost, item.supplier_cost_currency), (SUPPLIER, "81071", 1.0, "USD"))
 		self.assertAlmostEqual(item.valuation_rate, 407.80, 2)
+		self.assertEqual(frappe.parse_json(frappe.db.get_value("Item", row.item, "supplier_options")), ["Color"])
 
 		price.run(new_run())
 		self.assertEqual(frappe.db.count("Item", {"supplier": SUPPLIER, "supplier_product_id": "81071"}), 1)

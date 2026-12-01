@@ -93,6 +93,7 @@ def supplier_rows(product):
 			"width": dimensions.get("width"),
 			"height": dimensions.get("height"),
 			"specs": {**(product.get("attributes") or {}), **(variant.get("options") or {})},
+			"options": list(variant.get("options") or {}) or None,
 			"images": images or None,
 			"description": product.get("description"),
 			"bullet_points": "\n".join(product.get("bullet_points") or []) or None,
