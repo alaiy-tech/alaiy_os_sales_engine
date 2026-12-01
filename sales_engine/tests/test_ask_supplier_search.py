@@ -9,8 +9,8 @@ from sales_engine.tests.sourcing_fixtures import STORE, FakeBuyerApi, no_commit,
 from sales_engine.vendor.merchant_agent import MerchantSessionState
 
 LISTED = [
-	{"id": "9001", "title": "Cat ball", "price": {"amount": 180, "currency": "INR"}, "image": "https://img.example.test/9001.jpg", "monthly_sales": 2400},
-	{"id": "9002", "title": "Cat tunnel", "price": {"amount": 120, "currency": "INR"}, "image": "https://img.example.test/9002.jpg", "monthly_sales": 900},
+	{"brand": "Naya", "category": "pets", "dropship": True, "id": "9001", "image_url": "https://img.example.test/9001.jpg", "monthly_sales": 2400, "moq": 1, "price": {"amount": 180, "currency": "INR"}, "supplier_rating": 4.5, "title": "Cat ball", "variant_count": 2},
+	{"brand": "Naya", "category": "pets", "dropship": True, "id": "9002", "image_url": "https://img.example.test/9002.jpg", "monthly_sales": 900, "moq": 2, "price": {"amount": 120, "currency": "INR"}, "supplier_rating": 4.2, "title": "Cat tunnel", "variant_count": 1},
 ]
 
 

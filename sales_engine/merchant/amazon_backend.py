@@ -600,7 +600,7 @@ class AmazonMerchantBackend(MerchantBackend):
 				"title": product["title"],
 				"price": (product.get("price") or {}).get("amount"),
 				"currency": (product.get("price") or {}).get("currency"),
-				"image": product.get("image"),
+				"image": product["image_url"],
 				"monthly_sales": product.get("monthly_sales"),
 			}
 			for product in products
