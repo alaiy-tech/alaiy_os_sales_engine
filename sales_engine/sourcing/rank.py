@@ -255,4 +255,4 @@ def tool_calls(history):
 
 
 def changes_or_presents(name):
-	return name.startswith(("stage_", "present_")) or name in ("apply_change", "discard_change", "save_memory")
+	return name.startswith(("stage_", "present_")) or name in ("apply_change", "discard_change", "save_memory", "search_supplier_products")

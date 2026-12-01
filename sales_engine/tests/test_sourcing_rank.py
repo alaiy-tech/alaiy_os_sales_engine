@@ -153,6 +153,7 @@ class TestSourcingRank(IntegrationTestCase):
 		self.assertIn("query_metrics", seen["tools"])
 		changing = [name for name in seen["tools"] if name.startswith(("stage_", "present_")) or name in ("apply_change", "discard_change", "save_memory")]
 		self.assertEqual(changing, [])
+		self.assertNotIn("search_supplier_products", seen["tools"])
 
 	def test_the_reply_is_the_last_ai_text_even_after_a_chips_call(self):
 		answer = '{"ranked": [{"candidate": "SC-1", "score": 70, "reason": "Sells", "signals": []}]}'
