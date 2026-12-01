@@ -129,6 +129,14 @@ class TestSourcingPrice(IntegrationTestCase):
 		self.assertAlmostEqual(row.sva, pricing.get_item_rate(nayaglobal_prices.INDIA, row.item), 2)
 		self.assertEqual(row.asp, pricing.get_item_rate(nayaglobal_prices.AMAZON, row.item))
 
+	def test_card_prices_are_the_item_prices_to_the_paisa(self):
+		for offer_id, rate in (("8121", 81.2367), ("8122", 79.98765), ("8123", 83.33333)):
+			pin_exchange_rate("USD", "INR", rate)
+			candidate = self.priced(ball(offer_id, amount=1.13))
+			row = candidate.variants[0]
+			self.assertEqual(round(row.sva, 2), pricing.get_item_rate(nayaglobal_prices.INDIA, row.item), rate)
+			self.assertEqual(row.asp, pricing.get_item_rate(nayaglobal_prices.AMAZON, row.item), rate)
+
 	def test_a_stopped_or_failed_variant_gets_no_item(self):
 		item = ball("8108")
 		dear = variant("81082", "Blue", weight=0.08, size=(5, 5, 5))
