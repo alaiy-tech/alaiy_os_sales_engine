@@ -1,18 +1,18 @@
 import frappe
 from alaiy_os_commerce import channels
-from alaiy_os_commerce.supplier_item import get_bulk_warehouse
+from alaiy_os_commerce.supplier_item import BULK_WAREHOUSE
 from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 
 from sales_engine import live
-from sales_engine.sourcing.common import required
+from sales_engine.sourcing.common import NotSet, required
 
 PUSH = "Listing Stock Push"
 
 
 def pool(items):
 	supplier_stock = dict(frappe.get_all("Item", {"name": ("in", items)}, ["name", "supplier_stock"], as_list=True))
-	warehouses = [get_bulk_warehouse(company) for company in frappe.get_all("Company", pluck="name")]
+	warehouses = frappe.get_all("Warehouse", {"warehouse_name": BULK_WAREHOUSE, "is_group": 0}, pluck="name")
 	bulk = {}
 	for item, actual, reserved in frappe.get_all("Bin", {"item_code": ("in", items), "warehouse": ("in", warehouses)}, ["item_code", "actual_qty", "reserved_qty"], as_list=True):
 		bulk[item] = bulk.get(item, 0) + actual - reserved
@@ -24,12 +24,14 @@ def listed_quantity(pool, gates):
 
 
 def last_quantity(listing, sent):
-	return frappe.db.get_value(PUSH, {"listing": listing, "sent": sent}, "quantity", order_by="creation desc")
+	return frappe.db.get_value(PUSH, {"listing": listing, "sent": sent, "error": ("is", "not set")}, "quantity", order_by="creation desc")
 
 
 def push_stock():
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "stock_buffer", "max_listed_qty")
+	if not gates.max_listed_qty:
+		raise NotSet("not set: max_listed_qty")
 	items = frappe.get_all("Item", {"supplier": ("is", "set")}, pluck="name")
 	customers = frappe.get_all("Retailer Channel", {"marketplace": "Amazon"}, pluck="customer", distinct=True)
 	if not items or not customers:

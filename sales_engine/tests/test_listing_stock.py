@@ -96,3 +96,41 @@ class TestListingStock(IntegrationTestCase):
 		self.sent.reset_mock()
 		self.assertEqual(stock.push_stock(), {"sent": 0, "recorded": 0})
 		self.sent.assert_not_called()
+
+	def test_a_failed_send_does_not_stop_the_others_and_is_retried(self):
+		def update(sku, changes):
+			if sku == self.first:
+				raise Exception("Amazon refused")
+
+		self.sent.side_effect = update
+		self.assertEqual(stock.push_stock(), {"sent": 1, "recorded": 1})
+		rows = {p.listing: p for p in frappe.get_all("Listing Stock Push", {"item": YELLOW}, ["listing", "sent", "error"])}
+		self.assertEqual((rows[self.first].sent, rows[self.first].error), (0, "Amazon refused"))
+		self.assertEqual((rows[self.second].sent, rows[self.second].error), (1, None))
+		self.sent.reset_mock()
+		self.sent.side_effect = None
+		self.assertEqual(stock.push_stock(), {"sent": 1, "recorded": 0})
+		self.assertEqual(self.quantities(), {self.first: 10})
+
+	def test_a_failed_send_is_not_the_gate_closed_baseline(self):
+		self.sent.side_effect = Exception("Amazon refused")
+		stock.push_stock()
+		with patch.dict(frappe.local.conf, {"sales_engine_allow_live_writes": None}):
+			self.assertEqual(stock.push_stock(), {"sent": 0, "recorded": 2})
+
+	def test_a_company_without_a_bulk_warehouse_has_no_bulk_stock(self):
+		frappe.get_doc({"doctype": "Company", "company_name": "_Test No Bulk Co", "abbr": "TNB", "default_currency": "INR", "country": "India"}).insert(ignore_permissions=True)
+		frappe.db.delete("Warehouse", {"company": "_Test No Bulk Co", "warehouse_name": "Bulk"})
+		self.assertEqual(stock.pool([YELLOW]), {YELLOW: 12})
+
+	def test_max_listed_qty_unset_or_zero_stops_the_job(self):
+		for value in (0, None):
+			set_single("Sourcing Gates", {"max_listed_qty": value})
+			with self.assertRaisesRegex(Exception, "not set: max_listed_qty"):
+				stock.push_stock()
+		self.sent.assert_not_called()
+
+	def test_a_zero_buffer_is_valid(self):
+		set_single("Sourcing Gates", {"stock_buffer": 0})
+		stock.push_stock()
+		self.assertEqual(self.quantities(), {self.first: 12, self.second: 12})
