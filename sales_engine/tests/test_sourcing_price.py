@@ -168,6 +168,12 @@ class TestSourcingPrice(IntegrationTestCase):
 		self.assertEqual((neither.status, neither.retry), ("Stopped", 1))
 		self.assertEqual(self.reasons(neither), ["not enough data: weight or size"])
 
+	def test_no_amazon_price_rule_stops_the_step(self):
+		candidate = demand_checked(ball("8117"))
+		frappe.delete_doc("Price List Rule", frappe.db.get_value("Price List Rule", {"price_list": "NayaGlobal India Amazon"}), force=True)
+		self.assertRaisesRegex(NotSet, "^not set: NayaGlobal India Amazon rule$", price.run, new_run())
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", candidate.name, "status"), "Demand checked")
+
 	def test_no_exchange_rate_stops_the_step(self):
 		candidate = demand_checked(ball("8115"))
 		for pair in (("USD", "CNY"), ("CNY", "USD")):

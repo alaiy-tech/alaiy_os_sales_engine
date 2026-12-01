@@ -1,12 +1,13 @@
 import frappe
-from alaiy_os_commerce import catalogue_api, pricing_data, pricing_engine
+from alaiy_os_commerce import catalogue_api, nayaglobal_prices, pricing_data, pricing_engine
 from alaiy_os_commerce.supplier_item import make_supplier_item, set_supplier_stock
 from alaiy_os_commerce.utils import as_administrator
+from frappe.utils import flt
 
 from sales_engine.sourcing.common import NotSet, check, each, missing, required, stop
 from sales_engine.sourcing.product import variant_values
 
-PRICE_LIST = "NayaGlobal India Amazon"
+PRICE_LIST = nayaglobal_prices.AMAZON
 FORMULA = ("nlc", "sv", "svc", "sva", "asp")
 
 
@@ -20,6 +21,8 @@ def buy_box_message(row):
 
 
 def formula(values):
+	if not frappe.db.exists("Price List Rule", {"price_list": PRICE_LIST, "enabled": 1}):
+		raise NotSet(f"not set: {PRICE_LIST} rule")
 	weight = pricing_data._weight(values.weight, values.length, values.width, values.height, pricing_data.SUPPLIED)
 	try:
 		saved = pricing_engine.price_values(PRICE_LIST, values.cost_price, "USD", weight)["saved"]
@@ -81,4 +84,4 @@ def make_item(candidate, row):
 		row.item = make_supplier_item(settings.supplier, variant_values(candidate, row.variant_id))
 	frappe.db.set_value("Item", row.item, "valuation_rate", row.nlc)
 	if "stock" not in missing(row):
-		set_supplier_stock({row.item: row.stock}, row.stock_read_at)
+		set_supplier_stock({row.item: flt(row.stock)}, row.stock_read_at)
