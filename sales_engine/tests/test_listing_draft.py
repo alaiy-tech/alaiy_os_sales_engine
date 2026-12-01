@@ -90,14 +90,14 @@ class TestListingDraft(IntegrationTestCase):
 
 	def rows(self):
 		rows = frappe.get_doc("Sourcing Candidate", self.candidate.name).variants
-		return {row.variant_id: frappe.get_doc("Amazon Product Listing", draft.child_sku(self.candidate, row)) for row in rows if row.passed and frappe.db.exists("Amazon Product Listing", draft.child_sku(self.candidate, row))}
+		return {row.variant_id: frappe.get_doc("Amazon Product Listing", row.item) for row in rows if row.passed and frappe.db.exists("Amazon Product Listing", row.item)}
 
 	def test_one_incomplete_row_per_passing_variant_before_approval(self):
 		skus, _ = draft.draft(self.candidate)
 		self.assertEqual(len(skus), 2)
 		variants = {row.variant_id: row for row in frappe.get_doc("Sourcing Candidate", self.candidate.name).variants}
-		self.assertEqual([draft.child_sku(self.candidate, variants[v]) for v in ("31", "32")], skus)
-		self.assertEqual([frappe.db.get_value("Item", variants[v].item, "supplier_product_id") for v in ("31", "32")], ["31", "32"])
+		self.assertEqual([variants[v].item for v in ("31", "32")], skus)
+		self.assertEqual([frappe.db.get_value("Item", sku, "supplier_product_id") for sku in skus], ["31", "32"])
 		for variant_id, row in self.rows().items():
 			self.assertEqual((row.listing_status, row.connection), ("incomplete", STORE))
 			self.assertEqual((row.price, row.quantity), (649, 0))
@@ -430,26 +430,8 @@ class TestListingDraft(IntegrationTestCase):
 		self.mocks["write"].return_value = (reply(title_per_variant={"44": "Cat Ball Yellow", "45": "Cat Ball Purple"}), [])
 		skus, _ = draft.draft(candidate)
 		rows = {row.variant_id: row for row in candidate.variants}
-		self.assertEqual(skus, [draft.child_sku(candidate, rows["44"]), draft.child_sku(candidate, rows["45"])])
+		self.assertEqual(skus, [rows["44"].item, rows["45"].item])
 		parent = draft.parent_sku(candidate)
 		self.assertEqual(frappe.get_all("Amazon Product Listing", {"parent_listing": parent}, pluck="name", order_by="name"), sorted(skus))
-		self.assertFalse(any(frappe.db.exists("Amazon Product Listing", draft.child_sku(candidate, rows[v])) for v in ("41", "42", "43")))
+		self.assertFalse(any(frappe.db.exists("Amazon Product Listing", rows[v].item) for v in ("41", "42", "43")))
 		self.assertEqual([page.variant(rows[v], set())["page"] for v in colours], ["existing page"] * 3 + ["new family"] * 2)
-
-	def test_two_retailers_drafting_the_same_item_get_their_own_drafts(self):
-		from alaiy_os_commerce.tests.listing_helpers import make_customer
-
-		from sales_engine.sourcing import approve
-
-		other = frappe.copy_doc(self.candidate)
-		other.customer = make_customer("_Test Draft Second Retailer")
-		other.insert(ignore_permissions=True)
-		mine, _ = draft.draft(self.candidate)
-		theirs, _ = draft.draft(other)
-		self.assertEqual([frappe.db.get_value("Amazon Product Listing", sku, "product") for sku in theirs], [frappe.db.get_value("Amazon Product Listing", sku, "product") for sku in mine])
-		self.assertFalse(set(mine) & set(theirs))
-		self.assertEqual(theirs, [draft.child_sku(other, row) for row in other.variants])
-
-		approve.reject(other.name, "Not for this store")
-		self.assertFalse(any(frappe.db.exists("Amazon Product Listing", sku) for sku in theirs))
-		self.assertTrue(all(frappe.db.exists("Amazon Product Listing", sku) for sku in mine))

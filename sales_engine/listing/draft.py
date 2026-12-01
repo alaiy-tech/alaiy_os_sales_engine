@@ -33,10 +33,6 @@ def parent_sku(candidate):
 	return channels.listing_sku(candidate.customer, candidate.offer_id)
 
 
-def child_sku(candidate, row):
-	return channels.listing_sku(candidate.customer, row.item)
-
-
 def variation_theme(rows):
 	names = list(dict.fromkeys(name for row in rows for name in frappe.parse_json(row.options or "{}")))
 	if not names:
@@ -251,7 +247,7 @@ def draft(candidate):
 			"variation_theme": theme,
 		}
 		main = [{**mains[row.variant_id], "is_main": 1}] if row.variant_id in mains else []
-		listing = write(child_sku(candidate, row), values, notes, main + gallery, frappe.parse_json(row.options or "{}") if parent else {})
+		listing = write(row.item, values, notes, main + gallery, frappe.parse_json(row.options or "{}") if parent else {})
 		skus.append(listing.name)
 		log[listing.name] = {"model": settings.listing_model, "photos_kept": [image.image_url for image in listing.images], "photos_dropped": photo_notes, "error": None}
 	return skus, log
