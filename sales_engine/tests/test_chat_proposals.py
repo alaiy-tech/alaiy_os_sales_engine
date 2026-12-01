@@ -3,7 +3,6 @@ from unittest.mock import patch
 
 import frappe
 import requests
-from alaiy_os_commerce.tests.utils import pin_exchange_rate
 from frappe.tests import IntegrationTestCase
 
 from sales_engine import api, merchant, pipeline
@@ -149,19 +148,24 @@ class TestChatProposals(IntegrationTestCase):
 	def listing(self, sku, asin):
 		frappe.get_doc({"doctype": "Amazon Product Listing", "name": sku, "sku": sku, "connection": STORE, "asin": asin}).db_insert()
 
-	def test_unit_cost_is_the_supplier_cost_of_the_listings_item(self):
-		frappe.db.set_value("Item", self.red, {"supplier_cost": 230, "supplier_cost_currency": "INR"})
-		frappe.db.set_value("Item", self.green, {"supplier_cost": 240, "supplier_cost_currency": "INR"})
+	def test_unit_cost_of_a_sourced_item_is_its_nayaglobal_india_price(self):
+		frappe.db.delete("Item Price", {"item_code": ("in", [self.red, self.green]), "price_list": "NayaGlobal India"})
+		frappe.db.set_value("Item", self.red, {"supplier_cost": 2.5, "supplier_cost_currency": "USD", "valuation_rate": 407.8})
+		frappe.get_doc({"doctype": "Item Price", "item_code": self.red, "price_list": "NayaGlobal India", "price_list_rate": 721.68}).insert(ignore_permissions=True)
 		frappe.get_doc({"doctype": "Amazon Product Listing", "name": "_T-CHAT-COST", "sku": "_T-CHAT-COST", "connection": STORE, "product": self.red}).db_insert()
-		frappe.get_doc({"doctype": "Amazon Product Listing", "name": "_T-CHAT-ELSEWHERE", "sku": "_T-CHAT-ELSEWHERE", "connection": "_T-OTHER-STORE", "product": self.green}).db_insert()
-		costs = self.backend()._unit_costs(["_T-CHAT-COST", "_T-CHAT-ELSEWHERE", PAUSED])
-		self.assertEqual(costs, {"_T-CHAT-COST": 230, "_T-CHAT-ELSEWHERE": None, PAUSED: None})
+		frappe.get_doc({"doctype": "Amazon Product Listing", "name": "_T-CHAT-UNPRICED", "sku": "_T-CHAT-UNPRICED", "connection": STORE, "product": self.green}).db_insert()
+		frappe.get_doc({"doctype": "Amazon Product Listing", "name": "_T-CHAT-ELSEWHERE", "sku": "_T-CHAT-ELSEWHERE", "connection": "_T-OTHER-STORE", "product": self.red}).db_insert()
+		costs = self.backend()._unit_costs(["_T-CHAT-COST", "_T-CHAT-UNPRICED", "_T-CHAT-ELSEWHERE", PAUSED])
+		self.assertEqual(costs, {"_T-CHAT-COST": 721.68, "_T-CHAT-UNPRICED": None, "_T-CHAT-ELSEWHERE": None, PAUSED: None})
 
-	def test_a_supplier_cost_in_another_currency_is_converted(self):
-		pin_exchange_rate("USD", "INR", 88)
-		frappe.db.set_value("Item", self.red, {"supplier_cost": 2.5, "supplier_cost_currency": "USD"})
-		frappe.get_doc({"doctype": "Amazon Product Listing", "name": "_T-CHAT-USD", "sku": "_T-CHAT-USD", "connection": STORE, "product": self.red}).db_insert()
-		self.assertEqual(self.backend()._unit_costs(["_T-CHAT-USD"]), {"_T-CHAT-USD": 220})
+		rows = self.patches[0].temp_original(self.backend())
+		self.assertEqual(rows["_T-CHAT-COST"]["unit_cost"], 721.68)
+		self.assertEqual((rows["_T-CHAT-UNPRICED"]["unit_cost"], rows["_T-CHAT-UNPRICED"]["attributes"]["unit_cost"]), (None, "no NayaGlobal India price"))
+
+	def test_unit_cost_of_a_sellers_own_item_is_its_valuation_rate(self):
+		own = frappe.get_doc({"doctype": "Item", "item_code": "_T-CHAT-OWN-ITEM", "item_name": "Own", "item_group": "All Item Groups", "stock_uom": "Nos", "valuation_rate": 150}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Amazon Product Listing", "name": "_T-CHAT-OWN", "sku": "_T-CHAT-OWN", "connection": STORE, "product": own.name}).db_insert()
+		self.assertEqual(self.backend()._unit_costs(["_T-CHAT-OWN"]), {"_T-CHAT-OWN": 150})
 
 	def test_a_listing_edit_may_change_only_content_fields(self):
 		self.listing(PAUSED, "B0PAUSE")

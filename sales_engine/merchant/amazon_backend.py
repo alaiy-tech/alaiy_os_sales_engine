@@ -6,8 +6,8 @@ from typing import Any
 from urllib.parse import quote
 
 import frappe
-from alaiy_os_commerce import catalogue_api
-from alaiy_os_commerce.pricing import convert
+from alaiy_os_commerce import catalogue_api, nayaglobal_prices
+from alaiy_os_commerce.pricing import get_item_rate
 from alaiy_os_connector_amazon_sp_api import api as amazon_api
 from alaiy_os_connector_amazon_sp_api.spapi.auth import LwaError
 from alaiy_os_connector_amazon_sp_api.spapi.client import SpApiError
@@ -50,6 +50,7 @@ NOT_BUILT = (
 	"you would change and why, and that they can make it in Seller Central for now."
 )
 PROPOSAL = "Sales Engine Proposal"
+NO_RETAILER_PRICE = f"no {nayaglobal_prices.INDIA} price"
 PROPOSAL_FIELDS = ["name", "change_id", "kind", "status", "decider_role", "customer", "sku", "payload", "owner", "creation", "error"]
 CHANGE_KIND = {
 	"price_change": ChangeKind.PRICE_UPDATE,
@@ -125,12 +126,13 @@ class AmazonMerchantBackend(MerchantBackend):
 		for f in frappe.get_all("Amazon FBA Inventory", filters={"connection": self._conn}, fields=["seller_sku", "fulfillable_qty"]):
 			fba[f["seller_sku"]] = fba.get(f["seller_sku"], 0) + (f["fulfillable_qty"] or 0)
 		items = sorted({r["product"] for r in rows if r["product"]})
-		cost: dict[str, float] = {}
+		cost: dict[str, float | None] = {}
+		sourced: set[str] = set()
 		reorder: dict[str, int] = {}
 		if items:
 			# ERPNext, not Amazon: SP-API has no cost or reorder level.
-			for i in frappe.get_all("Item", filters={"name": ["in", items]}, fields=["name", "valuation_rate"]):
-				cost[i["name"]] = i["valuation_rate"]
+			cost = self._item_costs(items)
+			sourced = set(frappe.get_all("Item", filters={"name": ["in", items], "supplier": ["is", "set"]}, pluck="name"))
 			for r in frappe.get_all("Item Reorder", filters={"parent": ["in", items]}, fields=["parent", "warehouse_reorder_level"]):
 				reorder[r["parent"]] = max(reorder.get(r["parent"], 0), int(r["warehouse_reorder_level"] or 0))
 
@@ -156,8 +158,9 @@ class AmazonMerchantBackend(MerchantBackend):
 					("seller_central_url", self._seller_central_url(r["sku"])), ("brand", r["brand"]), ("product_type", r["product_type"]),
 					("subcategory", r["amazon_category_l3"]),
 					("condition", r["condition"]), ("fulfilment", "FBA" if fba_sku else "self-ship"),
+					("unit_cost", NO_RETAILER_PRICE if r["product"] in sourced and cost.get(r["product"]) is None else None),
 				) if v},
-				"unit_cost": float(cost[r["product"]]) if cost.get(r["product"]) else None,
+				"unit_cost": cost.get(r["product"]),
 				"reorder_level": reorder.get(r["product"]) or None,
 				"last_published_at": r["last_published_at"],
 				"family": r["parent_listing"],
@@ -437,6 +440,15 @@ class AmazonMerchantBackend(MerchantBackend):
 			return settled, {}, True
 		return settled, {sku: quote["total_fee"] for sku, quote in quotes.items() if "error" not in quote}, False
 
+	def _item_costs(self, items: list[str]) -> dict[str, float | None]:
+		costs = {}
+		for item in frappe.get_all("Item", filters={"name": ["in", items]}, fields=["name", "supplier", "valuation_rate"]):
+			if item["supplier"]:
+				costs[item["name"]] = get_item_rate(nayaglobal_prices.INDIA, item["name"])
+			else:
+				costs[item["name"]] = float(item["valuation_rate"]) if item["valuation_rate"] else None
+		return costs
+
 	def _unit_costs(self, skus: list[str]) -> dict[str, float | None]:
 		if not skus:
 			return {}
@@ -446,17 +458,8 @@ class AmazonMerchantBackend(MerchantBackend):
 			fields=["sku", "product"],
 			as_list=True,
 		))
-		supplier_cost: dict[str, float] = {}
-		if item_of:
-			for row in frappe.get_all(
-				"Item",
-				filters=[["name", "in", sorted(set(item_of.values()))], ["supplier_cost", ">", 0]],
-				fields=["name", "supplier_cost", "supplier_cost_currency"],
-			):
-				supplier_cost[row["name"]] = convert(
-					row["supplier_cost"], row["supplier_cost_currency"], self._marketplace["currency"]
-				)
-		return {sku: supplier_cost.get(item_of.get(sku)) or (self._listings().get(sku) or {}).get("unit_cost") for sku in skus}
+		costs = self._item_costs(sorted(set(item_of.values()))) if item_of else {}
+		return {sku: costs.get(item_of.get(sku)) for sku in skus}
 
 	def _buy_box(self, start: date, end: date, segment: str | None, period: str) -> MetricSeries:
 		def unavailable(note: str) -> MetricSeries:
