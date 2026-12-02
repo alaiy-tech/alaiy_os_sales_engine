@@ -77,6 +77,8 @@ def start(products=None, started_by=None):
 		fail_dead_runs()
 		if frappe.db.exists("Sourcing Run", {"status": "Running", "started": [">=", today()]}):
 			frappe.throw("A sourcing run is already running today.")
+		if frappe.db.exists("Sourcing Run", {"started": [">=", today()], "products_asked": 0}):
+			frappe.throw("The nightly sourcing run has already started today.")
 	else:
 		products = asked(products)
 		refuse_if_running()

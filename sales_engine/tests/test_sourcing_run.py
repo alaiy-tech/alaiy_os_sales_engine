@@ -91,6 +91,7 @@ class TestSourcingRun(IntegrationTestCase):
 				first = frappe.get_doc("Sourcing Run", nightly_run.start())
 			self.assertEqual(first.status, "Failed")
 			self.assertIn("Keepa down", first.errors)
+			first.db_set("started", frappe.utils.add_days(first.started, -1))
 			with patch("sales_engine.sourcing.demand.get_products", return_value={"B0RED": keepa_product(), "B0GRN": keepa_product()}) as keepa:
 				nightly_run.start()
 		keepa.assert_called_once_with(["B0RED", "B0GRN"])
@@ -195,7 +196,7 @@ class TestSourcingRun(IntegrationTestCase):
 
 		stale = gated(product("4501", [variant("46", "Red", weight=None, size=None)]))
 		self.assertEqual((stale.status, stale.stopped_step, stale.retry), ("Stopped", "gates", 1))
-		frappe.db.set_value("Sourcing Run", {"status": "Running"}, "status", "Done")
+		frappe.db.delete("Sourcing Run")
 		fixed = product("4501", [variant("46", "Red", weight=0.3)])
 		with patched_api(FakeBuyerApi([fixed])), patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.match.run"), patch("sales_engine.sourcing.demand.run"), patch("sales_engine.sourcing.price.run"):
 			nightly_run.start()

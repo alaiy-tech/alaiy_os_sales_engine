@@ -180,7 +180,7 @@ class TestSourcingManualRun(IntegrationTestCase):
 		self.assertIn("The run never finished", dead.errors)
 
 	def test_start_fails_a_dead_run_before_it_checks(self):
-		dead = run_with(0)
+		dead = run_with(3)
 		dead.db_set("started", add_to_date(now_datetime(), seconds=-14401))
 		with (
 			patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.gates.run"), patch("sales_engine.sourcing.match.run"),
@@ -221,3 +221,13 @@ class TestSourcingManualRun(IntegrationTestCase):
 		with patched_api(Shelves({CATEGORY: PETS, KITCHEN: POTS})):
 			pull.run(run_with(2))
 		self.assertEqual(pulled_ids(), ["511", "521"])
+
+	def test_the_nightly_run_starts_once_a_day_and_a_manual_run_does_not_count(self):
+		frappe.get_doc({"doctype": "Sourcing Run", "status": "Done", "started": now_datetime(), "summary": "{}", "products_asked": 3}).insert(ignore_permissions=True)
+		steps = [patch(f"sales_engine.sourcing.{step}.run") for step in ("pull", "gates", "match", "demand", "price", "rank")]
+		with steps[0] as pulled, steps[1], steps[2], steps[3], steps[4], steps[5], patch("frappe.sendmail"):
+			self.assertEqual(frappe.db.get_value("Sourcing Run", sourcing_run.start(), "status"), "Done")
+			self.assertRaises(frappe.ValidationError, sourcing_run.start)
+		self.assertEqual(frappe.parse_json(frappe.local.message_log[-1])["message"], "The nightly sourcing run has already started today.")
+		self.assertEqual(pulled.call_count, 1)
+		self.assertEqual(frappe.db.count("Sourcing Run"), 2)
