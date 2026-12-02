@@ -88,7 +88,7 @@ class TestSourcingManualRun(IntegrationTestCase):
 		with patched_api(Shelves({CATEGORY: PETS, KITCHEN: POTS})):
 			pull.run(run)
 		self.assertEqual(pulled_ids(), ["511", "512", "521", "513"])
-		self.assertEqual(frappe.parse_json(run.summary)["pull"], {"already a candidate": 1, "added": 3})
+		self.assertEqual(frappe.parse_json(run.summary)["pull"], {"already a candidate": 1, "added": 3, "variants": 3, "most variants": 1})
 
 	def test_a_manual_run_stops_when_every_category_runs_out(self):
 		with patched_api(Shelves({CATEGORY: PETS[:1], KITCHEN: POTS[:2]})):

@@ -167,7 +167,7 @@ def retry_stopped(run):
 	track(run, "retry", total=len(names), done=0)
 	for name in names:
 		candidate = frappe.get_doc("Sourcing Candidate", name)
-		working_on(run, candidate.offer_id, product_title(candidate))
+		working_on(run, candidate.offer_id, product_title(candidate), candidate.variant_count)
 		step = candidate.stopped_step
 		if step == "gates":
 			frappe.db.savepoint("sourcing_candidate")

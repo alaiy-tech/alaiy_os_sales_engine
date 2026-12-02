@@ -3,7 +3,7 @@ import re
 import frappe
 
 from sales_engine.sourcing import product
-from sales_engine.sourcing.common import check, each, missing, required, stop
+from sales_engine.sourcing.common import check, count, each, missing, required, stop
 
 OK = ("pass", "not checked")
 
@@ -102,7 +102,13 @@ def product_results(candidate, values_list, gates):
 def run(run):
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "min_stock", "max_chargeable_kg", "volumetric_divisor", "max_moq", "min_supplier_rating")
-	each(run, "gates", lambda candidate: gate(candidate, gates))
+	each(run, "gates", lambda candidate: gate_counted(run, candidate, gates))
+
+
+def gate_counted(run, candidate, gates):
+	gate(candidate, gates)
+	if candidate.status == "Shortlisted":
+		count(run, "gates", "variants passed", sum(1 for row in candidate.variants if row.passed))
 
 
 def gate(candidate, gates):

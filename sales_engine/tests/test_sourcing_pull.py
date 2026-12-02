@@ -4,6 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, now_datetime
 
+from sales_engine.patches.variant_counts import execute as backfill_variants
 from sales_engine.sourcing import product, pull
 from sales_engine.tests.sourcing_fixtures import (
 	CUSTOMER,
@@ -57,6 +58,39 @@ class TestSourcingPull(IntegrationTestCase):
 		self.assertEqual(frappe.parse_json(candidate.product_data), changed)
 		self.assertEqual(product.variant_values(candidate, "92").weight, 0.4)
 		self.assertEqual([row.stock for row in candidate.variants], [50, 7, 50])
+
+	def test_pull_sets_the_variant_count_and_refresh_updates_it(self):
+		with patched_api(FakeBuyerApi([CAT_BALL])):
+			pull.run(new_run())
+		candidate = frappe.get_doc("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"})
+		self.assertEqual((candidate.variant_count, candidate.passing_variants), (3, 0))
+		fewer = copy.deepcopy(CAT_BALL)
+		fewer["variants"].pop()
+		with patched_api(FakeBuyerApi([fewer])):
+			pull.refresh(candidate)
+		self.assertEqual(candidate.variant_count, 2)
+
+	def test_pull_counts_the_variants_added_and_the_most_in_one_product(self):
+		big = make_product("9002", [variant(f"94{n}", "Red") for n in range(5)])
+		run = new_run()
+		with patched_api(FakeBuyerApi([CAT_BALL, big])):
+			pull.run(run)
+		self.assertEqual({key: frappe.parse_json(run.summary)["pull"][key] for key in ("variants", "most variants")}, {"variants": 8, "most variants": 5})
+
+	def test_the_current_product_shows_its_variant_count(self):
+		run = new_run()
+		with patched_api(FakeBuyerApi([CAT_BALL])):
+			pull.run(run)
+		self.assertEqual(frappe.db.get_value("Sourcing Run", run.name, "current_product"), "9001 Auto-rotating cat ball (3 variants)")
+
+	def test_the_patch_backfills_the_variant_counts(self):
+		with patched_api(FakeBuyerApi([CAT_BALL])):
+			pull.run(new_run())
+		name = frappe.db.get_value("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"})
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": name, "variant_id": ["in", ["91", "93"]]}, "passed", 1)
+		frappe.db.set_value("Sourcing Candidate", name, {"variant_count": 0, "passing_variants": 0})
+		backfill_variants()
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", name, ["variant_count", "passing_variants"]), (3, 2))
 
 	def test_a_second_pull_refreshes_not_duplicates(self):
 		with patched_api(FakeBuyerApi([CAT_BALL])):

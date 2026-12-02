@@ -8,6 +8,8 @@
   "offer_id",
   "category",
   "status",
+  "variant_count",
+  "passing_variants",
   "stop_reason",
   "stopped_step",
   "retry",
@@ -62,6 +64,22 @@
    "options": "Pulled\nShortlisted\nMatched\nDemand checked\nPriced\nShown\nApproved\nRejected\nStopped",
    "in_list_view": 1,
    "in_standard_filter": 1
+  },
+  {
+   "fieldname": "variant_count",
+   "fieldtype": "Int",
+   "label": "Variants",
+   "in_list_view": 1,
+   "read_only": 1,
+   "description": "Variants in the NayaGlobal reply."
+  },
+  {
+   "fieldname": "passing_variants",
+   "fieldtype": "Int",
+   "label": "Passing variants",
+   "in_list_view": 1,
+   "read_only": 1,
+   "description": "Variants still passed after the latest step."
   },
   {
    "fieldname": "stop_reason",

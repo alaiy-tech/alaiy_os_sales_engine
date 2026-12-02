@@ -9,3 +9,4 @@ sales_engine.patches.remove_production_login
 sales_engine.patches.lens_match
 sales_engine.patches.web_search_for_ranking
 sales_engine.patches.supplier_options
+sales_engine.patches.variant_counts

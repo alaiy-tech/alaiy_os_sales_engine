@@ -31,6 +31,7 @@ def candidate_at(offer_id, status, title="Auto-rotating cat ball", **values):
 		"offer_id": offer_id,
 		"status": status,
 		"product_data": frappe.as_json(product(offer_id, [variant(f"{offer_id}-1", "Red")], title=title)),
+		"variant_count": 1,
 		"variants": [{"variant_id": f"{offer_id}-1", "passed": 1, **values}],
 	}).insert(ignore_permissions=True)
 
@@ -82,10 +83,21 @@ class TestSourcingProgress(IntegrationTestCase):
 				each(run, "gates", work)
 		finally:
 			self.no_commit.start()
-		self.assertEqual(seen, [(n, 3, f"810{n + 1} {long_title[:60]}") for n in range(3)])
+		self.assertEqual(seen, [(n, 3, f"810{n + 1} {long_title[:60]} (1 variant)") for n in range(3)])
 		self.assertTrue(all(done == shortlisted for done, shortlisted in committed))
 		self.assertEqual(committed[-1], (3, 3))
 		self.assertEqual(stored(run).summary["gates"]["shortlisted"], 3)
+
+	def test_a_step_that_fails_a_variant_updates_the_passing_variants_on_save(self):
+		name = candidate_at("8140", "Pulled").name
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", name, "passing_variants"), 1)
+
+		def work(candidate):
+			candidate.variants[0].passed = 0
+			candidate.status = "Shortlisted"
+
+		each(new_run(), "gates", work)
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", name, "passing_variants"), 0)
 
 	def test_a_candidate_whose_work_fails_is_rolled_back_and_still_counted_done(self):
 		names = [candidate_at(f"815{n}", "Pulled").name for n in range(1, 3)]
@@ -167,7 +179,7 @@ class TestSourcingProgress(IntegrationTestCase):
 			pull.run(run)
 		progress = stored(run).progress["pull"]
 		self.assertEqual((progress["total"], progress["done"]), (2, 2))
-		self.assertEqual(stored(run).current_product, "8202 Auto-rotating cat ball")
+		self.assertEqual(stored(run).current_product, "8202 Auto-rotating cat ball (1 variant)")
 
 	def test_match_records_its_planned_searches_before_searching_and_counts_its_paid_calls(self):
 		gated(BALL)

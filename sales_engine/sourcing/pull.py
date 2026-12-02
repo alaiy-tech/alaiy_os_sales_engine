@@ -3,7 +3,7 @@ from alaiy_os_commerce import catalogue_api
 from alaiy_os_commerce.categories import get_categories
 from frappe.utils import add_days, now_datetime
 
-from sales_engine.sourcing.common import NotSet, advance, count, note_error, required, retailer, track, working_on
+from sales_engine.sourcing.common import NotSet, advance, count, most, note_error, required, retailer, track, working_on
 
 
 def run(run):
@@ -75,10 +75,12 @@ def take(run, customer, category, summary, reshow_days):
 	if not wanted(customer, summary["id"], reshow_days):
 		count(run, "pull", "already a candidate")
 		return False
-	working_on(run, summary["id"], summary.get("title"))
 	frappe.db.savepoint("sourcing_candidate")
 	try:
-		add(customer, category, catalogue_api.detail(summary["id"]), run)
+		product = catalogue_api.detail(summary["id"])
+		working_on(run, summary["id"], summary.get("title"), len(product["variants"]))
+		frappe.db.savepoint("sourcing_candidate")
+		add(customer, category, product, run)
 	except NotSet:
 		raise
 	except Exception:
@@ -87,6 +89,8 @@ def take(run, customer, category, summary, reshow_days):
 		count(run, "pull", "error")
 		return False
 	count(run, "pull", "added")
+	count(run, "pull", "variants", len(product["variants"]))
+	most(run, "pull", "most variants", len(product["variants"]))
 	advance(run, "pull")
 	frappe.db.commit()
 	return True
@@ -155,6 +159,7 @@ def variant_stock(variant):
 def refresh(candidate):
 	product = catalogue_api.detail(candidate.offer_id)
 	candidate.product_data = frappe.as_json(product)
+	candidate.variant_count = len(product["variants"])
 	variants = {str(variant["id"]): variant for variant in product["variants"]}
 	for row in candidate.variants:
 		if row.variant_id in variants:
@@ -170,6 +175,7 @@ def add(customer, category, product, run):
 		"status": "Pulled",
 		"last_run": run.name,
 		"product_data": frappe.as_json(product),
+		"variant_count": len(product["variants"]),
 		"variants": [
 			{
 				"variant_id": variant["id"],

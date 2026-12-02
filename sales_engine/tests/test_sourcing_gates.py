@@ -3,7 +3,7 @@ from frappe.tests import IntegrationTestCase
 
 from sales_engine.sourcing import gates
 from sales_engine.sourcing import run as nightly_run
-from sales_engine.tests.sourcing_fixtures import FakeBuyerApi, gated, new_run, no_commit, patched_api, product, set_up_store, variant
+from sales_engine.tests.sourcing_fixtures import FakeBuyerApi, gated, pulled, new_run, no_commit, patched_api, product, set_up_store, variant
 
 
 def results(candidate, check_name):
@@ -53,6 +53,15 @@ class TestSourcingGates(IntegrationTestCase):
 		self.assertIn("gun", results(blocked, "Blocked terms")[0].reason)
 		allowed = gated(product("8004", [variant("84", "Grey")], title="Gunmetal grey cat ball"))
 		self.assertEqual(results(allowed, "Blocked terms")[0].result, "pass")
+
+	def test_gates_update_the_passing_variants_and_count_them(self):
+		item = product("8006", [variant("88", "Red"), variant("89", "Blue", stock=10), variant("90", "Green")])
+		name = pulled(item).name
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", name, ["variant_count", "passing_variants"]), (3, 0))
+		run = new_run()
+		gates.run(run)
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", name, ["variant_count", "passing_variants"]), (3, 2))
+		self.assertEqual(frappe.parse_json(run.summary)["gates"]["variants passed"], 2)
 
 	def test_a_product_goes_on_with_its_passing_variants(self):
 		candidate = gated(product("8005", [variant("85", "Red"), variant("86", "Blue", stock=10), variant("87", "Green")]))

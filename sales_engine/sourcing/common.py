@@ -46,6 +46,13 @@ def count(run, step, key, n=1):
 	run.summary = frappe.as_json(summary)
 
 
+def most(run, step, key, n):
+	summary = frappe.parse_json(run.summary or "{}")
+	summary.setdefault(step, {})
+	summary[step][key] = max(summary[step].get(key, 0), n)
+	run.summary = frappe.as_json(summary)
+
+
 def track(run, step, **values):
 	progress = frappe.parse_json(run.progress or "{}")
 	progress.setdefault(step, {}).update(values)
@@ -61,8 +68,9 @@ def advance(run, step):
 	save_live(run)
 
 
-def working_on(run, offer_id, title):
+def working_on(run, offer_id, title, variants):
 	run.current_product = f"{offer_id} {title[:60]}" if title else offer_id
+	run.current_product += f" ({variants} variant{'' if variants == 1 else 's'})"
 	save_live(run)
 	frappe.db.commit()
 
@@ -123,7 +131,7 @@ def each(run, step, work):
 	track(run, step, total=len(names), done=0)
 	for name in names:
 		candidate = frappe.get_doc("Sourcing Candidate", name)
-		working_on(run, candidate.offer_id, product_title(candidate))
+		working_on(run, candidate.offer_id, product_title(candidate), candidate.variant_count)
 		frappe.db.savepoint("sourcing_candidate")
 		frappe.flags.sourcing_cache = []
 		try:
