@@ -46,6 +46,10 @@ class TestSourcingRank(IntegrationTestCase):
 		self.no_commit.start()
 		set_up_store()
 		set_single("Sales Engine Settings", {"shown_per_night": 2})
+		self.earlier_runs = frappe.get_all("Rank Agent Run", pluck="name")
+
+	def agent_runs(self, **kwargs):
+		return frappe.get_all("Rank Agent Run", filters={"name": ["not in", self.earlier_runs or [""]]}, **kwargs)
 
 	def tearDown(self):
 		self.no_commit.stop()
@@ -198,7 +202,7 @@ class TestSourcingRank(IntegrationTestCase):
 		run = new_run()
 		with patch("sales_engine.merchant.build_backend"), patch("sales_engine.merchant.runtime.LangChainMerchantAgent.run_turn", fake_turn({}, ending)):
 			rank.run(run)
-		rows = frappe.get_all("Rank Agent Run", fields=["name", "sourcing_run", "candidates", "prompt", "reply", "status", "error", "seconds"])
+		rows = self.agent_runs(fields=["name", "sourcing_run", "candidates", "prompt", "reply", "status", "error", "seconds"])
 		self.assertEqual(len(rows), 1)
 		row = rows[0]
 		self.assertEqual((row.status, row.sourcing_run, row.candidates, row.reply, row.error), ("Accepted", run.name, item.name, answer, None))
@@ -244,7 +248,7 @@ class TestSourcingRank(IntegrationTestCase):
 		first, second = priced("5811", 800), priced("5812", 800)
 		with patch("sales_engine.sourcing.rank.ask_agent", side_effect=[reply((first, 60)), reply((first, 60), (second, 75))]):
 			rank.run(new_run())
-		rows = frappe.get_all("Rank Agent Run", fields=["status", "error"], order_by="creation asc")
+		rows = self.agent_runs(fields=["status", "error"], order_by="creation asc")
 		self.assertEqual([row.status for row in rows], ["Rejected", "Accepted"])
 		self.assertIn(f"{second.name} is missing", rows[0].error)
 
@@ -252,7 +256,7 @@ class TestSourcingRank(IntegrationTestCase):
 		priced("5821", 800)
 		with patch("sales_engine.sourcing.rank.ask_agent", side_effect=RuntimeError("Anthropic is down")):
 			rank.run(new_run())
-		rows = frappe.get_all("Rank Agent Run", fields=["status", "error"])
+		rows = self.agent_runs(fields=["status", "error"])
 		self.assertEqual([row.status for row in rows], ["Error"])
 		self.assertIn("Traceback", rows[0].error)
 		self.assertIn("Anthropic is down", rows[0].error)
@@ -262,4 +266,4 @@ class TestSourcingRank(IntegrationTestCase):
 		settings = frappe.get_single("Sales Engine Settings")
 		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((item, 50))):
 			rank.ask(settings, [item])
-		self.assertEqual(frappe.get_all("Rank Agent Run", fields=["sourcing_run"])[0].sourcing_run, None)
+		self.assertEqual(self.agent_runs(fields=["sourcing_run"])[0].sourcing_run, None)
