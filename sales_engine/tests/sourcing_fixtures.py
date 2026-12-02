@@ -180,8 +180,8 @@ def patched_api(api):
 	return stack
 
 
-def new_run():
-	return frappe.get_doc({"doctype": "Sourcing Run", "status": "Running", "started": frappe.utils.now_datetime(), "summary": json.dumps({})}).insert(ignore_permissions=True)
+def new_run(check_amazon=1):
+	return frappe.get_doc({"doctype": "Sourcing Run", "status": "Running", "started": frappe.utils.now_datetime(), "summary": json.dumps({}), "check_amazon": check_amazon}).insert(ignore_permissions=True)
 
 
 def pulled(item):

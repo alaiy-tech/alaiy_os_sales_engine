@@ -2,7 +2,7 @@ import frappe
 from alaiy_os_connector_keepa.keepa.product import get_products
 
 from sales_engine.sourcing import match
-from sales_engine.sourcing.common import NotSet, add_missing, check, count, each, gap, required, retailer, stop
+from sales_engine.sourcing.common import NotSet, add_missing, check, count, each, gap, required, retailer, stop, track
 
 NEW_PRICE, BSR, NEW_OFFERS, RATING, REVIEWS = 1, 3, 11, 16, 17
 AMAZON_IN = 10
@@ -41,6 +41,9 @@ def lane(figures, gates):
 
 
 def run(run):
+	if not run.check_amazon:
+		track(run, "demand", skipped=match.SKIPPED)
+		return
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "min_monthly_sold", "max_bsr", "proven_monthly_sold", "underserved_max_offers")
 	if frappe.utils.cint(frappe.get_single("Keepa Connector Settings").keepa_default_domain) != AMAZON_IN:

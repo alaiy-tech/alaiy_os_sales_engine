@@ -47,17 +47,25 @@ def fail_dead_runs():
 
 
 @frappe.whitelist(methods=["POST"])
-def start_now(products):
+def start_now(products, check_amazon=0):
 	frappe.only_for(MANUAL_ROLES)
-	return queue(products, frappe.session.user)
+	return queue(products, frappe.session.user, check_amazon)
 
 
-def queue(products, started_by):
+def switch(value):
+	if value is None or value == "":
+		return 0
+	if isinstance(value, str):
+		return 0 if value.strip().lower() in ("0", "false", "no") else 1
+	return 1 if value else 0
+
+
+def queue(products, started_by, check_amazon=0):
 	products = asked(products)
 	refuse_if_running()
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "run_timeout_s")
-	frappe.enqueue("sales_engine.sourcing.run.start", queue="long", timeout=settings.run_timeout_s, products=products, started_by=started_by)
+	frappe.enqueue("sales_engine.sourcing.run.start", queue="long", timeout=settings.run_timeout_s, products=products, started_by=started_by, check_amazon=switch(check_amazon))
 	return {"products": products, "queued_at": now_datetime()}
 
 
@@ -77,7 +85,7 @@ def refuse_if_running():
 		frappe.throw("A sourcing run is already running.")
 
 
-def start(products=None, started_by=None):
+def start(products=None, started_by=None, check_amazon=0):
 	if products is None:
 		fail_dead_runs()
 		if frappe.db.exists("Sourcing Run", {"status": "Running", "started": [">=", today()]}):
@@ -87,6 +95,7 @@ def start(products=None, started_by=None):
 	else:
 		products = asked(products)
 		refuse_if_running()
+	check_amazon = switch(check_amazon)
 	run = frappe.get_doc({
 		"doctype": "Sourcing Run",
 		"status": "Running",
@@ -94,6 +103,7 @@ def start(products=None, started_by=None):
 		"summary": "{}",
 		"products_asked": products or 0,
 		"started_by": started_by,
+		"check_amazon": 1 if check_amazon else 0,
 	}).insert(ignore_permissions=True)
 	frappe.db.commit()
 
@@ -150,6 +160,7 @@ def latest():
 		"finished": run.finished,
 		"products_asked": run.products_asked,
 		"started_by": get_fullname(run.started_by) if run.started_by else None,
+		"check_amazon": run.check_amazon,
 		"pulled": summary.get("pull", {}).get("added", 0),
 		"shown": summary.get("rank", {}).get("shown", 0),
 		"stopped_at": [step for step in STEP_NAMES if step in stopped or any(line.startswith(f"{step}: ") for line in errors)],

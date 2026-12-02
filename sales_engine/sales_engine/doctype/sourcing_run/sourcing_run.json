@@ -9,6 +9,7 @@
   "status",
   "products_asked",
   "started_by",
+  "check_amazon",
   "current_step",
   "current_product",
   "progress",
@@ -48,6 +49,13 @@
    "options": "User",
    "label": "Started by",
    "description": "Empty for the nightly run"
+  },
+  {
+   "fieldname": "check_amazon",
+   "fieldtype": "Check",
+   "label": "Checked Amazon",
+   "read_only": 1,
+   "description": "Whether this run searched Amazon for similar products"
   },
   {
    "fieldname": "current_step",

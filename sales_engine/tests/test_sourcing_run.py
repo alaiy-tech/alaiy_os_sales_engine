@@ -101,7 +101,7 @@ class TestSourcingRun(IntegrationTestCase):
 		set_single("Sourcing Gates", {"max_bsr": None})
 		waiting = priced("4201", 300)
 		with patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.gates.run"), patch("sales_engine.sourcing.match.run"), patch("sales_engine.sourcing.price.run"):
-			done = frappe.get_doc("Sourcing Run", nightly_run.start())
+			done = frappe.get_doc("Sourcing Run", nightly_run.start(check_amazon=1))
 		self.assertEqual(frappe.parse_json(done.summary)["demand"]["stopped"], "not set: max_bsr")
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", waiting.name, "status"), "Shown")
 
