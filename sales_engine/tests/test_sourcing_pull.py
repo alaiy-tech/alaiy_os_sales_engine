@@ -110,3 +110,23 @@ class TestSourcingPull(IntegrationTestCase):
 		lists = [body for path, body in api.calls if path == "/v1/products/list"]
 		self.assertEqual((lists[0].get("store_id"), lists[0].get("category_id")), ("naya-pets", None))
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"}, "category"), "naya-pets")
+
+	def test_no_chosen_category_searches_every_nayaglobal_category(self):
+		frappe.db.delete("Retailer Category", {"parent": CUSTOMER})
+		api = FakeBuyerApi([CAT_BALL], categories=("kids-and-toys", "pet-supplies", "kitchen"))
+		run = new_run()
+		with patched_api(api):
+			pull.run(run)
+		lists = [body["category_id"] for path, body in api.calls if path == "/v1/products/list"]
+		self.assertEqual(lists, ["kids-and-toys", "pet-supplies", "kitchen"])
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "9001"}, "category"), "kids-and-toys")
+		self.assertEqual(frappe.parse_json(run.summary)["pull"]["searched all NayaGlobal categories"], 3)
+
+	def test_chosen_categories_are_searched_alone(self):
+		api = FakeBuyerApi([CAT_BALL], categories=("kids-and-toys", "pet-supplies"))
+		run = new_run()
+		with patched_api(api):
+			pull.run(run)
+		lists = [body["category_id"] for path, body in api.calls if path == "/v1/products/list"]
+		self.assertEqual(lists, ["pet-supplies"])
+		self.assertNotIn("searched all NayaGlobal categories", frappe.parse_json(run.summary)["pull"])

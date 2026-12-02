@@ -20,7 +20,11 @@ def run(run):
 	filters = gate_filters(gates)
 
 	sources = []
-	for category in get_categories(customer):
+	chosen = get_categories(customer)
+	if not chosen:
+		chosen = [row["id"] for row in listing["categories"]]
+		count(run, "pull", "searched all NayaGlobal categories", len(chosen))
+	for category in chosen:
 		by = "store_id" if category in stores else "category_id"
 		if category not in categories | stores:
 			count(run, "pull", "unknown category")

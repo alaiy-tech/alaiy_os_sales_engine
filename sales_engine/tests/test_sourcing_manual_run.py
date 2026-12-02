@@ -76,6 +76,12 @@ class TestSourcingManualRun(IntegrationTestCase):
 		self.assertEqual(pulled_ids(), ["511", "521", "512"])
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", {"offer_id": "521"}, "category"), KITCHEN)
 
+	def test_a_manual_run_with_no_chosen_category_shares_the_total_across_every_nayaglobal_category(self):
+		frappe.db.delete("Retailer Category", {"parent": CUSTOMER})
+		with patched_api(Shelves({CATEGORY: PETS, KITCHEN: POTS})):
+			pull.run(run_with(3))
+		self.assertEqual(pulled_ids(), ["511", "521", "512"])
+
 	def test_a_manual_run_skips_products_that_are_already_candidates(self):
 		frappe.get_doc({"doctype": "Sourcing Candidate", "customer": CUSTOMER, "offer_id": "511", "status": "Shown"}).insert(ignore_permissions=True)
 		run = run_with(3)
