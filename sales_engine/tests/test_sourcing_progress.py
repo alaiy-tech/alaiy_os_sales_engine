@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest.mock import patch
 
 import frappe
@@ -86,6 +87,54 @@ class TestSourcingProgress(IntegrationTestCase):
 		self.assertEqual(committed[-1], (3, 3))
 		self.assertEqual(stored(run).summary["gates"]["shortlisted"], 3)
 
+	def test_a_candidate_whose_work_fails_is_rolled_back_and_still_counted_done(self):
+		names = [candidate_at(f"815{n}", "Pulled").name for n in range(1, 3)]
+		run = new_run()
+
+		def work(candidate):
+			candidate.category = "half-done"
+			candidate.save(ignore_permissions=True)
+			if candidate.offer_id == "8151":
+				raise RuntimeError("broke halfway")
+			candidate.status = "Shortlisted"
+
+		committed = []
+
+		def commit():
+			row = stored(run)
+			if "gates" in row.progress:
+				finished = frappe.db.count("Sourcing Candidate", {"name": ["in", names], "status": ["in", ["Shortlisted", "Stopped"]]})
+				committed.append((row.progress["gates"]["done"], finished))
+
+		self.no_commit.stop()
+		try:
+			with patch("frappe.db.commit", side_effect=commit):
+				each(run, "gates", work)
+		finally:
+			self.no_commit.start()
+		self.assertTrue(all(done == finished for done, finished in committed))
+		self.assertEqual(committed[-1], (2, 2))
+		broken = frappe.db.get_value("Sourcing Candidate", names[0], ["status", "retry", "category"], as_dict=True)
+		self.assertEqual((broken.status, broken.retry, broken.category), ("Stopped", 1, None))
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", names[1], "status"), "Shortlisted")
+		self.assertEqual({key: stored(run).summary["gates"][key] for key in ("stopped", "shortlisted")}, {"stopped": 1, "shortlisted": 1})
+
+	def test_a_dead_run_closes_its_open_step_and_its_timer_stops(self):
+		stale = frappe.get_doc({
+			"doctype": "Sourcing Run",
+			"status": "Running",
+			"started": datetime(2026, 11, 20, 1),
+			"summary": "{}",
+			"current_step": "match",
+			"progress": frappe.as_json({"match": {"total": 4, "done": 1, "started": "2026-11-20 01:00:00", "finished": None, "seconds": None}}),
+		}).insert(ignore_permissions=True)
+		with patch("frappe.sendmail"), patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 20, 6)):
+			sourcing_run.fail_dead_runs()
+		progress = stored(stale).progress["match"]
+		self.assertEqual((progress["finished"], progress["seconds"]), ("2026-11-20 06:00:00", 18000))
+		with patch("sales_engine.sourcing.run.now_datetime", return_value=datetime(2026, 11, 21, 6)):
+			self.assertEqual(sourcing_run.latest()["progress"]["match"]["seconds"], 18000)
+
 	def test_the_run_names_its_step_while_it_runs_and_clears_it_after(self):
 		seen = {}
 
@@ -143,6 +192,30 @@ class TestSourcingProgress(IntegrationTestCase):
 		self.assertEqual({key: row.summary["match"][key] for key in ("lens_searches", "claude_calls", "buy_box_reads")}, {"lens_searches": 4, "claude_calls": 2, "buy_box_reads": 1})
 		self.assertEqual((row.progress["match"]["total"], row.progress["match"]["done"]), (1, 1))
 
+	def test_a_candidate_the_pre_scan_cannot_read_is_left_to_each(self):
+		unreadable = frappe.get_doc({
+			"doctype": "Sourcing Candidate",
+			"customer": CUSTOMER,
+			"offer_id": "8160",
+			"status": "Shortlisted",
+			"product_data": frappe.as_json(product("8160", [variant("8160-1", "Red")])),
+			"variants": [{"variant_id": "no-such-variant", "passed": 1}],
+		}).insert(ignore_permissions=True)
+		ball = gated(BALL)
+		run = new_run()
+		with (
+			patch("sales_engine.sourcing.lens.search", side_effect=lambda url: list({P61: RESULTS}.get(url, []))),
+			patch("sales_engine.sourcing.amazon.family", return_value=FAMILY),
+			patch("sales_engine.sourcing.amazon.buy_box", return_value=BUY_BOX),
+			patch("sales_engine.sourcing.amazon.offer_counts", return_value={}),
+			patch("sales_engine.sourcing.amazon.read_items", return_value=[]),
+			patch("sales_engine.sourcing.claude.ask", side_effect=[CHOSEN, pairs(("61", "B0RED"))]),
+		):
+			match.run(run)
+		self.assertEqual(stored(run).progress["match"]["planned_searches"], 4)
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", unreadable.name, ["status", "stopped_step", "retry"]), ("Stopped", "match", 1))
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", ball.name, "status"), "Matched")
+
 	def test_demand_counts_its_keepa_calls(self):
 		set_single("Keepa Connector Settings", {"keepa_default_domain": 10})
 		candidate_at("8301", "Matched", asin="B0A")
@@ -162,6 +235,7 @@ class TestSourcingProgress(IntegrationTestCase):
 			rank.run(run)
 		row = stored(run)
 		self.assertEqual(row.summary["rank"]["claude_calls"], 2)
+		self.assertNotIn("agent calls", row.summary["rank"])
 		self.assertEqual((row.progress["rank"]["total"], row.progress["rank"]["done"]), (2, 2))
 
 	def test_latest_reports_the_progress_and_paid_calls(self):
