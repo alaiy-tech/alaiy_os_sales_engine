@@ -2,7 +2,7 @@ import frappe
 from alaiy_os_connector_keepa.keepa.product import get_products
 
 from sales_engine.sourcing import match
-from sales_engine.sourcing.common import NotSet, add_missing, check, each, gap, required, retailer, stop
+from sales_engine.sourcing.common import NotSet, add_missing, check, count, each, gap, required, retailer, stop
 
 NEW_PRICE, BSR, NEW_OFFERS, RATING, REVIEWS = 1, 3, 11, 16, 17
 AMAZON_IN = 10
@@ -56,7 +56,10 @@ def run(run):
 				photo = match.first_photo(candidate, row)
 				asins += [m.asin for m in candidate.matches if m.asin and m.group_photo == photo]
 	asins = list(dict.fromkeys(asins))
-	products = get_products(asins) if asins else {}
+	products = {}
+	if asins:
+		products = get_products(asins)
+		count(run, "demand", "keepa_calls")
 	run.keepa_asins = (run.keepa_asins or 0) + len(asins)
 	each(run, "demand", lambda candidate: judge(candidate, products, gates))
 

@@ -9,6 +9,9 @@
   "status",
   "products_asked",
   "started_by",
+  "current_step",
+  "current_product",
+  "progress",
   "keepa_asins",
   "summary",
   "errors"
@@ -47,6 +50,27 @@
    "description": "Empty for the nightly run"
   },
   {
+   "fieldname": "current_step",
+   "fieldtype": "Data",
+   "label": "Current step",
+   "read_only": 1,
+   "description": "Empty once the run ends"
+  },
+  {
+   "fieldname": "current_product",
+   "fieldtype": "Data",
+   "label": "Current product",
+   "read_only": 1,
+   "description": "NayaGlobal product id and title; empty once the run ends"
+  },
+  {
+   "fieldname": "progress",
+   "fieldtype": "JSON",
+   "label": "Progress",
+   "read_only": 1,
+   "description": "Per step: total, done, started, finished, seconds"
+  },
+  {
    "fieldname": "keepa_asins",
    "fieldtype": "Int",
    "label": "Keepa ASINs read"
@@ -64,7 +88,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-01 22:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Run",

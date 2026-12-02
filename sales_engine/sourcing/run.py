@@ -1,8 +1,8 @@
 import frappe
-from frappe.utils import add_to_date, get_fullname, now_datetime, today
+from frappe.utils import add_to_date, get_datetime, get_fullname, now_datetime, today
 
 from sales_engine.sourcing import demand, gates, match, price, pull, rank
-from sales_engine.sourcing.common import INPUT_STATUS, NotSet, note_error, required, retailer
+from sales_engine.sourcing.common import INPUT_STATUS, NotSet, advance, note_error, product_title, required, retailer, save_live, track, working_on
 
 STEPS = [("pull", pull), ("gates", gates), ("match", match), ("demand", demand), ("price", price), ("rank", rank)]
 STEP_NAMES = ["retry", *(step for step, _module in STEPS)]
@@ -36,6 +36,8 @@ def fail_dead_runs():
 		note_error(stale, "The run never finished: its job was stopped or the site went down.")
 		stale.status = "Failed"
 		stale.finished = now
+		stale.current_step = None
+		stale.current_product = None
 		stale.save(ignore_permissions=True)
 		frappe.db.commit()
 		alert(stale, 0)
@@ -93,6 +95,12 @@ def start(products=None, started_by=None):
 	frappe.db.commit()
 
 	for step, module in [("retry", None), *STEPS]:
+		started = now_datetime()
+		run.current_step = step
+		run.current_product = None
+		track(run, step, started=str(started.replace(microsecond=0)), finished=None, seconds=None)
+		save_live(run)
+		frappe.db.commit()
 		try:
 			retry_stopped(run) if module is None else module.run(run)
 		except NotSet as error:
@@ -101,12 +109,16 @@ def start(products=None, started_by=None):
 			run.summary = frappe.as_json(summary)
 		except Exception:
 			note_error(run, f"{step}: {frappe.get_traceback()}")
+		finished = now_datetime()
+		track(run, step, finished=str(finished.replace(microsecond=0)), seconds=round((finished - started).total_seconds()))
 		run.save(ignore_permissions=True)
 		frappe.db.commit()
 
 	shown = frappe.db.count("Sourcing Candidate", {"last_run": run.name, "status": "Shown"})
 	run.status = "Failed" if run.errors else "Done"
 	run.finished = now_datetime()
+	run.current_step = None
+	run.current_product = None
 	run.save(ignore_permissions=True)
 	frappe.db.commit()
 	if run.errors or not shown:
@@ -124,6 +136,10 @@ def latest():
 	summary = frappe.parse_json(run.summary or "{}")
 	stopped = {step: values["stopped"] for step, values in summary.items() if isinstance(values.get("stopped"), str)}
 	errors = (run.errors or "").splitlines()
+	progress = frappe.parse_json(run.progress or "{}")
+	for values in progress.values():
+		if values.get("started") and not values.get("finished"):
+			values["seconds"] = round((now_datetime() - get_datetime(values["started"])).total_seconds())
 	return {
 		"name": run.name,
 		"status": run.status,
@@ -136,13 +152,19 @@ def latest():
 		"stopped_at": [step for step in STEP_NAMES if step in stopped or any(line.startswith(f"{step}: ") for line in errors)],
 		"stopped": stopped,
 		"errors": run.errors or "",
+		"current_step": run.current_step,
+		"current_product": run.current_product,
+		"progress": progress,
+		"counts": {step: {key: value for key, value in values.items() if not isinstance(value, str)} for step, values in summary.items()},
 	}
 
 
 def retry_stopped(run):
 	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": "Stopped", "retry": 1}, pluck="name")
+	track(run, "retry", total=len(names), done=0)
 	for name in names:
 		candidate = frappe.get_doc("Sourcing Candidate", name)
+		working_on(run, candidate.offer_id, product_title(candidate))
 		step = candidate.stopped_step
 		if step == "gates":
 			frappe.db.savepoint("sourcing_candidate")
@@ -151,6 +173,8 @@ def retry_stopped(run):
 			except Exception:
 				frappe.db.rollback(save_point="sourcing_candidate")
 				note_error(run, f"retry: product {candidate.offer_id}: {frappe.get_traceback()}")
+				advance(run, "retry")
+				frappe.db.commit()
 				continue
 		dropped = {row.variant_id for row in candidate.checks if row.step == step and row.result != "pass" and row.variant_id}
 		for row in candidate.variants:
@@ -162,6 +186,7 @@ def retry_stopped(run):
 		candidate.stopped_step = None
 		candidate.retry = 0
 		candidate.save(ignore_permissions=True)
+		advance(run, "retry")
 		frappe.db.commit()
 
 

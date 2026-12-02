@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from sales_engine import merchant
 from sales_engine.listing import draft
-from sales_engine.sourcing.common import NO_DATA, NotSet, count, missing, note_error, required, retailer, stop
+from sales_engine.sourcing.common import NO_DATA, NotSet, count, missing, note_error, required, retailer, save_live, stop, track
 from sales_engine.sourcing.product import variant_values
 from sales_engine.vendor.merchant_agent.fencing import MERCHANT_FENCE
 from sales_engine.vendor.merchant_agent.types import MerchantSessionState
@@ -63,12 +63,16 @@ def run(run):
 		candidate.new_listing = 1 if any(row.passed and row.new_listing for row in candidate.variants) else 0
 
 	ranked = {}
+	track(run, "rank", total=len(candidates), done=0)
 	try:
 		for start in range(0, len(candidates), settings.rank_batch_size):
 			batch = candidates[start : start + settings.rank_batch_size]
 			for entry in ask(settings, batch, run):
 				ranked[entry["candidate"]] = entry
 			count(run, "rank", "agent calls")
+			track(run, "rank", done=frappe.parse_json(run.progress)["rank"]["done"] + len(batch))
+			save_live(run)
+			frappe.db.commit()
 	except Exception as error:
 		why = str(error) if isinstance(error, (RejectedReply, NotSet)) else frappe.get_traceback()
 		note_error(run, f"rank: nothing shown tonight: {why}")
@@ -123,6 +127,8 @@ def attempt(prompt, names, web_search, run):
 	record.candidates = "\n".join(names)
 	record.prompt = prompt
 	started = time.monotonic()
+	if run:
+		count(run, "rank", "claude_calls")
 	try:
 		record.reply = ask_agent(prompt, web_search, record)
 		entries = check_reply(record.reply, names)

@@ -46,6 +46,31 @@ def count(run, step, key, n=1):
 	run.summary = frappe.as_json(summary)
 
 
+def track(run, step, **values):
+	progress = frappe.parse_json(run.progress or "{}")
+	progress.setdefault(step, {}).update(values)
+	run.progress = frappe.as_json(progress)
+
+
+def save_live(run):
+	run.db_set({field: run.get(field) for field in ("current_step", "current_product", "progress", "summary")})
+
+
+def advance(run, step):
+	track(run, step, done=frappe.parse_json(run.progress)[step]["done"] + 1)
+	save_live(run)
+
+
+def working_on(run, offer_id, title):
+	run.current_product = f"{offer_id} {title[:60]}" if title else offer_id
+	save_live(run)
+	frappe.db.commit()
+
+
+def product_title(candidate):
+	return frappe.parse_json(candidate.product_data or "{}").get("title")
+
+
 def note_error(run, text):
 	run.errors = (run.errors or "") + text + "\n"
 
@@ -95,10 +120,12 @@ def each(run, step, work):
 		order_by="creation asc",
 		pluck="name",
 	)
+	track(run, step, total=len(names), done=0)
 	for name in names:
+		candidate = frappe.get_doc("Sourcing Candidate", name)
+		working_on(run, candidate.offer_id, product_title(candidate))
 		frappe.db.savepoint("sourcing_candidate")
 		frappe.flags.sourcing_cache = []
-		candidate = frappe.get_doc("Sourcing Candidate", name)
 		try:
 			if candidate.product_data:
 				work(candidate)
@@ -119,4 +146,5 @@ def each(run, step, work):
 			candidate.last_run = run.name
 			candidate.save(ignore_permissions=True)
 		count(run, step, candidate.status.lower())
+		advance(run, step)
 		frappe.db.commit()

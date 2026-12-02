@@ -3,7 +3,7 @@ from alaiy_os_commerce import catalogue_api
 from alaiy_os_commerce.categories import get_categories
 from frappe.utils import add_days, now_datetime
 
-from sales_engine.sourcing.common import NotSet, count, note_error, required, retailer
+from sales_engine.sourcing.common import NotSet, advance, count, note_error, required, retailer, track, working_on
 
 
 def run(run):
@@ -32,6 +32,7 @@ def run(run):
 			continue
 		sources.append((category, offers(by, category, filters)))
 
+	track(run, "pull", total=run.products_asked or settings.products_per_category * len(sources), done=0)
 	if run.products_asked:
 		pull_in_turn(run, customer, sources, gates.reshow_days)
 		return
@@ -74,6 +75,7 @@ def take(run, customer, category, summary, reshow_days):
 	if not wanted(customer, summary["id"], reshow_days):
 		count(run, "pull", "already a candidate")
 		return False
+	working_on(run, summary["id"], summary.get("title"))
 	frappe.db.savepoint("sourcing_candidate")
 	try:
 		add(customer, category, catalogue_api.detail(summary["id"]), run)
@@ -85,6 +87,7 @@ def take(run, customer, category, summary, reshow_days):
 		count(run, "pull", "error")
 		return False
 	count(run, "pull", "added")
+	advance(run, "pull")
 	frappe.db.commit()
 	return True
 

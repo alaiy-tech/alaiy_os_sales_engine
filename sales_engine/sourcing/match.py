@@ -3,7 +3,7 @@ import json
 import frappe
 
 from sales_engine.sourcing import amazon, claude, lens
-from sales_engine.sourcing.common import NotSet, add_missing, cached, check, count, each, note_error, required, retailer, stop
+from sales_engine.sourcing.common import INPUT_STATUS, NotSet, add_missing, cached, check, count, each, note_error, required, retailer, save_live, stop, track
 from sales_engine.sourcing.product import variant_values
 
 KINDS = ("same", "bundle", "other")
@@ -90,6 +90,15 @@ def images(values):
 	return values.images or []
 
 
+def variant_photos(candidate):
+	return {row.variant_id: images(variant_values(candidate, row.variant_id)) for row in candidate.variants if row.passed}
+
+
+def planned_searches():
+	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": INPUT_STATUS["match"], "product_data": ["is", "set"]}, pluck="name")
+	return sum(len({url for urls in variant_photos(frappe.get_doc("Sourcing Candidate", name)).values() for url in urls}) for name in names)
+
+
 def first_photo(candidate, row):
 	return (images(variant_values(candidate, row.variant_id)) or [None])[0]
 
@@ -99,6 +108,9 @@ def run(run):
 	required(settings, "lens_country", "match_max_images", "store_connection")
 	if not settings.get_password("serpapi_api_key", raise_exception=False):
 		raise NotSet("not set: serpapi_api_key")
+	track(run, "match", planned_searches=planned_searches())
+	save_live(run)
+	frappe.db.commit()
 	try:
 		each(run, "match", lambda candidate: match_candidate(candidate, settings, run))
 	except lens.SearchesUsedUp:
@@ -138,7 +150,7 @@ def match_candidate(candidate, settings, run):
 	for row in candidate.variants:
 		row.update({"new_listing": 0, "evidence_asin": None, "match_reason": None})
 	passing = [row for row in candidate.variants if row.passed]
-	photos = {row.variant_id: images(variant_values(candidate, row.variant_id)) for row in passing}
+	photos = variant_photos(candidate)
 	fail(candidate, [row for row in passing if not photos[row.variant_id]], "Photo", "no photo to search with")
 
 	found = {}
@@ -228,6 +240,7 @@ def match_group(candidate, rows, photo, candidates, product, settings, run, pair
 		return
 	children = {child["asin"]: child for child in family["children"]}
 	prices = amazon.buy_box(list(children))
+	count(run, "match", "buy_box_reads")
 	if all(price is None for price in prices.values()):
 		offers = amazon.offer_counts(list(children))
 		if any(total is None for total in offers.values()):
