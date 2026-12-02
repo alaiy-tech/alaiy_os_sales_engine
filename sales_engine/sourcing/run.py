@@ -36,6 +36,9 @@ def fail_dead_runs():
 		note_error(stale, "The run never finished: its job was stopped or the site went down.")
 		stale.status = "Failed"
 		stale.finished = now
+		for step, values in frappe.parse_json(stale.progress or "{}").items():
+			if values.get("started") and not values.get("finished"):
+				track(stale, step, finished=str(now.replace(microsecond=0)), seconds=round((now - get_datetime(values["started"])).total_seconds()))
 		stale.current_step = None
 		stale.current_product = None
 		stale.save(ignore_permissions=True)
@@ -138,7 +141,7 @@ def latest():
 	errors = (run.errors or "").splitlines()
 	progress = frappe.parse_json(run.progress or "{}")
 	for values in progress.values():
-		if values.get("started") and not values.get("finished"):
+		if run.status == "Running" and values.get("started") and not values.get("finished"):
 			values["seconds"] = round((now_datetime() - get_datetime(values["started"])).total_seconds())
 	return {
 		"name": run.name,
