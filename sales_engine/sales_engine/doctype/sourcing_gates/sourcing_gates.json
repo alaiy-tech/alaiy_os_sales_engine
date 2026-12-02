@@ -157,7 +157,7 @@
    "fieldname": "demand_stats_days",
    "fieldtype": "Int",
    "label": "Keepa stats window (days)",
-   "description": "Keyword demand: the days of sales rank and sales history Keepa averages over."
+   "description": "Days of history Keepa computes its stats over for the search (sent with the search)."
   },
   {
    "fieldname": "demand_term_min_words",

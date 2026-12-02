@@ -87,13 +87,13 @@ class TestSourcingRun(IntegrationTestCase):
 			patch("sales_engine.sourcing.claude.ask", side_effect=[CHOSEN, pairs(("41", "B0RED")), judge("B0GRN"), pairs(("42", "B0GRN"))]),
 		)
 		with patched_api(FakeBuyerApi([item])), match_patches[0], match_patches[1], match_patches[2], match_patches[3], match_patches[4]:
-			with patch("sales_engine.sourcing.demand.get_products", side_effect=RuntimeError("Keepa down")):
-				first = frappe.get_doc("Sourcing Run", nightly_run.start())
+			with patch("sales_engine.sourcing.demand.get_products", side_effect=RuntimeError("Keepa down")), patch("sales_engine.sourcing.demand.KeepaClient"):
+				first = frappe.get_doc("Sourcing Run", nightly_run.start(exact_match=1))
 			self.assertEqual(first.status, "Failed")
 			self.assertIn("Keepa down", first.errors)
 			first.db_set("started", frappe.utils.add_days(first.started, -1))
-			with patch("sales_engine.sourcing.demand.get_products", return_value={"B0RED": keepa_product(), "B0GRN": keepa_product()}) as keepa:
-				nightly_run.start()
+			with patch("sales_engine.sourcing.demand.get_products", return_value={"B0RED": keepa_product(), "B0GRN": keepa_product()}) as keepa, patch("sales_engine.sourcing.demand.KeepaClient"):
+				nightly_run.start(exact_match=1)
 		keepa.assert_called_once_with(["B0RED", "B0GRN"])
 		self.assertEqual(frappe.db.count("Sourcing Candidate", {"customer": CUSTOMER, "offer_id": "4101"}), 1)
 
@@ -101,7 +101,7 @@ class TestSourcingRun(IntegrationTestCase):
 		set_single("Sourcing Gates", {"max_bsr": None})
 		waiting = priced("4201", 300)
 		with patch("sales_engine.sourcing.pull.run"), patch("sales_engine.sourcing.gates.run"), patch("sales_engine.sourcing.match.run"), patch("sales_engine.sourcing.price.run"):
-			done = frappe.get_doc("Sourcing Run", nightly_run.start(exact_match=1))
+			done = frappe.get_doc("Sourcing Run", nightly_run.start())
 		self.assertEqual(frappe.parse_json(done.summary)["demand"]["stopped"], "not set: max_bsr")
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", waiting.name, "status"), "Shown")
 

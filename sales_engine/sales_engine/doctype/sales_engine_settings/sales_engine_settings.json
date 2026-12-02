@@ -844,7 +844,8 @@
   {
    "fieldname": "demand_model",
    "fieldtype": "Data",
-   "label": "Claude model for demand search"
+   "label": "Claude model for demand search",
+   "default": "claude-sonnet-5-5"
   },
   {
    "fieldname": "demand_max_tokens",

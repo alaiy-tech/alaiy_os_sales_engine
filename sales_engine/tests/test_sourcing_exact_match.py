@@ -40,10 +40,13 @@ class TestSourcingExactMatch(IntegrationTestCase):
 		pin_exchange_rate("USD", "INR", 80)
 		pin_exchange_rate("INR", "CNY", 0.1)
 		set_single("Keepa Connector Settings", {"keepa_default_domain": 10})
+		self.keepa_key = patch("sales_engine.sourcing.demand.keepa_key", return_value="k")
+		self.keepa_key.start()
 		self.candidate = gated(BALL)
 		frappe.db.delete("Sourcing Run")
 
 	def tearDown(self):
+		self.keepa_key.stop()
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		for doctype in ("Sales Engine Settings", "Supplier Catalogue API Settings", "Sourcing Gates", "Keepa Connector Settings"):
@@ -62,6 +65,10 @@ class TestSourcingExactMatch(IntegrationTestCase):
 			call.assert_not_called()
 		return run
 
+	def rewind(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, {"status": "Matched", "stop_reason": None, "retry": 0})
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name}, "passed", 1)
+
 	def keyword(self, run, replies=None, hits=HITS, term="cat ball toy"):
 		replies = replies or [{"term": term}, KINDS]
 		client = MagicMock()
@@ -70,6 +77,25 @@ class TestSourcingExactMatch(IntegrationTestCase):
 			demand.run(run)
 		self.client, self.ask = client.return_value, ask
 		self.candidate.reload()
+
+	def test_skipping_clears_old_exact_match_fields(self):
+		first = self.candidate.variants[0]
+		first.update({"asin": "B0OLD", "similar_asin": "B0OLD", "lane": "proven", "buy_box": 500})
+		self.candidate.last_run = None
+		self.candidate.save(ignore_permissions=True)
+		self.match_off()
+		self.candidate.reload()
+		row = self.candidate.variants[0]
+		self.assertEqual((row.asin, row.similar_asin, row.lane, row.buy_box), (None, None, None, 0))
+
+	def test_skipping_with_no_passing_variant_stops_the_candidate(self):
+		for row in self.candidate.variants:
+			row.passed = 0
+		self.candidate.last_run = None
+		self.candidate.save(ignore_permissions=True)
+		self.match_off()
+		self.candidate.reload()
+		self.assertEqual((self.candidate.status, self.candidate.stop_reason), ("Stopped", "no variant passed to the match step"))
 
 	def test_match_off_skips_to_matched_as_a_new_listing(self):
 		run = self.match_off()
@@ -93,7 +119,9 @@ class TestSourcingExactMatch(IntegrationTestCase):
 		self.assertEqual([(r["asin"], r["bsr"], r["same_kind"], r["why"]) for r in evidence["results"]][:2], [("B0LOW", 1200, False, "a kit"), ("B0SAME", 9800, True, "same ball")])
 		counts = frappe.parse_json(run.summary)["demand"]
 		self.assertEqual((counts["keepa_calls"], counts["claude_calls"]), (1, 2))
-		self.assertEqual(self.client.search_products.call_args.kwargs, {"domain": 10, "asins_only": False, "stats": 90})
+		self.assertEqual(self.client.search_products.call_args.args, ("cat ball toy",))
+		self.assertEqual(self.client.search_products.call_args.kwargs, {"domain": 10, "asins_only": False, "stats": 90, "rating": True})
+		self.assertEqual(run.keepa_asins, 3)
 
 	def test_an_off_run_candidate_goes_through_price_and_rank(self):
 		run = self.match_off()
@@ -133,6 +161,36 @@ class TestSourcingExactMatch(IntegrationTestCase):
 		sent = frappe.parse_json(self.ask.call_args_list[1].args[1].removeprefix("<data>").removesuffix("</data>"))
 		self.assertEqual([r["asin"] for r in sent["results"]], ["B0LOW", "B0SAME"])
 		self.assertEqual(self.ask.call_args_list[0].kwargs, {"model_field": "demand_model", "tokens_field": "demand_max_tokens"})
+
+	def test_a_same_kind_reply_that_omits_or_repeats_an_asin_is_rejected(self):
+		for results in (KINDS["results"][:2], KINDS["results"] + KINDS["results"][:1]):
+			self.rewind()
+			run = new_run(exact_match=0)
+			self.keyword(run, replies=[{"term": "cat ball toy"}, {"results": results}])
+			self.assertEqual((self.candidate.status, self.candidate.retry), ("Stopped", 1))
+			self.assertIn("reply rejected", self.candidate.stop_reason)
+			self.assertIsNone(self.candidate.demand_search)
+
+	def test_a_search_with_no_products_stops_with_not_enough_data(self):
+		run = self.match_off()
+		self.keyword(run, replies=[{"term": "cat ball toy"}], hits=[])
+		self.assertEqual((self.candidate.status, self.candidate.retry), ("Stopped", 1))
+		self.assertEqual(self.candidate.stop_reason, "not enough data: 0 same-kind results with a BSR for 'cat ball toy', need 1")
+		self.assertEqual(frappe.parse_json(self.candidate.demand_search), {"term": "cat ball toy", "results": []})
+
+	def test_a_retry_searches_again(self):
+		run = self.match_off()
+		self.keyword(run, replies=[{"term": "cat ball toy"}], hits=[])
+		self.rewind()
+		self.keyword(new_run(exact_match=0), replies=[KINDS], hits=HITS)
+		self.assertEqual(self.candidate.status, "Demand checked")
+
+	def test_a_missing_keepa_key_stops_the_step_once(self):
+		run = self.match_off()
+		with patch("sales_engine.sourcing.demand.keepa_key", return_value=None), patch("sales_engine.sourcing.demand.KeepaClient") as keepa, self.assertRaises(demand.NotSet) as raised:
+			demand.run(run)
+		self.assertEqual(str(raised.exception), "not set: Keepa API key")
+		keepa.assert_not_called()
 
 	def test_keyword_demand_needs_its_settings(self):
 		run = self.match_off()

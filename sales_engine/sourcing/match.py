@@ -3,7 +3,7 @@ import json
 import frappe
 
 from sales_engine.sourcing import amazon, claude, lens
-from sales_engine.sourcing.common import INPUT_STATUS, NotSet, add_missing, cached, check, count, each, note_error, required, retailer, save_live, stop, track
+from sales_engine.sourcing.common import INPUT_STATUS, NotSet, add_missing, cached, check, count, each, missing, note_error, required, retailer, save_live, stop, track
 from sales_engine.sourcing.product import variant_values
 
 KINDS = ("same", "bundle", "other")
@@ -115,10 +115,14 @@ SKIPPED = "exact match off"
 
 def skip_candidate(candidate):
 	candidate.matches = []
-	for row in candidate.variants:
-		if row.passed:
-			row.update({"new_listing": 1, "evidence_asin": None, "match_reason": SKIPPED})
-			check(candidate, "match", "Match", "pass", f"skipped: {SKIPPED}; new listing under the retailer's brand", row.variant_id)
+	passing = [row for row in candidate.variants if row.passed]
+	for row in passing:
+		row.update({"new_listing": 1, "evidence_asin": None, "match_reason": SKIPPED, "asin": None, "similar_asin": None, "lane": None, "buy_box": 0})
+		row.missing = frappe.as_json(sorted(missing(row) - {"buy_box"}))
+		check(candidate, "match", "Match", "pass", f"skipped: {SKIPPED}; new listing under the retailer's brand", row.variant_id)
+	if not passing:
+		stop(candidate, "match", "no variant passed to the match step", retry=False)
+		return
 	candidate.new_listing = 1
 	candidate.status = "Matched"
 

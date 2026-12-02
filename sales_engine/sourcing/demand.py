@@ -64,9 +64,11 @@ def run(run):
 		raise NotSet(f"not set: Keepa Connector Settings default marketplace must be Amazon.in ({AMAZON_IN})")
 	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": "Matched"}, pluck="name")
 	asins = []
+	keyword = False
 	for name in names:
 		candidate = frappe.get_doc("Sourcing Candidate", name)
 		if not exact(candidate):
+			keyword = True
 			continue
 		paired = paired_asins(candidate)
 		asins += paired
@@ -74,6 +76,8 @@ def run(run):
 			if row.passed and gap(candidate, row) and not paired:
 				photo = match.first_photo(candidate, row)
 				asins += [m.asin for m in candidate.matches if m.asin and m.group_photo == photo]
+	if keyword and not keepa_key():
+		raise NotSet("not set: Keepa API key")
 	asins = list(dict.fromkeys(asins))
 	products = {}
 	if asins:
@@ -81,6 +85,11 @@ def run(run):
 		count(run, "demand", "keepa_calls")
 	run.keepa_asins = (run.keepa_asins or 0) + len(asins)
 	each(run, "demand", lambda candidate: judge(candidate, products, gates) if exact(candidate) else keyword_judge(candidate, gates, run))
+
+
+def keepa_key():
+	settings = frappe.get_single("Keepa Connector Settings")
+	return (settings.get_password("keepa_api_key") if settings.keepa_api_key else None) or frappe.conf.get("keepa_api_key")
 
 
 def exact(candidate):
@@ -156,6 +165,10 @@ def judge(candidate, products, gates):
 		stop(candidate, "demand", "; ".join(reason for _, reason in failures), retry=all(result == "not enough data" for result, _ in failures))
 
 
+def model():
+	return frappe.get_single("Sales Engine Settings").demand_model
+
+
 def asked(run, system, data):
 	count(run, "demand", "claude_calls")
 	return claude.ask(system, "<data>" + json.dumps(data) + "</data>", model_field="demand_model", tokens_field="demand_max_tokens")
@@ -173,16 +186,15 @@ def keyword_term(candidate, gates, run):
 			raise ValueError("demand reply rejected: no search term")
 		return term.strip()
 
-	return cached("demand term", json.dumps([system, data], sort_keys=True), write), data
+	return cached("demand term", json.dumps([model(), system, data], sort_keys=True), write), data
 
 
 def keyword_search(term, gates, run):
-	def search():
-		reply = KeepaClient().search_products(term, domain=AMAZON_IN, asins_only=False, stats=gates.demand_stats_days)
-		count(run, "demand", "keepa_calls")
-		return [{"asin": product["asin"], "title": product.get("title"), **read(product)} for product in (reply.get("products") or [])[: gates.demand_search_results]]
-
-	return cached("keepa search", json.dumps([term, gates.demand_stats_days, gates.demand_search_results]), search)
+	reply = KeepaClient().search_products(term, domain=AMAZON_IN, asins_only=False, stats=gates.demand_stats_days, rating=True)
+	count(run, "demand", "keepa_calls")
+	rows = [{"asin": product["asin"], "title": product.get("title"), **read(product)} for product in (reply.get("products") or [])[: gates.demand_search_results]]
+	run.keepa_asins = (run.keepa_asins or 0) + len(rows)
+	return rows
 
 
 def same_kind(product, results, run):
@@ -197,7 +209,7 @@ def same_kind(product, results, run):
 			raise ValueError("demand reply rejected: results do not list every ASIN once")
 		return rows
 
-	return {row["asin"]: row for row in cached("demand same kind", json.dumps(data, sort_keys=True), judge_kinds)}
+	return {row["asin"]: row for row in cached("demand same kind", json.dumps([model(), KIND_SYSTEM, data], sort_keys=True), judge_kinds)}
 
 
 def keyword_judge(candidate, gates, run):
@@ -212,6 +224,7 @@ def keyword_judge(candidate, gates, run):
 	except ValueError as error:
 		if "reply rejected" not in str(error):
 			raise
+		candidate.demand_search = None
 		for row in passing:
 			row.passed = 0
 			check(candidate, "demand", "Demand", "fail", str(error), row.variant_id)
