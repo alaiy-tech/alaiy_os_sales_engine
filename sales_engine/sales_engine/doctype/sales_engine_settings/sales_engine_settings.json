@@ -121,6 +121,8 @@
   "match_model",
   "match_max_tokens",
   "match_max_images",
+  "demand_model",
+  "demand_max_tokens",
   "serpapi_api_key",
   "lens_country",
   "card_fields",
@@ -838,6 +840,17 @@
    "fieldtype": "Int",
    "label": "Images per matching call (most)",
    "description": "The variant-pairing call sends variant and Amazon images only when there are no more than this many; otherwise it matches on text."
+  },
+  {
+   "fieldname": "demand_model",
+   "fieldtype": "Data",
+   "label": "Claude model for demand search"
+  },
+  {
+   "fieldname": "demand_max_tokens",
+   "fieldtype": "Int",
+   "label": "Demand reply token limit",
+   "default": "1000"
   },
   {
    "fieldname": "serpapi_api_key",

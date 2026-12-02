@@ -110,23 +110,21 @@ def first_photo(candidate, row):
 	return (images(variant_values(candidate, row.variant_id)) or [None])[0]
 
 
-SKIPPED = "Amazon check off"
-NOT_READ = ["buy_box", "bsr", "monthly_sold", "rating", "reviews", "offers"]
+SKIPPED = "exact match off"
 
 
 def skip_candidate(candidate):
 	candidate.matches = []
 	for row in candidate.variants:
 		if row.passed:
-			row.update({"new_listing": 1, "lane": "new", "evidence_asin": None, "match_reason": SKIPPED})
-			add_missing(row, NOT_READ)
+			row.update({"new_listing": 1, "evidence_asin": None, "match_reason": SKIPPED})
 			check(candidate, "match", "Match", "pass", f"skipped: {SKIPPED}; new listing under the retailer's brand", row.variant_id)
 	candidate.new_listing = 1
-	candidate.status = "Demand checked"
+	candidate.status = "Matched"
 
 
 def run(run):
-	if not run.check_amazon:
+	if not run.exact_match:
 		track(run, "match", skipped=SKIPPED)
 		each(run, "match", skip_candidate)
 		return

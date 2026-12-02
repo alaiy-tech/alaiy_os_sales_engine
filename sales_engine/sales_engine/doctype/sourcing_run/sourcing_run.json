@@ -9,7 +9,7 @@
   "status",
   "products_asked",
   "started_by",
-  "check_amazon",
+  "exact_match",
   "current_step",
   "current_product",
   "progress",
@@ -51,11 +51,11 @@
    "description": "Empty for the nightly run"
   },
   {
-   "fieldname": "check_amazon",
+   "fieldname": "exact_match",
    "fieldtype": "Check",
-   "label": "Checked Amazon",
+   "label": "Exact match",
    "read_only": 1,
-   "description": "Whether this run searched Amazon for similar products"
+   "description": "Whether this run found the exact Amazon listing with Google Lens"
   },
   {
    "fieldname": "current_step",

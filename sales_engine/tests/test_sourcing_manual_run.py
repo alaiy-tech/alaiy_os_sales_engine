@@ -121,7 +121,7 @@ class TestSourcingManualRun(IntegrationTestCase):
 		now = datetime(2026, 12, 1, 14, 3)
 		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=now):
 			self.assertEqual(sourcing_run.start_now("5"), {"products": 5, "queued_at": now})
-		enqueue.assert_called_once_with("sales_engine.sourcing.run.start", queue="long", timeout=14400, products=5, started_by="Administrator", check_amazon=0)
+		enqueue.assert_called_once_with("sales_engine.sourcing.run.start", queue="long", timeout=14400, products=5, started_by="Administrator", exact_match=0)
 
 	def test_a_number_outside_1_to_100_is_refused(self):
 		with patch("frappe.enqueue") as enqueue:

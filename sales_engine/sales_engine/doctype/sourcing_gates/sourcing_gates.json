@@ -22,6 +22,11 @@
   "min_monthly_sold",
   "require_monthly_sold",
   "max_bsr",
+  "demand_search_results",
+  "demand_min_same_kind",
+  "demand_stats_days",
+  "demand_term_min_words",
+  "demand_term_max_words",
   "column_demand",
   "proven_monthly_sold",
   "underserved_max_offers",
@@ -135,6 +140,36 @@
    "fieldname": "max_bsr",
    "fieldtype": "Int",
    "label": "Maximum BSR"
+  },
+  {
+   "fieldname": "demand_search_results",
+   "fieldtype": "Int",
+   "label": "Keepa search results considered",
+   "description": "Keyword demand: the first this many Keepa results for the search term are read."
+  },
+  {
+   "fieldname": "demand_min_same_kind",
+   "fieldtype": "Int",
+   "label": "Same-kind results needed",
+   "description": "Keyword demand: results of the same kind with a BSR needed, or the product stops with not enough data."
+  },
+  {
+   "fieldname": "demand_stats_days",
+   "fieldtype": "Int",
+   "label": "Keepa stats window (days)",
+   "description": "Keyword demand: the days of sales rank and sales history Keepa averages over."
+  },
+  {
+   "fieldname": "demand_term_min_words",
+   "fieldtype": "Int",
+   "label": "Search term: fewest words",
+   "description": "Keyword demand: the words Claude is told to use for the Amazon.in search term, at least."
+  },
+  {
+   "fieldname": "demand_term_max_words",
+   "fieldtype": "Int",
+   "label": "Search term: most words",
+   "description": "Keyword demand: the words Claude is told to use for the Amazon.in search term, at most."
   },
   {
    "fieldname": "column_demand",

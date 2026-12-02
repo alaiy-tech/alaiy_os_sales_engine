@@ -34,6 +34,7 @@
   "section_rows",
   "variants",
   "matches",
+  "demand_search",
   "checks"
  ],
  "fields": [
@@ -214,6 +215,13 @@
    "fieldtype": "Table",
    "label": "Amazon search results",
    "options": "Sourcing Candidate Match"
+  },
+  {
+   "fieldname": "demand_search",
+   "fieldtype": "JSON",
+   "label": "Keyword demand search",
+   "read_only": 1,
+   "description": "The search term and each Keepa result: ASIN, title, BSR, monthly sold, same kind or not and why"
   },
   {
    "fieldname": "checks",

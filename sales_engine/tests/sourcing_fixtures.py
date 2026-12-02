@@ -27,6 +27,8 @@ SETTINGS = {
 	"match_model": "claude-test",
 	"match_max_tokens": 1000,
 	"match_max_images": 31,
+	"demand_model": "claude-demand-test",
+	"demand_max_tokens": 1000,
 	"lens_country": "in",
 	"listing_model": "claude-listing-test",
 	"listing_max_tokens": 4000,
@@ -50,6 +52,11 @@ GATES = {
 	"max_bsr": 50000,
 	"proven_monthly_sold": 200,
 	"underserved_max_offers": 5,
+	"demand_search_results": 10,
+	"demand_min_same_kind": 1,
+	"demand_stats_days": 90,
+	"demand_term_min_words": 2,
+	"demand_term_max_words": 5,
 	"amazon_shipping": "Easy Ship",
 	"price_cap": 1000,
 	"stock_buffer": 5,
@@ -180,8 +187,8 @@ def patched_api(api):
 	return stack
 
 
-def new_run(check_amazon=1):
-	return frappe.get_doc({"doctype": "Sourcing Run", "status": "Running", "started": frappe.utils.now_datetime(), "summary": json.dumps({}), "check_amazon": check_amazon}).insert(ignore_permissions=True)
+def new_run(exact_match=1):
+	return frappe.get_doc({"doctype": "Sourcing Run", "status": "Running", "started": frappe.utils.now_datetime(), "summary": json.dumps({}), "exact_match": exact_match}).insert(ignore_permissions=True)
 
 
 def pulled(item):
