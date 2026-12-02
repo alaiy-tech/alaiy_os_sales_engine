@@ -69,7 +69,6 @@ def run(run):
 			batch = candidates[start : start + settings.rank_batch_size]
 			for entry in ask(settings, batch, run):
 				ranked[entry["candidate"]] = entry
-			count(run, "rank", "agent calls")
 			track(run, "rank", done=frappe.parse_json(run.progress)["rank"]["done"] + len(batch))
 			save_live(run)
 			frappe.db.commit()
