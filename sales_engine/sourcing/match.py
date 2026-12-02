@@ -96,7 +96,14 @@ def variant_photos(candidate):
 
 def planned_searches():
 	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": INPUT_STATUS["match"], "product_data": ["is", "set"]}, pluck="name")
-	return sum(len({url for urls in variant_photos(frappe.get_doc("Sourcing Candidate", name)).values() for url in urls}) for name in names)
+	planned = 0
+	for name in names:
+		try:
+			photos = variant_photos(frappe.get_doc("Sourcing Candidate", name))
+		except Exception:
+			continue
+		planned += len({url for urls in photos.values() for url in urls})
+	return planned
 
 
 def first_photo(candidate, row):
