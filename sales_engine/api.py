@@ -13,6 +13,8 @@ import asyncio
 from typing import Any
 
 import frappe
+from frappe import _
+from frappe.model import no_value_fields
 from alaiy_os_commerce.permissions import allowed_customers
 
 from sales_engine import merchant
@@ -167,6 +169,39 @@ def save_settings(values: str | dict):
 
 	graph.save_settings(frappe.parse_json(values))
 	return graph.settings_form()
+
+
+GATE_TABLES = {"blocked_brands": "brand", "blocked_terms": "term", "restricted_categories": "category"}
+
+
+@frappe.whitelist()
+def gates():
+	frappe.only_for("System Manager")
+	doc = frappe.get_single("Sourcing Gates")
+	out = {}
+	for df in doc.meta.fields:
+		if df.fieldname in GATE_TABLES:
+			out[df.fieldname] = [row.get(GATE_TABLES[df.fieldname]) for row in doc.get(df.fieldname)]
+		elif df.fieldtype not in no_value_fields:
+			out[df.fieldname] = doc.get(df.fieldname)
+	return out
+
+
+@frappe.whitelist(methods=["POST"])
+def save_gates(values: str | dict):
+	frappe.only_for("System Manager")
+	values = frappe.parse_json(values) or {}
+	doc = frappe.get_single("Sourcing Gates")
+	fields = {df.fieldname for df in doc.meta.fields if df.fieldtype not in no_value_fields}
+	for name, value in values.items():
+		if name not in fields and name not in GATE_TABLES:
+			frappe.throw(_("Unknown gate {0!r}").format(name))
+		if name in GATE_TABLES:
+			doc.set(name, [{GATE_TABLES[name]: text} for text in value or []])
+		else:
+			doc.set(name, value)
+	doc.save(ignore_permissions=True)
+	return gates()
 
 
 @frappe.whitelist()
