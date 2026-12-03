@@ -217,6 +217,19 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertEqual(len(row.images), 2)
 		self.assertEqual(len(row.bullet_points), 5)
 
+	def test_a_redraft_with_comments_asks_for_them_and_records_the_replies(self):
+		feedback = {"current": {"title": "Cat Ball Red"}, "comments": [{"id": "c1", "text": "Shorter title"}]}
+		self.mocks["write"].return_value = (reply(feedback_replies=[{"id": "c1", "reply": "Shortened the title."}]), [])
+		draft.run(self.candidate.name, feedback)
+		product = self.mocks["write"].call_args.args[0]
+		self.assertEqual(product["reviewer_feedback"], {"current_draft": {"title": "Cat Ball Red"}, "comments": [{"id": "c1", "text": "Shorter title"}]})
+		runs = frappe.parse_json(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_runs"))
+		self.assertEqual((runs[-1]["feedback"], runs[-1]["replies"]), (["c1"], {"c1": "Shortened the title."}))
+		# A draft with no comments sends none and records none.
+		draft.run(self.candidate.name)
+		self.assertNotIn("reviewer_feedback", self.mocks["write"].call_args.args[0])
+		self.assertNotIn("feedback", frappe.parse_json(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_runs"))[-1])
+
 	def test_the_listing_writer_picks_the_brand_and_it_is_kept(self):
 		draft.draft(self.candidate)
 		product = self.mocks["write"].call_args.args[0]

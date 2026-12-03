@@ -32,7 +32,8 @@ def proposal_of(sku):
 
 
 def shown(row):
-	status = frappe.db.get_value("Sourcing Candidate", candidate_of(row), ["listing_status", "listing_error"], as_dict=True) or {}
+	candidate = candidate_of(row)
+	status = frappe.db.get_value("Sourcing Candidate", candidate, ["listing_status", "listing_error"], as_dict=True) or {}
 	return {
 		"sku": row.name,
 		"title": row.title or "",
@@ -56,6 +57,7 @@ def shown(row):
 		"listing_status": status.get("listing_status") or None,
 		"listing_error": status.get("listing_error") or None,
 		"proposal": proposal_of(row.name),
+		"last_revision": last_revision(candidate),
 	}
 
 
@@ -79,13 +81,46 @@ def save_draft(sku, title, bullets, description, keywords):
 
 
 @frappe.whitelist(methods=["POST"])
-def redraft(sku):
+def redraft(sku, comments=None):
+	"""Draft the product again. With `comments`, [{"id", "text"}], the agent starts from this
+	draft and follows them, replying to each (see last_revision)."""
 	row = own_draft(sku)
 	candidate = candidate_of(row)
 	if not candidate:
 		frappe.throw("This draft did not come from Sourcing, so it can't be drafted again.")
-	draft.queue(candidate)
+	draft.queue(candidate, feedback_for(row, comments))
 	return {"queued": True}
+
+
+def feedback_for(row, comments):
+	"""The current draft and the reviewer's comments, as draft.queue takes them, or None."""
+	comments = frappe.parse_json(comments) if isinstance(comments, str) else comments
+	comments = [
+		{"id": str(c.get("id")), "text": str(c.get("text") or "").strip()}
+		for c in comments or []
+		if isinstance(c, dict) and c.get("id") and str(c.get("text") or "").strip()
+	]
+	if not comments:
+		return None
+	current = {
+		"title": row.title or "",
+		"bullets": [b.bullet for b in row.bullet_points],
+		"description": row.description or "",
+		"keywords": " ".join(k.keyword for k in row.keywords),
+	}
+	return {"current": current, "comments": comments}
+
+
+def last_revision(candidate):
+	"""The candidate's latest draft run that followed reviewer comments: when it ran, its
+	error, the comment ids it was given and the agent's reply to each; None when no run had any."""
+	if not candidate:
+		return None
+	runs = frappe.parse_json(frappe.db.get_value("Sourcing Candidate", candidate, "listing_runs") or "[]")
+	run = next((r for r in reversed(runs or []) if isinstance(r, dict) and r.get("feedback")), None)
+	if not run:
+		return None
+	return {"at": run.get("at"), "error": run.get("error"), "feedback": run.get("feedback") or [], "replies": run.get("replies") or {}}
 
 
 @frappe.whitelist()

@@ -156,6 +156,15 @@ labelled with its variant id. Return one entry in `photos` for every photo, with
 
 Set `hazardous` to "yes" if the product has a battery, liquid, aerosol, magnet or any other hazardous part, "no" if it clearly has none, and "unsure" if the product data and photos do not settle it.
 
+## REVIEWER FEEDBACK
+
+When the product data has `reviewer_feedback`, a person reviewed the last draft and asked for changes. `current_draft` is that draft (title, bullets, description, keywords) and `comments` lists what they asked, each with an `id`.
+
+- Start from `current_draft` and make the changes the comments ask for. Keep what no comment asks to change, unless it breaks a rule above.
+- The rules above still apply. When a comment asks for something they forbid (a restricted claim, a title over the limit, another brand's name), do not do it, and say why in your reply to that comment.
+- When a comment is about a photo, apply it through `photos` (`use`, `action`, `remove`).
+- Reply to every comment in `feedback_replies`: one entry per comment `id`, with one or two plain sentences saying what you changed, or why you did not.
+
 ## REPLY
 
 Reply with JSON only, nothing before or after it:
@@ -170,9 +179,12 @@ Reply with JSON only, nothing before or after it:
   "hazardous": "no",
   "photos": [{"photo": 1, "use": "variant_main", "action": "clean", "remove": "<what to remove>"}],
   "needs_review": ["<a field or fact a person should check>"],
-  "notes": ["<anything the reviewer should know, including what backs any restricted claim you used>"]
+  "notes": ["<anything the reviewer should know, including what backs any restricted claim you used>"],
+  "feedback_replies": [{"id": "<comment id>", "reply": "<what you changed, or why not>"}]
 }
 ```
+
+`feedback_replies` is only for `reviewer_feedback`; leave it out when there is none.
 
 `hazardous` is one of "no", "yes", "unsure".
 `title_per_variant` has every variant id from the product data.

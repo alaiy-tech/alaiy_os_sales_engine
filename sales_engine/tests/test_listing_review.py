@@ -158,6 +158,29 @@ class TestListingReview(IntegrationTestCase):
 		self.assertEqual((enqueue.call_args.kwargs["job_id"], enqueue.call_args.kwargs["deduplicate"]), (f"listing-draft-{self.candidate.name}", True))
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafting")
 
+	def test_redraft_with_comments_sends_them_with_the_current_draft(self):
+		comments = [{"id": "c1", "text": "Shorter title"}, {"id": "c2", "text": "  "}, {"text": "no id"}]
+		with patch("sales_engine.listing.review.frappe.enqueue") as enqueue:
+			review.redraft(self.sku, frappe.as_json(comments))
+		feedback = enqueue.call_args.kwargs["feedback"]
+		# Only comments with an id and some text.
+		self.assertEqual(feedback["comments"], [{"id": "c1", "text": "Shorter title"}])
+		self.assertEqual(feedback["current"]["title"], "Cat Ball Red")
+		self.assertEqual(feedback["current"]["bullets"], ["ONE - a"])
+		with patch("sales_engine.listing.review.frappe.enqueue") as enqueue:
+			review.redraft(self.sku)
+		self.assertIsNone(enqueue.call_args.kwargs["feedback"])
+
+	def test_the_draft_shows_the_last_revision_that_followed_comments(self):
+		self.assertIsNone(review.get_draft(self.sku)["last_revision"])
+		runs = [
+			{"at": "2026-12-01 10:00:00", "error": None, "skus": {}, "feedback": ["c1"], "replies": {"c1": "Shortened the title."}},
+			{"at": "2026-12-02 10:00:00", "error": None, "skus": {}},
+		]
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "listing_runs", frappe.as_json(runs))
+		revision = review.get_draft(self.sku)["last_revision"]
+		self.assertEqual(revision, {"at": "2026-12-01 10:00:00", "error": None, "feedback": ["c1"], "replies": {"c1": "Shortened the title."}})
+
 	def test_preview_reports_a_missing_main_photo(self):
 		frappe.db.set_value("Amazon Listing Image", {"parent": self.sku}, "is_main", 0)
 		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=dict(READY, blockers=[])):

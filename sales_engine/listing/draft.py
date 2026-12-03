@@ -93,24 +93,27 @@ def item_values(item):
 	)
 
 
-def queue(candidate):
+def queue(candidate, feedback=None):
+	"""Draft the candidate's listings in the background. `feedback`, from review.redraft, is
+	the current draft and a reviewer's comments, [{"id", "text"}], for the new draft to follow."""
 	frappe.db.set_value("Sourcing Candidate", candidate, "listing_status", "Drafting")
 	frappe.enqueue(
 		"sales_engine.listing.draft.run",
 		queue="long",
 		candidate=candidate,
+		feedback=feedback,
 		job_id=f"listing-draft-{candidate}",
 		deduplicate=True,
 		enqueue_after_commit=True,
 	)
 
 
-def run(candidate):
+def run(candidate, feedback=None):
 	frappe.db.savepoint("listing_draft")
 	log = {}
 	try:
 		doc = frappe.get_doc("Sourcing Candidate", candidate)
-		skus, log = draft(doc)
+		skus, log = draft(doc, feedback)
 		ask_approval(doc, parent_sku(doc) if len(skus) > 1 else skus[0])
 		values = {"listing_status": "Drafted", "listing_error": None}
 	except NeedsBrand as e:
@@ -121,7 +124,12 @@ def run(candidate):
 		frappe.log_error(f"Listing draft failed for {candidate}", frappe.get_traceback())
 		values = {"listing_status": "Failed", "listing_error": frappe.get_traceback().strip().splitlines()[-1]}
 	frappe.db.set_value("Sourcing Candidate", candidate, values)
-	record(candidate, {"at": str(now_datetime()), "error": values["listing_error"], "skus": log})
+	entry = {"at": str(now_datetime()), "error": values["listing_error"], "skus": log}
+	if feedback:
+		# The comments this run was given, and the agent's reply to each: read back by review.shown.
+		entry["feedback"] = [comment["id"] for comment in feedback.get("comments") or []]
+		entry["replies"] = next((sku_log.get("feedback_replies") for sku_log in log.values() if sku_log.get("feedback_replies")), {})
+	record(candidate, entry)
 	customer, items = frappe.db.get_value("Sourcing Candidate", candidate, ["customer", "listing_items"])
 	for item in (items or "").split():
 		update_listing_status(customer, item)
@@ -140,7 +148,7 @@ def record(candidate, run_log):
 	frappe.db.set_value("Sourcing Candidate", candidate, "listing_runs", frappe.as_json(runs))
 
 
-def draft(candidate):
+def draft(candidate, feedback=None):
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_country_of_origin")
 	brands = [{"brand": row.brand, "covers": row.covers} for row in settings.listing_brands]
@@ -186,8 +194,15 @@ def draft(candidate):
 	}
 	if not candidate.listing_brand:
 		product["brands"] = brands
+	if feedback and feedback.get("comments"):
+		product["reviewer_feedback"] = {"current_draft": feedback.get("current") or {}, "comments": feedback["comments"]}
 	labels = [label(n, p["variants"]) for n, p in enumerate(photos, 1)]
 	reply, problems = copy.write(product, list(zip(labels, [p["url"] for p in photos])))
+	replies = {
+		str(row.get("id")): str(row.get("reply") or "").strip()
+		for row in reply.get("feedback_replies") or []
+		if isinstance(row, dict) and row.get("id") is not None
+	} if isinstance(reply, dict) else {}
 	if not reply:
 		raise ValueError("listing copy failed: " + "; ".join(problems))
 	brand = candidate.listing_brand or reply.get("brand")
@@ -321,4 +336,6 @@ def draft(candidate):
 		listing = write(row.item, values, notes, main + gallery, child_attributes(theme, frappe.parse_json(row.options or "{}")) if parent else {})
 		skus.append(listing.name)
 		log[listing.name] = {"model": settings.listing_model, "photos_kept": [image.image_url for image in listing.images], "photos_dropped": photo_notes, "error": None}
+		if replies:
+			log[listing.name]["feedback_replies"] = replies
 	return skus, log
