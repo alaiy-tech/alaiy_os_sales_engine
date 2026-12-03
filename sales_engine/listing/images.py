@@ -62,7 +62,7 @@ def edit(url, instruction, file_name):
 	except (requests.RequestException, GoogleAuthError) as e:
 		raise ValueError(f"image edit failed: {e}")
 	if response.status_code != 200:
-		raise ValueError(f"image edit failed: Gemini answered {response.status_code}")
+		raise ValueError(f"image edit failed: Gemini answered {response.status_code}{google_reason(response)}")
 	for candidate in response.json().get("candidates") or []:
 		for part in (candidate.get("content") or {}).get("parts") or []:
 			inline = part.get("inlineData") or part.get("inline_data")
@@ -70,6 +70,16 @@ def edit(url, instruction, file_name):
 				mime = inline.get("mimeType") or inline.get("mime_type")
 				return image_store.save(file_name + (mimetypes.guess_extension(mime) or ""), base64.b64decode(inline["data"]), mime, category="listing")
 	raise ValueError("image edit failed: Gemini sent no image back")
+
+
+def google_reason(response):
+	"""Google's own reason for a refused call, after a colon, or nothing: a 403 says whether the
+	Vertex AI API is off, the service account lacks a role, or billing is off."""
+	try:
+		message = ((response.json() or {}).get("error") or {}).get("message")
+	except ValueError:
+		message = None
+	return f": {message.strip()[:300]}" if message else ""
 
 
 def check(original_url, edited_url, asked):

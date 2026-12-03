@@ -6,7 +6,7 @@ from alaiy_os_commerce.api.retailer_connect import channel_of
 from alaiy_os_commerce.utils import as_administrator
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 
-from sales_engine.listing import draft
+from sales_engine.listing import draft, images
 from sales_engine.proposals import decide
 from sales_engine.proposals.checks import NO_MAIN
 
@@ -34,6 +34,7 @@ def proposal_of(sku):
 
 def shown(row):
 	candidate = candidate_of(row)
+	plans = photo_plans(candidate)
 	status = frappe.db.get_value("Sourcing Candidate", candidate, ["listing_status", "listing_error"], as_dict=True) or {}
 	return {
 		"sku": row.name,
@@ -46,6 +47,9 @@ def shown(row):
 				"url": image_store.viewable_url(image.image_url),
 				"original_url": image_store.viewable_url(image.original_url) if image.original_url else None,
 				"is_main": image.is_main,
+				# The stored URL, as enhance_image and revert_image take it.
+				"source": image.image_url,
+				"suggested_edit": None if image.original_url else suggested_edit(candidate, image, plans),
 			}
 			for image in row.images
 		],
@@ -81,6 +85,97 @@ def save_draft(sku, title, bullets, description, keywords):
 	with as_administrator():
 		row.save()
 	return shown(row)
+
+
+CLEAN = (
+	"Clean this product photo for an Amazon listing: remove any text, watermark, price tag, badge or logo "
+	"laid over the photo, and nothing else."
+)
+
+
+def photo_plans(candidate):
+	"""{photo URL: the clean-up the Listing Agent would do} from the candidate's latest draft run."""
+	if not candidate:
+		return {}
+	runs = frappe.parse_json(frappe.db.get_value("Sourcing Candidate", candidate, "listing_runs") or "[]") or []
+	run = next((r for r in reversed(runs) if isinstance(r, dict) and r.get("skus")), None) or {}
+	plans = {}
+	for sku_log in (run.get("skus") or {}).values():
+		plans.update((sku_log or {}).get("photo_plan") or {})
+	return plans
+
+
+def suggested_edit(candidate, image, plans=None):
+	"""What to ask the image model for this photo: the Listing Agent's plan for it, else a white
+	background for a main photo; None for a gallery photo it found nothing to clean on."""
+	plan = (plans if plans is not None else photo_plans(candidate)).get(image.image_url)
+	return plan or (images.WHITE if image.is_main else None)
+
+
+def family_of(row):
+	"""The listings that share the draft's photos: its family (parent and children), or itself."""
+	parent = row.parent_listing or (row.name if row.is_variation_parent else None)
+	if not parent:
+		return [row.name]
+	return [parent, *frappe.get_all("Amazon Product Listing", filters={"parent_listing": parent}, pluck="name")]
+
+
+def _swap_photo(row, source, image_url, original_url, user):
+	"""Every listing of the family that shows `source` shows `image_url` instead."""
+	changed = False
+	for name in family_of(row):
+		listing = row if name == row.name else frappe.get_doc("Amazon Product Listing", name)
+		hits = [image for image in listing.images if image.image_url == source]
+		if not hits:
+			continue
+		for image in hits:
+			image.image_url, image.original_url = image_url, original_url
+		listing.flags.updater_reference = {"doctype": "User", "docname": user, "label": "Changed a photo"}
+		with as_administrator():
+			listing.save()
+		changed = True
+	return changed
+
+
+@frappe.whitelist(methods=["POST"])
+def enhance_image(sku, source, instruction=None):
+	"""Clean one photo of the draft with the image model, as asked (the Listing Agent's suggestion
+	when not said), check the edit kept the product, and use it on every listing of the family
+	that shows the photo. The supplier's photo is kept, to go back to (revert_image)."""
+	return enhance_photo(own_draft(sku), source, instruction)
+
+
+def enhance_photo(row, source, instruction=None):
+	"""enhance_image, for a draft already checked to be the caller's."""
+	sku = row.name
+	image = next((image for image in row.images if image.image_url == source), None)
+	if not image:
+		frappe.throw("That photo isn't on this draft any more. Reload the page.")
+	original = image.original_url or image.image_url
+	asked = (instruction or "").strip() or suggested_edit(candidate_of(row), frappe._dict(image_url=original, is_main=image.is_main)) or CLEAN
+	with as_administrator():
+		edited = images.edit(original, asked, f"{sku}-photo-{image.idx}")
+		ok, reason = images.check(original, edited, asked)
+	if not ok:
+		frappe.throw(f"The edit was not used: {reason}")
+	_swap_photo(row, source, edited, original, frappe.session.user)
+	return shown(frappe.get_doc("Amazon Product Listing", sku))
+
+
+@frappe.whitelist(methods=["POST"])
+def revert_image(sku, source):
+	"""Show the supplier's photo again in place of an edit, on every listing of the family."""
+	return revert_photo(own_draft(sku), source)
+
+
+def revert_photo(row, source):
+	"""revert_image, for a draft already checked to be the caller's."""
+	sku = row.name
+	image = next((image for image in row.images if image.image_url == source), None)
+	if not image or not image.original_url:
+		frappe.throw("That photo has no supplier original to go back to.")
+	_swap_photo(row, source, image.original_url, None, frappe.session.user)
+	return shown(frappe.get_doc("Amazon Product Listing", sku))
 
 
 def edited_by(user):

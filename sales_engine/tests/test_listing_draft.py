@@ -77,6 +77,8 @@ class TestListingDraft(IntegrationTestCase):
 		set_up_store()
 		store_connection()
 		self.candidate = shown_gap()
+		# These tests clean the photos while drafting; test_photos_are_kept_for_the_review covers the default.
+		frappe.db.set_single_value("Sales Engine Settings", "listing_edit_photos", 1)
 		self.write = patch("sales_engine.listing.copy.write", return_value=(reply(), []))
 		self.edit = patch("sales_engine.listing.images.edit", side_effect=lambda url, instruction, name: f"/files/e-{name}")
 		self.check = patch("sales_engine.listing.images.check", return_value=(True, ""))
@@ -126,6 +128,17 @@ class TestListingDraft(IntegrationTestCase):
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, "item", None)
 		self.candidate.reload()
 		self.assertRaisesRegex(ValueError, "variant 32 has no Item", draft.draft, self.candidate)
+
+	def test_photos_are_kept_for_the_review(self):
+		frappe.db.set_single_value("Sales Engine Settings", "listing_edit_photos", 0)
+		skus, log = draft.draft(self.candidate)
+		self.mocks["edit"].assert_not_called()
+		row = self.rows()["32"]
+		# The supplier's photo, not an edit, with what the Listing Agent would clean.
+		self.assertEqual((row.images[0].image_url, row.images[0].original_url, row.images[0].is_main), (BLUE, None, 1))
+		plan = log[row.name]["photo_plan"]
+		self.assertIn(images.WHITE, plan[BLUE])
+		self.assertIn("Remove: the Chinese text", plan[BLUE])
 
 	def test_each_variant_leads_with_its_own_photo(self):
 		draft.draft(self.candidate)

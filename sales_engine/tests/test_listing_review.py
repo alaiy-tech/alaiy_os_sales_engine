@@ -7,7 +7,7 @@ from alaiy_os_commerce.tests.test_catalogue import make_retailer_user
 from alaiy_os_connector_amazon_sp_api.spapi import listings
 from frappe.tests import IntegrationTestCase
 
-from sales_engine.listing import review
+from sales_engine.listing import images, review
 from sales_engine.proposals import create
 from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_up_store
 from sales_engine.tests.test_listing_draft import gap_with_items, store_connection
@@ -216,6 +216,30 @@ class TestListingReview(IntegrationTestCase):
 		self.assertEqual((rejected["note"], rejected["actor"]), ("Wrong brand", frappe.utils.get_fullname(USER)))
 		# Newest first.
 		self.assertEqual(log, sorted(log, key=lambda e: frappe.utils.get_datetime(e["at"]), reverse=True))
+
+	def test_each_photo_shows_what_the_image_model_would_be_asked(self):
+		photos = review.get_draft(self.sku)["images"]
+		self.assertEqual(photos[0]["suggested_edit"], images.WHITE)
+		self.assertIsNone(photos[1]["suggested_edit"])
+		runs = [{"at": "2026-12-01 10:00:00", "error": None, "skus": {self.sku: {"photo_plan": {"https://img.example.test/3001.jpg": "Remove: the watermark"}}}}]
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "listing_runs", frappe.as_json(runs))
+		self.assertEqual(review.get_draft(self.sku)["images"][1]["suggested_edit"], "Remove: the watermark")
+
+	def test_a_person_enhances_one_photo_and_can_go_back(self):
+		gallery = "https://img.example.test/3001.jpg"
+		with patch("sales_engine.listing.images.edit", return_value="/files/clean.png") as edit, patch("sales_engine.listing.images.check", return_value=(True, "")):
+			shown = review.enhance_image(self.sku, gallery, "Remove the logo")
+		self.assertEqual(edit.call_args.args[:2], (gallery, "Remove the logo"))
+		photo = shown["images"][1]
+		self.assertEqual((photo["source"], photo["original_url"]), ("/files/clean.png", gallery))
+		shown = review.revert_image(self.sku, "/files/clean.png")
+		self.assertEqual((shown["images"][1]["source"], shown["images"][1]["original_url"]), (gallery, None))
+
+	def test_an_edit_that_changes_the_product_is_not_used(self):
+		gallery = "https://img.example.test/3001.jpg"
+		with patch("sales_engine.listing.images.edit", return_value="/files/bad.png"), patch("sales_engine.listing.images.check", return_value=(False, "the lid changed colour")):
+			self.assertRaisesRegex(frappe.ValidationError, "the lid changed colour", review.enhance_image, self.sku, gallery)
+		self.assertEqual(review.get_draft(self.sku)["images"][1]["source"], gallery)
 
 	def test_preview_reports_a_missing_main_photo(self):
 		frappe.db.set_value("Amazon Listing Image", {"parent": self.sku}, "is_main", 0)

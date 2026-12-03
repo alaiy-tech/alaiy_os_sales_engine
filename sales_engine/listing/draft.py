@@ -248,6 +248,8 @@ def draft(candidate, feedback=None):
 
 	plan = {p.get("photo"): p for p in reply.get("photos") or [] if isinstance(p, dict)}
 	mains, gallery, not_listable = {}, [], None
+	# {photo URL: the clean-up the Listing Agent would do}, for photos kept as the supplier's.
+	photo_plan = {}
 	photo_notes = [f"A photo could not be loaded and was left out: {url}" for url in unloaded]
 	for n, photo in enumerate(photos, 1):
 		entry = plan.get(n) or {}
@@ -261,7 +263,10 @@ def draft(candidate, feedback=None):
 		if action == "clean":
 			asked.append("Remove: " + (entry.get("remove") or ""))
 		image = {"url": photo["url"], "original_url": None}
-		if asked:
+		if asked and not settings.listing_edit_photos:
+			# Kept as the supplier's; the review offers this clean-up (review.enhance_image).
+			photo_plan[photo["url"]] = " ".join(asked)
+		elif asked:
 			instruction = " ".join(asked)
 			try:
 				edited = images.edit(photo["url"], instruction, f"{candidate.name}-photo-{n}")
@@ -388,6 +393,8 @@ def draft(candidate, feedback=None):
 		listing = write(row.item, values, notes, main + gallery, child_attributes(theme, frappe.parse_json(row.options or "{}"), family_theme) if parent else {})
 		skus.append(listing.name)
 		log[listing.name] = {"model": settings.listing_model, "photos_kept": [image.image_url for image in listing.images], "photos_dropped": photo_notes, "error": None}
+		if photo_plan:
+			log[listing.name]["photo_plan"] = {image.image_url: photo_plan[image.image_url] for image in listing.images if image.image_url in photo_plan}
 		if replies:
 			log[listing.name]["feedback_replies"] = replies
 	return skus, log
