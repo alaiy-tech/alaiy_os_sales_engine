@@ -20,6 +20,13 @@ THEMES = {
 	"fragrance": "SCENT",
 	"fragrant type": "SCENT",
 	"scent": "SCENT",
+	"pattern": "PATTERN",
+	"pattern type": "PATTERN",
+	"print": "PATTERN",
+	"material": "MATERIAL",
+	"number of items": "NUMBER_OF_ITEMS",
+	"pack quantity": "NUMBER_OF_ITEMS",
+	"package quantity": "NUMBER_OF_ITEMS",
 }
 
 
@@ -64,20 +71,44 @@ def variation_theme(rows):
 	return themes.pop() if len(themes) == 1 else "STYLE"
 
 
+def theme_part(option):
+	"""A part of an Amazon variation theme as the attribute it names: COLOR_NAME is COLOR."""
+	return option.upper().removesuffix("_NAME")
+
+
 def amazon_theme(theme, product_type, schema):
+	"""The product type's own name for the theme, or None when it has none that is not retired.
+	Amazon names some themes after the attribute's _NAME form (STYLE_NAME, SIZE_NAME/COLOR_NAME);
+	those count as the same theme."""
 	name = (((schema or {}).get("properties") or {}).get("variation_theme") or {}).get("items", {}).get("properties", {}).get("name") or {}
 	retired = set((name.get("$lifecycle") or {}).get("enumDeprecated") or [])
 	wanted = PARTS.get(theme, {theme})
-	for option in name.get("enum") or []:
-		if option not in retired and set(option.split("/")) == wanted:
+	live = [option for option in name.get("enum") or [] if option not in retired]
+	# The exact name first, then the _NAME form.
+	for option in live:
+		if set(option.split("/")) == wanted:
 			return option
-	raise ValueError(f"Amazon product type {product_type} has no variation theme for {' and '.join(sorted(wanted)).lower()}")
+	for option in live:
+		if {theme_part(part) for part in option.split("/")} == wanted:
+			return option
+	return None
 
 
-def child_attributes(theme, options):
+def no_theme_note(theme, product_type):
+	wanted = " and ".join(sorted(PARTS.get(theme, {theme}))).lower().replace("_", " ")
+	return (
+		f"Listed as separate products: Amazon product type {product_type} has no variation theme for {wanted}, "
+		"so each variant is its own listing"
+	)
+
+
+def child_attributes(theme, options, family_theme=None):
+	"""Each child's values in the attribute its family's theme names: color, size, style...
+	A theme Amazon names in the _NAME form (STYLE_NAME) still takes the plain attribute."""
+	single = theme_part(family_theme).lower() if family_theme and "/" not in family_theme else None
 	values = {}
 	for name, value in options.items():
-		attribute = theme_of(name) if theme == "SIZE_COLOR" else theme
+		attribute = theme_of(name) if theme == "SIZE_COLOR" else (single or theme)
 		values.setdefault(attribute.lower(), []).append(str(value))
 	return {attribute: " / ".join(parts) for attribute, parts in values.items()}
 
@@ -114,7 +145,10 @@ def run(candidate, feedback=None):
 	try:
 		doc = frappe.get_doc("Sourcing Candidate", candidate)
 		skus, log = draft(doc, feedback)
-		ask_approval(doc, parent_sku(doc) if len(skus) > 1 else skus[0])
+		parent = frappe.db.get_value("Amazon Product Listing", skus[0], "parent_listing")
+		# A family is approved as one; separate listings each on their own.
+		for sku in [parent] if parent else skus:
+			ask_approval(doc, sku)
 		values = {"listing_status": "Drafted", "listing_error": None}
 	except NeedsBrand as e:
 		frappe.db.rollback(save_point="listing_draft")
@@ -320,9 +354,16 @@ def draft(candidate, feedback=None):
 	parent, theme, family_theme = None, None, None
 	if len(rows) > 1:
 		theme = variation_theme(rows)
-		if not product_type:
-			raise ValueError("no product type, so no Amazon variation theme for the family")
-		family_theme = amazon_theme(theme, product_type, schema)
+		family_theme = amazon_theme(theme, product_type, schema) if product_type else None
+		if not family_theme:
+			# No family Amazon accepts for these variants: each is its own listing, which it does.
+			shared = shared + [
+				no_theme_note(theme, product_type)
+				if product_type
+				else "Listed as separate products: without a product type there is no variation theme for a family"
+			]
+			theme = None
+	if family_theme:
 		parent = parent_sku(candidate)
 		values = {**common, "title": titles.get(rows[0].variant_id) or "", "price": None, "quantity": 0, "is_variation_parent": 1, "variation_theme": family_theme}
 		lead = [{**mains[rows[0].variant_id], "is_main": 1}] if rows[0].variant_id in mains else []
@@ -344,7 +385,7 @@ def draft(candidate, feedback=None):
 			"variation_theme": family_theme,
 		}
 		main = [{**mains[row.variant_id], "is_main": 1}] if row.variant_id in mains else []
-		listing = write(row.item, values, notes, main + gallery, child_attributes(theme, frappe.parse_json(row.options or "{}")) if parent else {})
+		listing = write(row.item, values, notes, main + gallery, child_attributes(theme, frappe.parse_json(row.options or "{}"), family_theme) if parent else {})
 		skus.append(listing.name)
 		log[listing.name] = {"model": settings.listing_model, "photos_kept": [image.image_url for image in listing.images], "photos_dropped": photo_notes, "error": None}
 		if replies:

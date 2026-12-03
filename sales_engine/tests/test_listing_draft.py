@@ -478,9 +478,40 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Amazon Product Listing", draft.parent_sku(self.candidate), "variation_theme"), "COLOR/SIZE")
 		self.assertEqual(self.rows()["31"].variation_theme, "COLOR/SIZE")
 
-	def test_a_theme_the_product_type_lacks_stops_the_draft(self):
+	def test_a_theme_the_product_type_lacks_drafts_separate_listings(self):
 		self.mocks["schema"].return_value = schema(themes=["SIZE", "COLOR_NAME"], retired=["COLOR_NAME"])
-		self.assertRaisesRegex(ValueError, "^Amazon product type PET_TOY has no variation theme for color$", draft.draft, self.candidate)
+		skus, _ = draft.draft(self.candidate)
+		self.assertEqual(len(skus), 2)
+		self.assertFalse(frappe.db.exists("Amazon Product Listing", draft.parent_sku(self.candidate)))
+		for variant_id in ("31", "32"):
+			row = self.rows()[variant_id]
+			self.assertEqual((row.parent_listing, row.variation_theme, row.is_variation_parent), (None, None, 0))
+			self.assertIn("Listed as separate products: Amazon product type PET_TOY has no variation theme for color", row.review_notes)
+			self.assertNotIn("color", frappe.parse_json(row.extra_attributes))
+
+	def test_separate_listings_each_wait_for_approval(self):
+		self.mocks["schema"].return_value = schema(themes=["SIZE"], retired=[])
+		with patch("sales_engine.listing.draft.ask_approval") as asked:
+			draft.run(self.candidate.name)
+		self.assertEqual(sorted(call.args[1] for call in asked.call_args_list), sorted(self.rows()[v].name for v in ("31", "32")))
+
+	def test_a_theme_in_the_name_form_is_used_with_the_plain_attribute(self):
+		self.mocks["schema"].return_value = schema(themes=["SIZE", "STYLE_NAME"], retired=[])
+		for variant_id, value in (("31", "Cat"), ("32", "Dog")):
+			frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": variant_id}, "options", frappe.as_json({"Specifications": value}))
+		self.candidate.reload()
+		draft.draft(self.candidate)
+		self.assertEqual(frappe.db.get_value("Amazon Product Listing", draft.parent_sku(self.candidate), "variation_theme"), "STYLE_NAME")
+		self.assertEqual(frappe.parse_json(self.rows()["31"].extra_attributes)["style"], [{"value": "Cat", "marketplace_id": "A21TJRUUN4KGV"}])
+
+	def test_more_option_names_have_their_own_theme(self):
+		def rows(*options):
+			return [frappe._dict(options=frappe.as_json(o)) for o in options]
+
+		for name, theme in (("Pattern", "PATTERN"), ("Print", "PATTERN"), ("Material", "MATERIAL"), ("Number of items", "NUMBER_OF_ITEMS")):
+			self.assertEqual(draft.variation_theme(rows({name: "A"}, {name: "B"})), theme, name)
+		self.assertEqual(draft.amazon_theme("PATTERN", "STICKER_DECAL", schema(themes=["COLOR", "PATTERN_NAME"], retired=[])), "PATTERN_NAME")
+		self.assertIsNone(draft.amazon_theme("STYLE", "STICKER_DECAL", schema(themes=["COLOR", "PATTERN_NAME"], retired=[])))
 
 	def test_the_parent_leads_with_the_first_variants_main_photo(self):
 		draft.draft(self.candidate)
