@@ -252,19 +252,28 @@ def draft(candidate, feedback=None):
 	titles = reply.get("title_per_variant") or {}
 	product_type = None
 	schema = None
-	with connections.using(settings.store_connection):
-		if similar:
-			items = amazon.read_items([similar])
-			product_type = amazon.describe(items[0])["product_type"] if items else None
-			if product_type:
-				type_note = f"Product type from similar ASIN {similar}"
-		if not product_type:
-			suggested = product_types.suggest_product_types(titles.get(rows[0].variant_id) or first.title)
-			if suggested:
-				product_type = suggested[0]["product_type"]
-				type_note = "Product type suggested by Amazon from the title"
-		if len(rows) > 1 and product_type:
-			schema = product_types.get_definition(product_type)
+	try:
+		with connections.using(settings.store_connection):
+			if similar:
+				items = amazon.read_items([similar])
+				product_type = amazon.describe(items[0])["product_type"] if items else None
+				if product_type:
+					type_note = f"Product type from similar ASIN {similar}"
+			if not product_type:
+				suggested = product_types.suggest_product_types(titles.get(rows[0].variant_id) or first.title)
+				if suggested:
+					product_type = suggested[0]["product_type"]
+					type_note = "Product type suggested by Amazon from the title"
+			if len(rows) > 1 and product_type:
+				schema = product_types.get_definition(product_type)
+	except NotSet:
+		raise
+	except Exception as e:
+		# The copy and photos are written all the same; the review asks for the product type
+		# before the listing can go to Amazon. A family needs it for its variation theme (below).
+		frappe.log_error(f"Product type lookup failed for {candidate.name}", frappe.get_traceback())
+		product_type, schema = None, None
+		type_note = f"No product type: Amazon couldn't be asked ({str(e) or type(e).__name__}). Set it before sending."
 
 	marketplace = frappe.db.get_value("Amazon Connection", settings.store_connection, "primary_marketplace")
 	marketplace_id = frappe.db.get_value("Amazon Marketplace", marketplace, "marketplace_id") if marketplace else None

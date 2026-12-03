@@ -230,6 +230,18 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertNotIn("reviewer_feedback", self.mocks["write"].call_args.args[0])
 		self.assertNotIn("feedback", frappe.parse_json(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_runs"))[-1])
 
+	def test_a_failed_product_type_lookup_still_writes_the_copy(self):
+		self.mocks["read"].side_effect = RuntimeError("no refresh token")
+		self.mocks["suggest"].side_effect = RuntimeError("no refresh token")
+		self.candidate.variants = [row for row in self.candidate.variants if row.variant_id == "31"] + [
+			row for row in self.candidate.variants if row.variant_id != "31" and not row.passed
+		]
+		skus, _ = draft.draft(self.candidate)
+		row = frappe.get_doc("Amazon Product Listing", skus[0])
+		self.assertIsNone(row.product_type)
+		self.assertEqual(len(row.bullet_points), 5)
+		self.assertIn("No product type: Amazon couldn't be asked (no refresh token)", row.review_notes)
+
 	def test_the_listing_writer_picks_the_brand_and_it_is_kept(self):
 		draft.draft(self.candidate)
 		product = self.mocks["write"].call_args.args[0]
