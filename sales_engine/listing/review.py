@@ -1,4 +1,5 @@
 import frappe
+from frappe.utils import get_datetime
 from alaiy_os import image_store
 from alaiy_os_commerce.api.catalogue import resolve_customer
 from alaiy_os_commerce.api.retailer_connect import channel_of
@@ -75,9 +76,127 @@ def save_draft(sku, title, bullets, description, keywords):
 	row.description = (description or "").strip()
 	row.set("bullet_points", [{"bullet": b.strip()} for b in bullets or [] if b and b.strip()])
 	row.set("keywords", [{"keyword": k} for k in draft.keyword_rows(" ".join(keywords or []))])
+	# Saved as Administrator; the change log still names who edited it.
+	row.flags.updater_reference = edited_by(frappe.session.user)
 	with as_administrator():
 		row.save()
 	return shown(row)
+
+
+def edited_by(user):
+	"""The Version's updater_reference for a person's edit of a draft."""
+	return {"doctype": "User", "docname": user, "label": "Edited the copy"}
+
+
+@frappe.whitelist()
+def history(sku):
+	"""The draft's change log, newest first: see change_log."""
+	return change_log(own_draft(sku))
+
+
+# What the change log shows of a listing's own fields, and of its rows.
+LOGGED_FIELDS = {
+	"title": "Title",
+	"description": "Description",
+	"price": "Price",
+	"quantity": "Quantity",
+	"brand": "Brand",
+	"product_type": "Product type",
+	"review_notes": "Agent's notes",
+	"not_listable": "Not listable",
+	"asin": "ASIN",
+}
+LOGGED_ROWS = {"bullet_points": ("Bullets", "bullet"), "keywords": ("Keywords", "keyword"), "images": ("Photos", "image_url")}
+# A Version of an agent's write lands just before its run is recorded.
+RUN_WINDOW_S = 600
+
+
+def change_log(row):
+	"""What happened to the draft, newest first: [{"at", "kind", "actor", "summary", "changes",
+	"note"}]. From the listing's Versions (copy edits, by the person named in the Version or the
+	Listing Agent), the candidate's draft runs, and its publish proposals. `changes` are
+	[{"label", "before", "after"}] for a field, or [{"label", "added", "removed"}] for rows."""
+	candidate = candidate_of(row)
+	runs = [r for r in frappe.parse_json(frappe.db.get_value("Sourcing Candidate", candidate, "listing_runs") or "[]") or [] if isinstance(r, dict) and r.get("at")] if candidate else []
+	run_times = [get_datetime(r["at"]) for r in runs]
+	events = []
+
+	agent_changes = {}
+	for version in frappe.get_all("Version", filters={"ref_doctype": "Amazon Product Listing", "docname": row.name}, fields=["owner", "creation", "data"], order_by="creation asc"):
+		data = frappe.parse_json(version.data or "{}") or {}
+		changes = version_changes(data)
+		if not changes:
+			continue
+		reference = data.get("updater_reference") or {}
+		by_agent = reference.get("doctype") == "Sourcing Candidate"
+		run = next((n for n, at in enumerate(run_times) if 0 <= (at - version.creation).total_seconds() <= RUN_WINDOW_S), None)
+		if (by_agent or (not reference and version.owner == "Administrator")) and run is not None:
+			# Shown with the run that wrote it.
+			agent_changes.setdefault(run, []).extend(changes)
+			continue
+		person = reference.get("docname") if reference.get("doctype") == "User" else (None if version.owner == "Administrator" else version.owner)
+		events.append({
+			"at": str(version.creation),
+			"kind": "edited",
+			"actor": frappe.utils.get_fullname(person) if person else ("Listing Agent" if by_agent else "Alaiy"),
+			"summary": "Edited the copy" if person else "The listing changed",
+			"changes": changes,
+			"note": None,
+		})
+
+	for n, r in enumerate(runs):
+		feedback = r.get("feedback") or []
+		if r.get("error"):
+			kind, summary = "failed", "Couldn't write the draft"
+		elif feedback:
+			kind, summary = "revised", f"Wrote a new draft from {len(feedback)} comment{'' if len(feedback) == 1 else 's'}"
+		else:
+			kind, summary = "drafted", "Wrote the draft"
+		events.append({"at": r["at"], "kind": kind, "actor": "Listing Agent", "summary": summary, "changes": agent_changes.get(n, []), "note": r.get("error")})
+
+	for p in frappe.get_all(PROPOSAL, filters={"kind": "publish_listing", "sku": row.name}, fields=["status", "creation", "modified", "decided_by", "decided_on", "reject_reason", "error", "dry_run"], order_by="creation asc"):
+		events.append({"at": str(p.creation), "kind": "proposed", "actor": "Sales Engine", "summary": "Sent for approval", "changes": [], "note": None})
+		if p.decided_on and p.status in ("Approved", "Applied", "Failed", "Rejected"):
+			rejected = p.status == "Rejected"
+			events.append({
+				"at": str(p.decided_on),
+				"kind": "rejected" if rejected else "approved",
+				"actor": frappe.utils.get_fullname(p.decided_by) if p.decided_by else "Someone",
+				"summary": "Rejected the listing" if rejected else "Approved the listing",
+				"changes": [],
+				"note": p.reject_reason if rejected else None,
+			})
+		if p.status == "Applied":
+			events.append({"at": str(p.modified), "kind": "applied", "actor": "Sales Engine", "summary": "Dry run: recorded the call to Amazon" if p.dry_run else "Created the listing on Amazon", "changes": [], "note": None})
+		elif p.status == "Failed":
+			events.append({"at": str(p.modified), "kind": "publish_failed", "actor": "Sales Engine", "summary": "Creating the listing on Amazon failed", "changes": [], "note": p.error})
+
+	return sorted(events, key=lambda e: get_datetime(e["at"]), reverse=True)
+
+
+def version_changes(data):
+	"""A Version's changes the change log shows: fields as before and after, rows by their
+	text as added and removed (a save that writes the same rows again changes nothing)."""
+	changes = []
+	for field, before, after in data.get("changed") or []:
+		if field in LOGGED_FIELDS and (before or None) != (after or None):
+			changes.append({"label": LOGGED_FIELDS[field], "before": before, "after": after})
+	for table, (label, column) in LOGGED_ROWS.items():
+		added = [r.get(column) for t, r in data.get("added") or [] if t == table and isinstance(r, dict) and r.get(column)]
+		removed = [r.get(column) for t, r in data.get("removed") or [] if t == table and isinstance(r, dict) and r.get(column)]
+		for t, _idx, _name, row_changes in data.get("row_changed") or []:
+			if t != table:
+				continue
+			for field, before, after in row_changes or []:
+				if field == column:
+					removed.append(before)
+					added.append(after)
+		still = set(added) & set(removed)
+		added = [value for value in added if value not in still]
+		removed = [value for value in removed if value not in still]
+		if added or removed:
+			changes.append({"label": label, "added": added, "removed": removed})
+	return changes
 
 
 @frappe.whitelist(methods=["POST"])

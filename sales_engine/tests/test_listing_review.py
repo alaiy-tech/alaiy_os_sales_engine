@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 import frappe
+from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 from alaiy_os_commerce.permissions import set_role_permissions
 from alaiy_os_commerce.tests.test_catalogue import make_retailer_user
 from alaiy_os_connector_amazon_sp_api.spapi import listings
@@ -180,6 +181,41 @@ class TestListingReview(IntegrationTestCase):
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "listing_runs", frappe.as_json(runs))
 		revision = review.get_draft(self.sku)["last_revision"]
 		self.assertEqual(revision, {"at": "2026-12-01 10:00:00", "error": None, "feedback": ["c1"], "replies": {"c1": "Shortened the title."}})
+
+	def test_the_change_log_names_who_edited_the_copy_and_what_changed(self):
+		# The app's fixture turns change tracking on for listings; a test site may not have synced it.
+		frappe.set_user("Administrator")
+		make_property_setter("Amazon Product Listing", None, "track_changes", 1, "Check", for_doctype=True)
+		frappe.clear_cache(doctype="Amazon Product Listing")
+		frappe.set_user(USER)
+		# Frappe skips Versions in tests unless told otherwise.
+		with patch.object(frappe, "in_test", False):
+			review.save_draft(self.sku, "Cat Ball Red, Soft", ["ONE - a", "TWO - b"], "A ball.", ["kitten toy"])
+		[edit] = [e for e in review.history(self.sku) if e["kind"] == "edited"]
+		self.assertEqual(edit["actor"], frappe.utils.get_fullname(USER))
+		self.assertIn({"label": "Title", "before": "Cat Ball Red", "after": "Cat Ball Red, Soft"}, edit["changes"])
+		# The bullet kept is not a change; the one added is.
+		self.assertIn({"label": "Bullets", "added": ["TWO - b"], "removed": []}, edit["changes"])
+		self.assertFalse([c for c in edit["changes"] if c["label"] == "Keywords"])
+
+	def test_the_change_log_shows_agent_runs_and_the_approval(self):
+		runs = [
+			{"at": "2026-12-01 10:00:00", "error": None, "skus": {}},
+			{"at": "2026-12-02 10:00:00", "error": None, "skus": {}, "feedback": ["c1", "c2"], "replies": {}},
+			{"at": "2026-12-02 11:00:00", "error": "listing copy failed", "skus": {}, "feedback": ["c3"]},
+		]
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "listing_runs", frappe.as_json(runs))
+		name = create.create("publish_listing", CUSTOMER, "to_list", {}, "test", sku=self.sku, sourcing_candidate=self.candidate.name).name
+		frappe.db.set_value(PROPOSAL, name, {"status": "Rejected", "decided_by": USER, "decided_on": "2026-12-03 09:00:00", "reject_reason": "Wrong brand"})
+		log = review.history(self.sku)
+		summaries = [(e["kind"], e["summary"]) for e in log if e["kind"] != "edited"]
+		self.assertIn(("revised", "Wrote a new draft from 2 comments"), summaries)
+		self.assertIn(("failed", "Couldn't write the draft"), summaries)
+		self.assertIn(("drafted", "Wrote the draft"), summaries)
+		rejected = next(e for e in log if e["kind"] == "rejected")
+		self.assertEqual((rejected["note"], rejected["actor"]), ("Wrong brand", frappe.utils.get_fullname(USER)))
+		# Newest first.
+		self.assertEqual(log, sorted(log, key=lambda e: frappe.utils.get_datetime(e["at"]), reverse=True))
 
 	def test_preview_reports_a_missing_main_photo(self):
 		frappe.db.set_value("Amazon Listing Image", {"parent": self.sku}, "is_main", 0)

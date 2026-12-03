@@ -1,0 +1,13 @@
+[
+ {
+  "doc_type": "Amazon Product Listing",
+  "doctype": "Property Setter",
+  "doctype_or_field": "DocType",
+  "is_system_generated": 0,
+  "module": "Sales Engine",
+  "name": "Amazon Product Listing-main-track_changes",
+  "property": "track_changes",
+  "property_type": "Check",
+  "value": "1"
+ }
+]

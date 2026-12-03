@@ -8,7 +8,7 @@ app_license = "agpl-3.0"
 # Sales Engine runs on the same site as Commerce and reads the Amazon connector directly.
 required_apps = ["alaiy_os", "alaiy_os_commerce", "alaiy_os_connector_amazon_sp_api"]
 
-fixtures = [{"dt": "Role", "filters": [["name", "in", ["Admin", "Operations", "Builder", "Executive View", "Store Agent"]]]}, {"dt": "Custom Field", "filters": [["name", "=", "Sales Order Item-ng_order_id"]]}]
+fixtures = [{"dt": "Role", "filters": [["name", "in", ["Admin", "Operations", "Builder", "Executive View", "Store Agent"]]]}, {"dt": "Custom Field", "filters": [["name", "=", "Sales Order Item-ng_order_id"]]}, {"dt": "Property Setter", "filters": [["name", "=", "Amazon Product Listing-main-track_changes"]]}]
 
 # Apps
 # ------------------

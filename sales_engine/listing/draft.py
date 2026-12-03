@@ -303,6 +303,8 @@ def draft(candidate, feedback=None):
 			{"image_url": image["url"], "original_url": image["original_url"], "is_main": image.get("is_main", 0)}
 			for image in pictures
 		])
+		# The change log shows this save as the Listing Agent's (review.change_log).
+		listing.flags.updater_reference = {"doctype": "Sourcing Candidate", "docname": candidate.name, "label": "Listing Agent"}
 		listing.save(ignore_permissions=True)
 		return listing
 
