@@ -132,6 +132,7 @@
   "image_model",
   "listing_brands",
   "column_listing",
+  "server_drafting",
   "listing_model",
   "listing_max_tokens",
   "listing_max_images",
@@ -906,6 +907,13 @@
   {
    "fieldname": "column_listing",
    "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "server_drafting",
+   "fieldtype": "Check",
+   "label": "Draft listings on the server",
+   "default": "0",
+   "description": "On: this site drafts listings with the Anthropic API. Off: each person's Claude drafts them through the connector, and approved products wait as Waiting for Claude."
   },
   {
    "fieldname": "listing_model",

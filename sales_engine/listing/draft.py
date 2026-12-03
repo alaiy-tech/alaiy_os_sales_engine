@@ -24,6 +24,7 @@ THEMES = {
 
 
 PARTS = {"SIZE_COLOR": {"COLOR", "SIZE"}}
+MIN_PHOTOS = 6
 
 
 class NeedsBrand(ValueError):
@@ -94,6 +95,9 @@ def item_values(item):
 
 
 def queue(candidate):
+	if not frappe.db.get_single_value("Sales Engine Settings", "server_drafting"):
+		frappe.db.set_value("Sourcing Candidate", candidate, "listing_status", "Waiting for Claude")
+		return
 	frappe.db.set_value("Sourcing Candidate", candidate, "listing_status", "Drafting")
 	frappe.enqueue(
 		"sales_engine.listing.draft.run",
@@ -140,7 +144,7 @@ def record(candidate, run_log):
 	frappe.db.set_value("Sourcing Candidate", candidate, "listing_runs", frappe.as_json(runs))
 
 
-def draft(candidate):
+def gather(candidate, load=True):
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_country_of_origin")
 	brands = [{"brand": row.brand, "covers": row.covers} for row in settings.listing_brands]
@@ -172,7 +176,7 @@ def draft(candidate):
 			if url not in by_url:
 				by_url[url] = {"url": url, "variants": []}
 				photos.append(by_url[url])
-	unloaded = [p["url"] for p in photos if not claude.image_bytes(p["url"], settings.request_timeout_s)]
+	unloaded = [p["url"] for p in photos if not claude.image_bytes(p["url"], settings.request_timeout_s)] if load else []
 	photos = [p for p in photos if p["url"] not in unloaded][: settings.listing_max_images]
 
 	first = sources[rows[0].variant_id]
@@ -186,10 +190,38 @@ def draft(candidate):
 	}
 	if not candidate.listing_brand:
 		product["brands"] = brands
+	return {"settings": settings, "gates": gates, "brands": brands, "rows": rows, "photos": photos, "unloaded": unloaded, "product": product, "first": first}
+
+
+def draft(candidate):
+	gathered = gather(candidate)
+	photos = gathered["photos"]
 	labels = [label(n, p["variants"]) for n, p in enumerate(photos, 1)]
-	reply, problems = copy.write(product, list(zip(labels, [p["url"] for p in photos])))
+	reply, problems = copy.write(gathered["product"], list(zip(labels, [p["url"] for p in photos])))
 	if not reply:
 		raise ValueError("listing copy failed: " + "; ".join(problems))
+	return write_draft(candidate, gathered, reply, problems)
+
+
+def save_claude_draft(candidate, reply):
+	doc = frappe.get_doc("Sourcing Candidate", candidate)
+	reply = frappe.parse_json(reply) if isinstance(reply, str) else dict(reply or {})
+	notes = [f"Claude: {reply['verdict']}"] if reply.get("verdict") else []
+	notes += [f"Blocker: {text}" for text in reply.get("blockers") or []]
+	notes += [f"Question: {text}" for text in reply.get("open_questions") or []]
+	skus, log = write_draft(doc, gather(doc, load=False), reply, notes, edit=False)
+	ask_approval(doc, parent_sku(doc) if len(skus) > 1 else skus[0])
+	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Drafted", "listing_error": None})
+	record(candidate, {"at": str(now_datetime()), "error": None, "skus": log, "by": frappe.session.user})
+	customer, items = frappe.db.get_value("Sourcing Candidate", candidate, ["customer", "listing_items"])
+	for item in (items or "").split():
+		update_listing_status(customer, item)
+	return {"skus": skus, "needs_photos": frappe.db.get_value("Sourcing Candidate", candidate, "needs_photos")}
+
+
+def write_draft(candidate, gathered, reply, problems, edit=True):
+	settings, gates, brands, rows = gathered["settings"], gathered["gates"], gathered["brands"], gathered["rows"]
+	photos, unloaded, first = gathered["photos"], gathered["unloaded"], gathered["first"]
 	brand = candidate.listing_brand or reply.get("brand")
 	if brand == "none":
 		raise NeedsBrand(f"This product fits none of your brands ({', '.join(b['brand'] for b in brands)}). Pick the brand to list it under.")
@@ -207,8 +239,11 @@ def draft(candidate):
 			not_listable = f"Not listable: another brand on the product (photo {n})"
 		if use not in ("variant_main", "gallery"):
 			continue
+		if not edit and action == "clean":
+			photo_notes.append(f"Photo {n} needs an edit: {entry.get('remove') or 'text or marks over the photo'}")
+			continue
 		main = use == "variant_main" and photo["variants"]
-		asked = [images.WHITE] if main else []
+		asked = [images.WHITE] if main and edit else []
 		if action == "clean":
 			asked.append("Remove: " + (entry.get("remove") or ""))
 		image = {"url": photo["url"], "original_url": None}
@@ -231,6 +266,13 @@ def draft(candidate):
 				mains[variant_id] = image
 		else:
 			gallery.append(image)
+
+	if not edit:
+		usable = len({image["url"] for image in mains.values()} | {image["url"] for image in gallery})
+		short = usable < MIN_PHOTOS or any(row.variant_id not in mains for row in rows)
+		if short:
+			photo_notes.append(f"Needs photos: {usable} of {MIN_PHOTOS} usable.")
+		frappe.db.set_value("Sourcing Candidate", candidate.name, "needs_photos", 1 if short else 0)
 
 	type_note = "No product type found"
 	similar = next((row.similar_asin for row in rows if row.similar_asin), None)

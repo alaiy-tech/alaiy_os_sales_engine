@@ -14,6 +14,7 @@ VERTEX_KEY = {"type": "service_account", "project_id": "vertex-test-project", "c
 CATALOGUE_API = "Supplier Catalogue API Settings"
 SETTINGS = {
 	"store_connection": STORE,
+	"server_drafting": 1,
 	"request_timeout_s": 5,
 	"products_per_category": 10,
 	"shown_per_night": 10,

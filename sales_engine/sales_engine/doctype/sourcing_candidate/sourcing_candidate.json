@@ -29,6 +29,7 @@
   "decided_on",
   "reject_reason",
   "listing_status",
+  "needs_photos",
   "listing_error",
   "listing_brand",
   "listing_items",
@@ -182,10 +183,17 @@
    "fieldname": "listing_status",
    "fieldtype": "Select",
    "label": "Listing status",
-   "options": "\nDrafting\nDrafted\nFailed\nNeeds brand",
+   "options": "\nDrafting\nWaiting for Claude\nDrafted\nFailed\nNeeds brand",
    "in_list_view": 1,
    "read_only": 1,
    "description": "The Amazon listing draft for a new listing."
+  },
+  {
+   "fieldname": "needs_photos",
+   "fieldtype": "Check",
+   "label": "Needs photos",
+   "read_only": 1,
+   "description": "Fewer than 6 usable photos, or a variant without its own main photo."
   },
   {
    "fieldname": "listing_error",
