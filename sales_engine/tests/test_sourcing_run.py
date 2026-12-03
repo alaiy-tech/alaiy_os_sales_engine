@@ -52,19 +52,15 @@ class TestSourcingRun(IntegrationTestCase):
 		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
-	def test_rank_drafts_a_shown_new_listing_once(self):
+	def test_rank_drafts_nothing(self):
 		set_single("Sales Engine Settings", {"shown_per_night": 3})
-		gap, joins, drafted = priced("4701", 300), priced("4702", 200), priced("4703", 100)
+		gap = priced("4701", 300)
 		frappe.db.set_value("Sourcing Candidate", gap.name, "new_listing", 1)
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": gap.name}, "new_listing", 1)
-		frappe.db.set_value("Sourcing Candidate", drafted.name, {"new_listing": 1, "listing_status": "Drafted"})
-		frappe.db.set_value("Sourcing Candidate Variant", {"parent": drafted.name}, "new_listing", 1)
 		with patch("frappe.enqueue") as enqueue:
 			rank.run(new_run())
-		self.assertEqual([c.kwargs["candidate"] for c in enqueue.call_args_list], [gap.name])
-		self.assertEqual(enqueue.call_args.args[0], "sales_engine.listing.draft.run")
-		self.assertEqual(frappe.db.get_value("Sourcing Candidate", gap.name, ["status", "listing_status"]), ("Shown", "Drafting"))
-		self.assertFalse(frappe.db.get_value("Sourcing Candidate", joins.name, "listing_status"))
+		enqueue.assert_not_called()
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", gap.name, ["status", "listing_status"]), ("Shown", ""))
 
 	def test_rank_clears_a_new_listing_flag_whose_variants_were_dropped(self):
 		stale = priced("4704", 300)

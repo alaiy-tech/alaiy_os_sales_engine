@@ -38,6 +38,7 @@
   "section_offer",
   "stock_buffer",
   "max_listed_qty",
+  "listed_qty",
   "fulfillment_channel",
   "column_offer",
   "reshow_days"
@@ -230,6 +231,12 @@
    "label": "Maximum listed quantity"
   },
   {
+   "fieldname": "listed_qty",
+   "fieldtype": "Int",
+   "label": "Listed quantity without supplier stock",
+   "description": "The quantity a listing shows on Amazon when the supplier gives no stock (NayaGlobal gives none). The stock job sends it again after a sale."
+  },
+  {
    "fieldname": "fulfillment_channel",
    "fieldtype": "Data",
    "label": "Fulfillment Channel",
@@ -247,7 +254,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-01 15:29:44.328809",
+ "modified": "2026-12-02 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Gates",

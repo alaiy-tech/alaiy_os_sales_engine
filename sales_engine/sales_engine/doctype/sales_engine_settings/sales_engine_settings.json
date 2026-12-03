@@ -101,6 +101,7 @@
   "proposals_per_day",
   "rank_pool_size",
   "rank_batch_size",
+  "rank_max_tokens",
   "recompute_days",
   "commerce_section",
   "max_live_products",
@@ -129,7 +130,7 @@
   "section_listing",
   "vertex_service_account_key",
   "image_model",
-  "listing_brand",
+  "listing_brands",
   "column_listing",
   "listing_model",
   "listing_max_tokens",
@@ -737,6 +738,13 @@
    "label": "Rank: batch size"
   },
   {
+   "default": "16000",
+   "description": "Cap on each rank reply, thinking included. A batch needs room for a reason and signals per product.",
+   "fieldname": "rank_max_tokens",
+   "fieldtype": "Int",
+   "label": "Rank: reply token limit"
+  },
+  {
    "fieldname": "recompute_days",
    "fieldtype": "Int",
    "label": "Measure: recompute window (days)"
@@ -889,10 +897,11 @@
    "default": "gemini-3-pro-image"
   },
   {
-   "fieldname": "listing_brand",
-   "fieldtype": "Data",
-   "label": "Listing brand",
-   "description": "Empty until the brand is decided. Draft again adds it to titles."
+   "fieldname": "listing_brands",
+   "fieldtype": "Table",
+   "label": "Listing brands",
+   "options": "Listing Brand",
+   "description": "The retailer's brands. The listing writer picks one for each product; when none fits, the retailer is asked."
   },
   {
    "fieldname": "column_listing",
@@ -932,7 +941,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-01 13:00:00.000000",
+ "modified": "2026-12-02 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Settings",

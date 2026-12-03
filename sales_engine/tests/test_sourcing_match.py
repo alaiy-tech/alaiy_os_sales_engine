@@ -6,7 +6,7 @@ from frappe.tests import IntegrationTestCase
 
 from sales_engine.sourcing import amazon, lens, match
 from sales_engine.sourcing.common import NotSet
-from sales_engine.tests.sourcing_fixtures import STORE, gated, new_run, no_commit, product, set_single, set_up_store, variant
+from sales_engine.tests.sourcing_fixtures import STORE, gated, new_run, no_commit, product, set_brands, set_single, set_up_store, variant
 
 BALL = product("7001", [variant("61", "Red"), variant("62", "Blue"), variant("63", "Green")])
 P61, P62, P63, GALLERY = (f"https://img.example.test/{n}.jpg" for n in ("61", "62", "63", "7001"))
@@ -281,7 +281,7 @@ class TestSourcingMatch(IntegrationTestCase):
 		self.assertIn("Petco", fail.reason)
 
 	def test_generic_in_any_case_and_our_own_brand_pass(self):
-		set_single("Sales Engine Settings", {"listing_brand": "Naya Pets"})
+		set_brands(("Naya Pets", "Pet toys"))
 		candidate = self.matched({P61: RESULTS, P63: [found("B0GRN", by=P63)]}, [CHOSEN, pairs(("61", "B0RED")), judge("B0GRN"), pairs(("63", "B0GRN"))], family=branded({"B0RED": " GENERIC ", "B0GRN": "naya pets"}))
 		rows = self.rows(candidate)
 		self.assertEqual((rows["61"].passed, rows["63"].passed), (1, 1))
@@ -326,7 +326,7 @@ class TestSourcingMatch(IntegrationTestCase):
 	def test_cat_ball_sells_three_on_the_family_and_drafts_a_family_of_two(self):
 		from sales_engine.listing import draft
 		from sales_engine.sourcing import demand, price
-		from sales_engine.tests.test_listing_draft import reply, store_connection
+		from sales_engine.tests.test_listing_draft import reply, schema, store_connection
 		from sales_engine.tests.test_sourcing_demand import keepa_product
 
 		candidate = self.cat_ball()
@@ -353,6 +353,7 @@ class TestSourcingMatch(IntegrationTestCase):
 			patch("sales_engine.listing.images.check", return_value=(True, "")),
 			patch("sales_engine.sourcing.claude.image_bytes", return_value=(b"jpeg", "image/jpeg")),
 			patch("sales_engine.sourcing.amazon.read_items", return_value=[{"asin": "B0BLU", "productTypes": [{"productType": "PET_TOY"}]}]),
+			patch("alaiy_os_connector_amazon_sp_api.spapi.product_types.get_definition", return_value=schema()),
 		):
 			skus, _ = draft.draft(candidate)
 		self.assertEqual(skus, [rows["74"].item, rows["75"].item])

@@ -25,6 +25,7 @@ class TestListingReview(IntegrationTestCase):
 		store_connection()
 		set_role_permissions()
 		make_retailer_user(USER, CUSTOMER)
+		frappe.get_doc("User", USER).add_roles("Admin")
 		self.candidate = gap_with_items()
 		self.sku = next(row.item for row in self.candidate.variants if row.variant_id == "31")
 		listings.draft_listing(
@@ -86,6 +87,14 @@ class TestListingReview(IntegrationTestCase):
 		call = {"function": "create_asin", "args": {"sku": self.sku}, "body": {"item_name": []}}
 		frappe.db.set_value(PROPOSAL, name, {"status": "Applied", "dry_run": 1, "result": frappe.as_json(call)})
 		self.assertEqual(review.get_draft(self.sku)["proposal"], {"name": name, "status": "Applied", "result": call, "error": None, "dry_run": 1})
+
+	def test_a_retailer_who_is_not_an_admin_cannot_approve_a_new_listing(self):
+		self.publish_listing()
+		frappe.set_user("Administrator")
+		frappe.get_doc("User", USER).remove_roles("Admin")
+		frappe.set_user(USER)
+		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=READY):
+			self.assertRaises(frappe.PermissionError, review.approve, self.sku)
 
 	def test_approve_without_a_waiting_change_is_refused(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "No change waiting for this draft."):

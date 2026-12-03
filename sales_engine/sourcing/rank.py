@@ -8,7 +8,6 @@ from frappe.utils import now_datetime, today
 from langchain_core.messages import AIMessage, ToolMessage
 
 from sales_engine import merchant
-from sales_engine.listing import draft
 from sales_engine.sourcing.common import NO_DATA, NotSet, count, missing, note_error, required, retailer, save_live, stop, track
 from sales_engine.sourcing.product import variant_values
 from sales_engine.vendor.merchant_agent.fencing import MERCHANT_FENCE
@@ -42,13 +41,17 @@ class RejectedReply(ValueError):
 	pass
 
 
+class CutOff(ValueError):
+	pass
+
+
 RETRY = "\n\nYour last reply was not accepted: {why}. Reply again with the JSON object only."
 
 
 def run(run):
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "ranking_instructions")
-	unset = [field for field in ("rank_batch_size", "shown_per_night") if not settings.get(field)]
+	unset = [field for field in ("rank_batch_size", "shown_per_night", "rank_max_tokens") if not settings.get(field)]
 	if unset:
 		raise NotSet("not set: " + ", ".join(unset))
 	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": ["in", ["Priced", "Shown"]]}, order_by="creation asc", pluck="name")
@@ -73,7 +76,7 @@ def run(run):
 			save_live(run)
 			frappe.db.commit()
 	except Exception as error:
-		why = str(error) if isinstance(error, (RejectedReply, NotSet)) else frappe.get_traceback()
+		why = str(error) if isinstance(error, (RejectedReply, CutOff, NotSet)) else frappe.get_traceback()
 		note_error(run, f"rank: nothing shown tonight: {why}")
 		for candidate in candidates:
 			if candidate.status == "Shown":
@@ -100,8 +103,6 @@ def run(run):
 			candidate.rank = 0
 			count(run, "rank", "waiting")
 		candidate.save(ignore_permissions=True)
-		if candidate.status == "Shown" and candidate.new_listing and not candidate.listing_status:
-			draft.queue(candidate.name)
 		frappe.db.commit()
 
 
@@ -221,7 +222,7 @@ def ask_agent(prompt, web_search, record):
 	key = doc.get_password("anthropic_api_key", raise_exception=False)
 	if not key:
 		raise NotSet("not set: anthropic_api_key")
-	config = merchant.build_config(doc).model_copy(update={**RANK_CONFIG, "enable_web_search": web_search})
+	config = merchant.build_config(doc).model_copy(update={**RANK_CONFIG, "enable_web_search": web_search, "max_tokens": doc.rank_max_tokens})
 	agent = LangChainMerchantAgent(
 		backend=merchant.build_backend(config),
 		config=config,
@@ -244,6 +245,8 @@ def ask_agent(prompt, web_search, record):
 		record.tool_calls = frappe.as_json(tool_calls(history))
 	for message in reversed(history):
 		if isinstance(message, AIMessage):
+			if message.response_metadata.get("stop_reason") == "max_tokens":
+				raise CutOff(f"the reply was cut off at rank_max_tokens ({doc.rank_max_tokens}); raise it on /sales-engine-pipeline")
 			content = message.content if isinstance(message.content, list) else [{"type": "text", "text": message.content}]
 			text = "".join(block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text")
 			if text.strip():

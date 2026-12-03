@@ -53,9 +53,8 @@ class TestProposalRecords(IntegrationTestCase):
 		admins = set(frappe.get_all("Has Role", filters={"role": "Admin", "parenttype": "User"}, pluck="parent")) & set(
 			frappe.get_all("User", filters={"enabled": 1}, pluck="name")
 		)
-		settings = frappe.get_doc(SETTINGS)
-		settings.live_writes = 0
-		settings.save(ignore_permissions=True)
+		frappe.db.set_single_value(SETTINGS, "live_writes", 0)
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
 		with patch("sales_engine.sales_engine.doctype.sales_engine_settings.sales_engine_settings.frappe.sendmail") as sendmail:
 			settings = frappe.get_doc(SETTINGS)
 			settings.live_writes = 1

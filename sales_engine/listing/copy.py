@@ -7,8 +7,10 @@ ACTIONS = {"keep", "clean", "brand_on_product"}
 HAZARDOUS = {"no", "yes", "unsure"}
 
 
-def problems(reply, variant_ids, photo_count):
+def problems(reply, variant_ids, photo_count, brands=None):
 	found = []
+	if brands and reply.get("brand") not in [*brands, "none"]:
+		found.append(f"`brand` must be one of {', '.join(brands)} or none.")
 	titles = reply.get("title_per_variant")
 	titles = titles if isinstance(titles, dict) else {}
 	for variant_id in variant_ids:
@@ -54,6 +56,7 @@ def write(product, photos):
 	system = open(frappe.get_app_path("sales_engine", "listing", "prompt.md")).read()
 	user = frappe.as_json(product)
 	variant_ids = [v["variant_id"] for v in product["variants"]]
+	brands = [b["brand"] for b in product.get("brands") or []]
 	reply, found = {}, []
 	for attempt in range(2):
 		message = user if not attempt else user + "\n\nYour last reply had these problems; fix them:\n- " + "\n- ".join(found)
@@ -63,7 +66,9 @@ def write(product, photos):
 			found = found + [str(e)] if reply else [str(e)]
 			continue
 		reply = answer if isinstance(answer, dict) else {}
-		found = problems(reply, variant_ids, len(photos)) if reply else ["The reply was not a JSON object."]
+		if brands and reply.get("brand") == "none":
+			return reply, []
+		found = problems(reply, variant_ids, len(photos), brands) if reply else ["The reply was not a JSON object."]
 		if not found:
 			break
 	return reply, found

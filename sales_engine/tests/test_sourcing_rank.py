@@ -141,8 +141,8 @@ class TestSourcingRank(IntegrationTestCase):
 
 	def test_a_zero_batch_size_or_shown_count_stops_with_not_set(self):
 		waiting = priced("5601", 800)
-		for field in ("rank_batch_size", "shown_per_night"):
-			set_single("Sales Engine Settings", {"rank_batch_size": 20, "shown_per_night": 2, field: 0})
+		for field in ("rank_batch_size", "shown_per_night", "rank_max_tokens"):
+			set_single("Sales Engine Settings", {"rank_batch_size": 20, "shown_per_night": 2, "rank_max_tokens": 16000, field: 0})
 			with patch("sales_engine.sourcing.rank.ask_agent") as ask, self.assertRaisesRegex(NotSet, f"^not set: {field}$"):
 				rank.run(new_run())
 			ask.assert_not_called()
@@ -158,6 +158,34 @@ class TestSourcingRank(IntegrationTestCase):
 		changing = [name for name in seen["tools"] if name.startswith(("stage_", "present_")) or name in ("apply_change", "discard_change", "save_memory")]
 		self.assertEqual(changing, [])
 		self.assertNotIn("search_supplier_products", seen["tools"])
+
+	def test_the_rank_agent_replies_within_rank_max_tokens(self):
+		seen = {}
+
+		async def run_turn(agent, *, history, **kwargs):
+			seen["max_tokens"] = agent._llm.max_tokens
+			history.append(AIMessage(content='{"ranked": []}'))
+
+		set_single("Sales Engine Settings", {"max_tokens": 2048, "rank_max_tokens": 12000})
+		with patch("sales_engine.merchant.build_backend"), patch("sales_engine.merchant.runtime.LangChainMerchantAgent.run_turn", run_turn):
+			rank.ask_agent("Score these.", False, frappe.new_doc("Rank Agent Run"))
+		self.assertEqual(seen["max_tokens"], 12000)
+
+	def test_a_reply_cut_off_at_the_token_limit_names_the_setting(self):
+		cut = AIMessage(content='{"ranked": [{"candidate": "SC-1", "sco', response_metadata={"stop_reason": "max_tokens"})
+		with patch("sales_engine.merchant.build_backend"), patch("sales_engine.merchant.runtime.LangChainMerchantAgent.run_turn", fake_turn({}, [cut])):
+			with self.assertRaisesRegex(rank.CutOff, "rank_max_tokens"):
+				rank.ask_agent("Score these.", False, frappe.new_doc("Rank Agent Run"))
+
+	def test_a_cut_off_reply_is_not_retried_and_says_why(self):
+		waiting = priced("5901", 800)
+		run = new_run()
+		with patch("sales_engine.sourcing.rank.ask_agent", side_effect=rank.CutOff("the reply was cut off at rank_max_tokens (16000); raise it")) as ask:
+			rank.run(run)
+		self.assertEqual(ask.call_count, 1)
+		self.assertIn("rank: nothing shown tonight: the reply was cut off at rank_max_tokens", run.errors)
+		self.assertNotIn("Traceback", run.errors)
+		self.assertEqual(state(waiting), ("Priced", 0, 0))
 
 	def test_the_reply_is_the_last_ai_text_even_after_a_chips_call(self):
 		answer = '{"ranked": [{"candidate": "SC-1", "score": 70, "reason": "Sells", "signals": []}]}'

@@ -5,10 +5,9 @@ from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import apply, create, queue
 from sales_engine.sourcing import page
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store, shown
 from sales_engine.tests.test_proposal_apply import OFFER
 from sales_engine.tests.test_proposal_checks import PROPOSAL
-from sales_engine.tests.test_sourcing_approve import shown
 from sales_engine.tests.test_sourcing_page import show_fields
 from sales_engine.tests.test_sourcing_records import make_user
 
@@ -92,12 +91,14 @@ class TestProposalQueue(IntegrationTestCase):
 		frappe.set_user(self.retailer)
 		mine = {c["name"]: c for c in queue.changes()}
 		self.assertIn(pause, mine)
-		self.assertIn(publish, mine)
+		self.assertNotIn(publish, mine)
 		self.assertNotIn(price, mine)
 		self.assertNotIn(other, mine)
 		self.assertEqual(mine[pause]["title"], frappe.db.get_value("Item", self.sku, "item_name"))
-		self.assertEqual(mine[publish]["draft_url"], f"/channels/amazon/drafts/{self.unlisted}")
 		self.assertIsNone(mine[pause]["draft_url"])
+		frappe.set_user(self.admin)
+		self.assertEqual({c["name"]: c for c in queue.changes()}[publish]["draft_url"], f"/channels/amazon/drafts/{self.unlisted}")
+		frappe.set_user(self.retailer)
 
 		recent = {r["name"]: r for r in queue.recent()}
 		self.assertIn(price_rejected, recent)
@@ -121,7 +122,7 @@ class TestProposalQueue(IntegrationTestCase):
 		self.listing(self.unlisted)
 		frappe.get_doc({"doctype": "Amazon Listing Image", "name": f"{self.unlisted}-main", "parent": self.unlisted, "parenttype": "Amazon Product Listing", "parentfield": "images", "image_url": "/files/main.png", "is_main": 1}).db_insert()
 		price = self.make("price_change", {"price": 649}, status="Approved", decided_by=self.admin)
-		publish = self.make("publish_listing", {"fields": {}}, sku=self.unlisted, status="Approved", decided_by=self.retailer)
+		publish = self.make("publish_listing", {"fields": {}}, sku=self.unlisted, status="Approved", decided_by=self.admin)
 		apply.run(price)
 		apply.run(publish)
 		frappe.db.set_value("Amazon Product Listing", self.sku, "price", 649)

@@ -1,11 +1,13 @@
 import frappe
 from alaiy_os_commerce import channels
+from alaiy_os_commerce.alaiy_os_commerce.doctype.item_shortlist.item_shortlist import update_listing_status
 from alaiy_os_commerce.supplier_item import get_item_images
 from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings, product_types
 from frappe.utils import now_datetime
 
 from sales_engine.listing import copy, images
+from sales_engine.proposals import create
 from sales_engine.sourcing import amazon, claude
 from sales_engine.sourcing.common import NotSet, required
 
@@ -19,6 +21,13 @@ THEMES = {
 	"fragrant type": "SCENT",
 	"scent": "SCENT",
 }
+
+
+PARTS = {"SIZE_COLOR": {"COLOR", "SIZE"}}
+
+
+class NeedsBrand(ValueError):
+	pass
 
 
 def label(n, variants):
@@ -53,6 +62,16 @@ def variation_theme(rows):
 	if themes == {"SIZE", "COLOR"}:
 		return "SIZE_COLOR"
 	return themes.pop() if len(themes) == 1 else "STYLE"
+
+
+def amazon_theme(theme, product_type, schema):
+	name = (((schema or {}).get("properties") or {}).get("variation_theme") or {}).get("items", {}).get("properties", {}).get("name") or {}
+	retired = set((name.get("$lifecycle") or {}).get("enumDeprecated") or [])
+	wanted = PARTS.get(theme, {theme})
+	for option in name.get("enum") or []:
+		if option not in retired and set(option.split("/")) == wanted:
+			return option
+	raise ValueError(f"Amazon product type {product_type} has no variation theme for {' and '.join(sorted(wanted)).lower()}")
 
 
 def child_attributes(theme, options):
@@ -90,15 +109,29 @@ def run(candidate):
 	frappe.db.savepoint("listing_draft")
 	log = {}
 	try:
-		_, log = draft(frappe.get_doc("Sourcing Candidate", candidate))
+		doc = frappe.get_doc("Sourcing Candidate", candidate)
+		skus, log = draft(doc)
+		ask_approval(doc, parent_sku(doc) if len(skus) > 1 else skus[0])
 		values = {"listing_status": "Drafted", "listing_error": None}
+	except NeedsBrand as e:
+		frappe.db.rollback(save_point="listing_draft")
+		values = {"listing_status": "Needs brand", "listing_error": str(e)}
 	except Exception:
 		frappe.db.rollback(save_point="listing_draft")
 		frappe.log_error(f"Listing draft failed for {candidate}", frappe.get_traceback())
 		values = {"listing_status": "Failed", "listing_error": frappe.get_traceback().strip().splitlines()[-1]}
 	frappe.db.set_value("Sourcing Candidate", candidate, values)
 	record(candidate, {"at": str(now_datetime()), "error": values["listing_error"], "skus": log})
+	customer, items = frappe.db.get_value("Sourcing Candidate", candidate, ["customer", "listing_items"])
+	for item in (items or "").split():
+		update_listing_status(customer, item)
 	frappe.db.commit()
+
+
+def ask_approval(candidate, sku):
+	if frappe.db.exists("Sales Engine Proposal", {"kind": "publish_listing", "sku": sku, "status": ("in", ["Open", "Failed"])}):
+		return
+	create.create("publish_listing", candidate.customer, "to_list", {}, f"To list asked for {candidate.name}", sku=sku, sourcing_candidate=candidate.name)
 
 
 def record(candidate, run_log):
@@ -109,10 +142,14 @@ def record(candidate, run_log):
 
 def draft(candidate):
 	settings = frappe.get_single("Sales Engine Settings")
-	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_brand", "listing_country_of_origin")
+	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_country_of_origin")
+	brands = [{"brand": row.brand, "covers": row.covers} for row in settings.listing_brands]
+	if not brands:
+		raise NotSet("not set: listing_brands")
 	gates = frappe.get_single("Sourcing Gates")
 	required(gates, "fulfillment_channel")
-	rows = [row for row in candidate.variants if row.new_listing and (row.kept if candidate.status == "Approved" else row.passed)]
+	wanted = (candidate.listing_items or "").split()
+	rows = [row for row in candidate.variants if row.new_listing and row.passed and (not wanted or row.item in wanted)]
 	if not rows:
 		raise ValueError(f"{candidate.name} has no variants to draft")
 	unmade = [row.variant_id for row in rows if not row.item]
@@ -144,13 +181,21 @@ def draft(candidate):
 		"description": first.description,
 		"bullets": (first.bullet_points or "").splitlines(),
 		"specs": first.specs,
-		"brand": settings.listing_brand,
+		"brand": candidate.listing_brand or None,
 		"variants": [{"variant_id": row.variant_id, "options": frappe.parse_json(row.options or "{}")} for row in rows],
 	}
+	if not candidate.listing_brand:
+		product["brands"] = brands
 	labels = [label(n, p["variants"]) for n, p in enumerate(photos, 1)]
 	reply, problems = copy.write(product, list(zip(labels, [p["url"] for p in photos])))
 	if not reply:
 		raise ValueError("listing copy failed: " + "; ".join(problems))
+	brand = candidate.listing_brand or reply.get("brand")
+	if brand == "none":
+		raise NeedsBrand(f"This product fits none of your brands ({', '.join(b['brand'] for b in brands)}). Pick the brand to list it under.")
+	if brand not in [b["brand"] for b in brands]:
+		raise ValueError("listing copy picked no brand: " + "; ".join(problems))
+	frappe.db.set_value("Sourcing Candidate", candidate.name, "listing_brand", brand)
 
 	plan = {p.get("photo"): p for p in reply.get("photos") or [] if isinstance(p, dict)}
 	mains, gallery, not_listable = {}, [], None
@@ -191,6 +236,7 @@ def draft(candidate):
 	similar = next((row.similar_asin for row in rows if row.similar_asin), None)
 	titles = reply.get("title_per_variant") or {}
 	product_type = None
+	schema = None
 	with connections.using(settings.store_connection):
 		if similar:
 			items = amazon.read_items([similar])
@@ -202,6 +248,8 @@ def draft(candidate):
 			if suggested:
 				product_type = suggested[0]["product_type"]
 				type_note = "Product type suggested by Amazon from the title"
+		if len(rows) > 1 and product_type:
+			schema = product_types.get_definition(product_type)
 
 	marketplace = frappe.db.get_value("Amazon Connection", settings.store_connection, "primary_marketplace")
 	marketplace_id = frappe.db.get_value("Amazon Marketplace", marketplace, "marketplace_id") if marketplace else None
@@ -211,7 +259,7 @@ def draft(candidate):
 	shared = ([not_listable] if not_listable else []) + list(reply.get("needs_review") or []) + list(reply.get("notes") or []) + problems + photo_notes
 	common = {
 		"product_type": product_type,
-		"brand": settings.listing_brand,
+		"brand": brand,
 		"description": reply.get("description") or "",
 		"fulfillment_channel": gates.fulfillment_channel,
 	}
@@ -243,12 +291,16 @@ def draft(candidate):
 		listing.save(ignore_permissions=True)
 		return listing
 
-	parent, theme = None, None
+	parent, theme, family_theme = None, None, None
 	if len(rows) > 1:
 		theme = variation_theme(rows)
+		if not product_type:
+			raise ValueError("no product type, so no Amazon variation theme for the family")
+		family_theme = amazon_theme(theme, product_type, schema)
 		parent = parent_sku(candidate)
-		values = {**common, "title": titles.get(rows[0].variant_id) or "", "price": None, "quantity": 0, "is_variation_parent": 1, "variation_theme": theme}
-		write(parent, values, shared + [type_note], gallery, {})
+		values = {**common, "title": titles.get(rows[0].variant_id) or "", "price": None, "quantity": 0, "is_variation_parent": 1, "variation_theme": family_theme}
+		lead = [{**mains[rows[0].variant_id], "is_main": 1}] if rows[0].variant_id in mains else []
+		write(parent, values, shared + [type_note], lead + gallery, {})
 
 	skus, log = [], {}
 	for row in rows:
@@ -263,7 +315,7 @@ def draft(candidate):
 			"quantity": row.listed_qty or 0,
 			"product": row.item,
 			"parent_listing": parent,
-			"variation_theme": theme,
+			"variation_theme": family_theme,
 		}
 		main = [{**mains[row.variant_id], "is_main": 1}] if row.variant_id in mains else []
 		listing = write(row.item, values, notes, main + gallery, child_attributes(theme, frappe.parse_json(row.options or "{}")) if parent else {})

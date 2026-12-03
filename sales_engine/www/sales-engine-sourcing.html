@@ -64,7 +64,7 @@ pre { margin: 6px 0 0; padding: 8px; background: var(--paper); border: 1px solid
 	</div>
 </header>
 <main>
-	<h2>Products to decide</h2>
+	<h2>Products found</h2>
 	<div id="cards" class="list"><div class="empty">Loading…</div></div>
 	<h2>Changes to decide</h2>
 	<div id="changes" class="list"><div class="empty">Loading…</div></div>
@@ -96,7 +96,7 @@ async function call(method, args, post) {
 function variantTable(card) {
 	const t = el("table");
 	const head = el("tr");
-	const cols = ["Keep", "Variant"];
+	const cols = ["Variant"];
 	const v0 = card.variants[0] || {};
 	if ("stock" in v0) cols.push("Stock");
 	if ("asin" in v0) cols.push("Amazon variant", "Buy Box", "Offers");
@@ -108,8 +108,6 @@ function variantTable(card) {
 	for (const v of card.variants) {
 		const tr = el("tr");
 		tr.dataset.variant = v.variant_id;
-		const keep = el("input"); keep.type = "checkbox"; keep.checked = true; keep.className = "keep";
-		const k = el("td"); k.appendChild(keep); tr.appendChild(k);
 		tr.appendChild(el("td", null, Object.values(v.options || {}).join(" / ") || v.variant_id));
 		if ("stock" in v) tr.appendChild(el("td", null, num(v.stock)));
 		if ("asin" in v) {
@@ -133,7 +131,7 @@ function variantTable(card) {
 			tr.appendChild(el("td", null, v.lane || "—"));
 		}
 		if ("asp" in v) {
-			const p = el("td"); const input = el("input"); input.type = "number"; input.value = v.asp; input.className = "price"; input.dataset.launch = v.asp; p.appendChild(input);
+			const p = el("td", null, money(v.asp));
 			if (v.buy_box_message) p.appendChild(el("div", "facts", v.buy_box_message));
 			tr.appendChild(p);
 			tr.appendChild(el("td", null, money(v.sva)));
@@ -170,7 +168,7 @@ function render(card) {
 	if (card.ng_images) { const imgs = el("div", "imgs row"); card.ng_images.slice(0, 5).forEach((src) => { const i = el("img"); i.src = src; imgs.appendChild(i); }); top.appendChild(imgs); }
 	const facts = el("div", "facts");
 	facts.appendChild(el("div", null, "NayaGlobal product " + card.offer_id));
-	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing: Google Lens found no Amazon.in listing of the same item for the variants marked New listing. Their demand is judged on the closest similar item. The listing agent drafts them as one listing before you decide; approving publishes the ones you keep."));
+	if (card.new_listing) facts.appendChild(el("div", "pass", "New listing under the retailer's own brand. Their demand is judged on the closest similar item. Nothing is listed from here: the retailer shortlists it in Discover and presses To list, which drafts it for their Admin to approve."));
 	if ("ng_monthly_sales" in card) facts.appendChild(el("div", null, "Sold a month at NayaGlobal: " + num(card.ng_monthly_sales)));
 	if (card.ng_supplier_scores) facts.appendChild(el("div", null, "Supplier rating: " + (card.ng_supplier_scores.rating ?? "—")));
 	top.appendChild(facts);
@@ -189,47 +187,6 @@ function render(card) {
 		}
 		d.appendChild(t); box.appendChild(d);
 	}
-	const decide = el("div", "decide");
-	const tick = (text) => { const l = el("label"); const c = el("input"); c.type = "checkbox"; l.appendChild(c); l.appendChild(document.createTextNode(" " + text)); decide.appendChild(l); return c; };
-	const paired = tick(card.new_listing ? "The Amazon pairing and the new listing are right" : "Each variant is paired with the right Amazon variant");
-	const noApproval = tick("This product needs no Amazon approval");
-	const approve = el("button", "btn", "Approve");
-	const reason = el("input"); reason.type = "text"; reason.placeholder = "Reason, to reject";
-	const reject = el("button", "btn ghost", "Reject");
-	const msg = el("span", "msg");
-	[approve, reason, reject, msg].forEach((n) => decide.appendChild(n));
-	if (card.new_listing && card.listing_status !== "Drafted") {
-		approve.title = card.listing_status === "Drafting" ? "Wait for the draft before approving new-listing variants" : "New-listing variants need the draft first; matched variants can be approved now";
-	}
-	if (card.new_listing && card.listing_status !== "Drafting") {
-		const again = el("button", "btn plain", card.listing_status ? "Draft again" : "Draft the listing");
-		decide.insertBefore(again, msg);
-		again.onclick = async () => {
-			try {
-				await call("sourcing.approve.draft_again", { candidate: card.name }, true);
-				again.remove();
-				msg.className = "msg"; msg.textContent = "Drafting now; reload the page in a minute or two.";
-			} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
-		};
-	}
-	box.appendChild(decide);
-
-	approve.onclick = async () => {
-		const rows = [...box.querySelectorAll("tr[data-variant]")];
-		const keep = rows.filter((r) => r.querySelector(".keep").checked).map((r) => r.dataset.variant);
-		const prices = {};
-		rows.forEach((r) => { const p = r.querySelector(".price"); if (p && Number(p.value) !== Number(p.dataset.launch)) prices[r.dataset.variant] = Number(p.value); });
-		try {
-			const done = await call("sourcing.approve.approve", { candidate: card.name, keep, prices, paired_ok: paired.checked ? 1 : 0, no_approval_needed: noApproval.checked ? 1 : 0 }, true);
-			box.replaceChildren(el("div", "pass", "Approved: Items " + done.items.join(", ") + (card.new_listing ? ". Publishing the drafts now (a dry run unless live writes are on)." : ". The Amazon offers are prepared, not published.")));
-		} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
-	};
-	reject.onclick = async () => {
-		try {
-			await call("sourcing.approve.reject", { candidate: card.name, reason: reason.value }, true);
-			box.replaceChildren(el("div", "facts", "Rejected: " + reason.value));
-		} catch (e) { msg.className = "msg fail"; msg.textContent = e.message; }
-	};
 	return box;
 }
 
@@ -336,7 +293,7 @@ async function fill(id, method, draw, none) {
 }
 
 function loadRecent() { return fill("recent", "proposals.queue.recent", renderResult, "Nothing applied or rejected yet."); }
-fill("cards", "sourcing.page.cards", render, "Nothing to decide. Tonight's run will add products here.");
+fill("cards", "sourcing.page.cards", render, "No products yet. Tonight's run will add products here.");
 fill("changes", "proposals.queue.changes", renderChange, "No changes waiting for you.");
 loadRecent();
 </script>

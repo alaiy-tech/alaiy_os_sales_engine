@@ -5,9 +5,8 @@ from alaiy_os_commerce import catalogue_api
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import apply, create, decide, sources
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, FakeBuyerApi, Reply, no_commit, patched_api, set_single, set_up_store
+from sales_engine.tests.sourcing_fixtures import BALL, CUSTOMER, FakeBuyerApi, Reply, no_commit, patched_api, set_single, set_up_store, shown
 from sales_engine.tests.test_proposal_checks import PROPOSAL
-from sales_engine.tests.test_sourcing_approve import BALL, shown
 from sales_engine.tests.test_sourcing_records import make_user
 
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"

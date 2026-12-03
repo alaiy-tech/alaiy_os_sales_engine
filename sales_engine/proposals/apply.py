@@ -12,7 +12,7 @@ from sales_engine.sourcing.common import gap, required
 
 PROPOSAL = "Sales Engine Proposal"
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
-AS_ADMINISTRATOR = (f"{LISTINGS}.create_asin",)
+AS_ADMINISTRATOR = (f"{LISTINGS}.create_asin", f"{LISTINGS}.create_family")
 OFFER_FIELDS = ("asin", "product_type", "price", "quantity", "condition", "fulfillment_channel")
 NG_ORDER = "POST /v1/orders"
 LIVE_NOT_ALLOWED = "live writes are not allowed on this site (site config sales_engine_allow_live_writes)"
@@ -111,7 +111,8 @@ def build_call(proposal):
 			preview = listings.preview_asin_creation(sku)
 		if not preview["ready"]:
 			frappe.throw("; ".join(preview["blockers"]))
-		return {"function": f"{LISTINGS}.create_asin", "args": {"sku": sku}, "body": preview["attributes"]}
+		creating = "create_family" if frappe.db.get_value("Amazon Product Listing", sku, "is_variation_parent") else "create_asin"
+		return {"function": f"{LISTINGS}.{creating}", "args": {"sku": sku}, "body": preview["attributes"]}
 	if kind in ("place_ng_order", "restock_po"):
 		key = f"{frappe.local.site}:{proposal.sales_order_item if kind == 'place_ng_order' else proposal.name}"
 		body = order_body(payload["product_id"], payload["variant_id"], payload["quantity"], payload["shipping_mode"])

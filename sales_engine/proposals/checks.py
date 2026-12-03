@@ -17,6 +17,8 @@ def check(name, passed, reason):
 def decider_role(kind, payload):
 	if kind in ("price_change", "restock_po", "place_ng_order"):
 		return "Admin"
+	if kind == "publish_listing" and not payload.get("fields"):
+		return "Admin"
 	return "Operations"
 
 
@@ -81,12 +83,17 @@ def run(proposal):
 		if frappe.db.get_value("Amazon Product Listing", proposal.sku, "asin"):
 			return []
 		results = []
-		if not frappe.db.exists("Amazon Listing Image", {"parenttype": "Amazon Product Listing", "parent": proposal.sku, "is_main": 1}):
-			results.append(check("Main photo", False, NO_MAIN))
-		with as_administrator():
-			preview = listings.preview_asin_creation(proposal.sku)
-		if preview["ready"]:
-			return [*results, check("ASIN creation", True, "ready to create the ASIN")]
-		return [*results, check("ASIN creation", False, "; ".join(preview["blockers"]))]
+		children = frappe.get_all("Amazon Product Listing", {"parent_listing": proposal.sku}, pluck="name", order_by="name asc")
+		for sku in [proposal.sku, *children]:
+			which = f"{sku}: " if children and sku != proposal.sku else ""
+			if not frappe.db.exists("Amazon Listing Image", {"parenttype": "Amazon Product Listing", "parent": sku, "is_main": 1}):
+				results.append(check("Main photo", False, which + NO_MAIN))
+			with as_administrator():
+				preview = listings.preview_asin_creation(sku)
+			if preview["ready"]:
+				results.append(check("ASIN creation", True, which + "ready to create the ASIN"))
+			else:
+				results.append(check("ASIN creation", False, which + "; ".join(preview["blockers"])))
+		return results
 
 	return []

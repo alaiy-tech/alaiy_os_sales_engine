@@ -19,6 +19,7 @@ SETTINGS = {
 	"shown_per_night": 10,
 	"ranking_instructions": "Weigh what this store already sells well.",
 	"rank_batch_size": 20,
+	"rank_max_tokens": 16000,
 	"web_search_for_ranking": 1,
 	"run_hour": 1,
 	"run_timeout_s": 14400,
@@ -34,7 +35,6 @@ SETTINGS = {
 	"listing_max_tokens": 4000,
 	"listing_max_images": 6,
 	"image_model": "gemini-test-image",
-	"listing_brand": "Naya",
 	"listing_country_of_origin": "CN",
 }
 GATES = {
@@ -61,6 +61,7 @@ GATES = {
 	"price_cap": 1000,
 	"stock_buffer": 5,
 	"max_listed_qty": 30,
+	"listed_qty": 10,
 	"fulfillment_channel": "DEFAULT",
 	"reshow_days": 30,
 }
@@ -70,6 +71,13 @@ def set_single(doctype, values):
 	for field, value in values.items():
 		frappe.db.set_single_value(doctype, field, value)
 	frappe.clear_document_cache(doctype, doctype)
+
+
+def set_brands(*brands):
+	frappe.db.delete("Listing Brand", {"parent": "Sales Engine Settings"})
+	for n, (brand, covers) in enumerate(brands, 1):
+		frappe.get_doc({"doctype": "Listing Brand", "parent": "Sales Engine Settings", "parenttype": "Sales Engine Settings", "parentfield": "listing_brands", "brand": brand, "covers": covers, "idx": n}).db_insert()
+	frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
 
 
 def set_up_store():
@@ -82,6 +90,7 @@ def set_up_store():
 	if not frappe.db.exists("Retailer Channel", {"customer": CUSTOMER}):
 		frappe.get_doc({"doctype": "Retailer Channel", "customer": CUSTOMER, "marketplace": "Amazon", "connection": STORE}).insert(ignore_permissions=True)
 	set_single("Sales Engine Settings", SETTINGS)
+	set_brands(("Naya", "Pet toys"), ("BlueSailor", "Home improvement"))
 	catalogue = frappe.get_doc(CATALOGUE_API)
 	catalogue.update({"supplier": SUPPLIER, "base_url": "https://ng.example.test", "destination_country": "IN", "api_key": "ng_live_test", "shipping_mode": "CIF (Air)"})
 	catalogue.save(ignore_permissions=True)
@@ -216,3 +225,21 @@ def mariadb_commit():
 				pass
 
 	return patch("frappe.db.commit", side_effect=commit)
+
+
+PROPOSAL = "Sales Engine Proposal"
+APPLY_USER = "_test_proposal_apply@example.com"
+BALL = product("2001", [variant("21", "Red", stock=50), variant("22", "Green", stock=12)])
+DETAIL = {"id": 2001, "variants": [{"id": 21, "stock": 50}, {"id": 22, "stock": 12}]}
+
+
+def shown():
+	from sales_engine.sourcing import price
+
+	candidate = gated(BALL)
+	candidate.status = "Shown"
+	for row, asin in zip(candidate.variants, ("B0RED", "B0GRN")):
+		row.update({"passed": 1, "asin": asin, "product_type": "PET_TOY", "buy_box": 693, "nlc": 270.3, "sva": 519.2, "asp": 649})
+		price.make_item(candidate, row)
+	candidate.save(ignore_permissions=True)
+	return candidate

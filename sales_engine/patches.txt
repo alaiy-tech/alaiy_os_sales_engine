@@ -11,3 +11,6 @@ sales_engine.patches.web_search_for_ranking
 sales_engine.patches.supplier_options
 sales_engine.patches.variant_counts
 sales_engine.patches.demand_search_settings
+sales_engine.patches.rank_max_tokens
+sales_engine.patches.listing_brands
+sales_engine.patches.listed_qty

@@ -6,7 +6,7 @@ from frappe.tests import IntegrationTestCase
 from sales_engine.listing import draft, images
 from sales_engine.sourcing import page, price
 from sales_engine.sourcing.common import NotSet
-from sales_engine.tests.sourcing_fixtures import STORE, gated, no_commit, product, set_single, set_up_store, variant
+from sales_engine.tests.sourcing_fixtures import STORE, gated, no_commit, product, set_brands, set_single, set_up_store, variant
 
 CAT = product("3001", [variant("31", "Red"), variant("32", "Blue")])
 RED, BLUE, SHARED = "https://img.example.test/31.jpg", "https://img.example.test/32.jpg", "https://img.example.test/3001.jpg"
@@ -14,6 +14,7 @@ RED, BLUE, SHARED = "https://img.example.test/31.jpg", "https://img.example.test
 
 def reply(**changes):
 	value = {
+		"brand": "Naya",
 		"title_per_variant": {"31": "Cat Ball Red", "32": "Cat Ball Blue"},
 		"bullets": [f"POINT {n} - text" for n in range(1, 6)],
 		"description": "A ball that rolls.",
@@ -29,6 +30,13 @@ def reply(**changes):
 	}
 	value.update(changes)
 	return value
+
+
+THEMES = ["COLOR", "COLOR/SIZE", "SIZE", "SCENT", "STYLE", "SIZE_NAME"]
+
+
+def schema(themes=THEMES, retired=("SIZE_NAME",)):
+	return {"properties": {"variation_theme": {"items": {"properties": {"name": {"enum": list(themes), "$lifecycle": {"enumDeprecated": list(retired)}}}}}}}
 
 
 def store_connection():
@@ -77,10 +85,11 @@ class TestListingDraft(IntegrationTestCase):
 		self.live = patch("alaiy_os_connector_amazon_sp_api.spapi.listings.create_asin", side_effect=AssertionError("live"))
 		self.load = patch("sales_engine.sourcing.claude.image_bytes", return_value=(b"jpeg", "image/jpeg"))
 		self.preview = patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value={"ready": True, "blockers": []})
-		self.mocks = {name: p.start() for name, p in [("write", self.write), ("edit", self.edit), ("check", self.check), ("read", self.read), ("suggest", self.suggest), ("live", self.live), ("load", self.load), ("preview", self.preview)]}
+		self.schema = patch("alaiy_os_connector_amazon_sp_api.spapi.product_types.get_definition", return_value=schema())
+		self.mocks = {name: p.start() for name, p in [("write", self.write), ("edit", self.edit), ("check", self.check), ("read", self.read), ("suggest", self.suggest), ("live", self.live), ("load", self.load), ("preview", self.preview), ("schema", self.schema)]}
 
 	def tearDown(self):
-		for p in (self.write, self.edit, self.check, self.read, self.suggest, self.live, self.load, self.preview):
+		for p in (self.write, self.edit, self.check, self.read, self.suggest, self.live, self.load, self.preview, self.schema):
 			p.stop()
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
@@ -208,12 +217,34 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertEqual(len(row.images), 2)
 		self.assertEqual(len(row.bullet_points), 5)
 
-	def test_redraft_picks_up_the_brand(self):
+	def test_the_listing_writer_picks_the_brand_and_it_is_kept(self):
 		draft.draft(self.candidate)
-		set_single("Sales Engine Settings", {"listing_brand": "Naya"})
-		draft.draft(self.candidate)
+		product = self.mocks["write"].call_args.args[0]
+		self.assertIsNone(product["brand"])
+		self.assertEqual(product["brands"], [{"brand": "Naya", "covers": "Pet toys"}, {"brand": "BlueSailor", "covers": "Home improvement"}])
 		self.assertEqual(self.rows()["31"].brand, "Naya")
-		self.assertEqual(self.mocks["write"].call_args.args[0]["brand"], "Naya")
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_brand"), "Naya")
+
+	def test_a_chosen_brand_is_used_and_no_pick_is_asked_for(self):
+		self.candidate.db_set("listing_brand", "BlueSailor")
+		self.mocks["write"].return_value = (reply(brand=None), [])
+		draft.draft(self.candidate)
+		product = self.mocks["write"].call_args.args[0]
+		self.assertEqual(product["brand"], "BlueSailor")
+		self.assertNotIn("brands", product)
+		self.assertEqual(self.rows()["31"].brand, "BlueSailor")
+
+	def test_no_brand_fits_stops_at_needs_brand_and_drafts_nothing(self):
+		self.mocks["write"].return_value = ({"brand": "none"}, [])
+		draft.run(self.candidate.name)
+		status, error = frappe.db.get_value("Sourcing Candidate", self.candidate.name, ["listing_status", "listing_error"])
+		self.assertEqual(status, "Needs brand")
+		self.assertEqual(error, "This product fits none of your brands (Naya, BlueSailor). Pick the brand to list it under.")
+		self.assertEqual(self.rows(), {})
+
+	def test_a_reply_with_no_brand_fails_the_draft(self):
+		self.mocks["write"].return_value = (reply(brand=None), ["`brand` must be one of Naya, BlueSailor or none."])
+		self.assertRaisesRegex(ValueError, "no brand", draft.draft, self.candidate)
 
 	def test_country_of_origin_is_written(self):
 		draft.draft(self.candidate)
@@ -260,12 +291,12 @@ class TestListingDraft(IntegrationTestCase):
 		frappe.db.set_value("Amazon Connection", STORE, "primary_marketplace", None)
 		self.assertRaisesRegex(ValueError, "primary marketplace", draft.draft, self.candidate)
 
-	def test_empty_brand_or_country_stops_with_not_set(self):
-		for field in ("listing_brand", "listing_country_of_origin"):
-			set_single("Sales Engine Settings", {field: None})
-			self.assertRaisesRegex(NotSet, field, draft.draft, self.candidate)
-			frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
-			set_single("Sales Engine Settings", {field: "Naya"})
+	def test_empty_country_or_brands_stop_with_not_set(self):
+		set_single("Sales Engine Settings", {"listing_country_of_origin": None})
+		self.assertRaisesRegex(NotSet, "listing_country_of_origin", draft.draft, self.candidate)
+		set_single("Sales Engine Settings", {"listing_country_of_origin": "CN"})
+		set_brands()
+		self.assertRaisesRegex(NotSet, "not set: listing_brands", draft.draft, self.candidate)
 
 	def test_single_photo_product(self):
 		set_images(self.candidate, "31", [RED])
@@ -311,14 +342,14 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertEqual(list(self.rows()), ["31"])
 		self.assertEqual(len(skus), 1)
 
-	def test_after_approval_only_kept_variants_are_drafted(self):
-		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "status", "Approved")
-		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "31"}, "kept", 1)
+	def test_only_the_items_to_list_asked_for_are_drafted(self):
+		red = next(row.item for row in self.candidate.variants if row.variant_id == "31")
+		self.candidate.db_set("listing_items", red)
 		skus, _ = draft.draft(frappe.get_doc("Sourcing Candidate", self.candidate.name))
 		self.assertEqual(list(self.rows()), ["31"])
-		self.assertEqual(skus, [self.rows()["31"].name])
+		self.assertEqual(skus, [red])
 
-	def test_each_run_is_logged_on_the_candidate_and_makes_no_proposal(self):
+	def test_each_run_is_logged_on_the_candidate(self):
 		draft.run(self.candidate.name)
 		self.mocks["write"].side_effect = ValueError("no reply")
 		draft.run(self.candidate.name)
@@ -327,7 +358,22 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertEqual((sorted(runs[0]["skus"]), runs[0]["error"]), (sorted(row.name for row in self.rows().values()), None))
 		self.assertEqual(runs[1]["skus"], {})
 		self.assertIn("no reply", runs[1]["error"])
-		self.assertEqual(frappe.db.count("Sales Engine Proposal", {"sourcing_candidate": self.candidate.name}), 0)
+
+	def test_a_drafted_family_asks_the_admin_once_on_its_parent(self):
+		draft.run(self.candidate.name)
+		draft.run(self.candidate.name)
+		proposals = frappe.get_all("Sales Engine Proposal", {"sourcing_candidate": self.candidate.name}, ["kind", "sku", "status", "decider_role", "created_by_kind"])
+		self.assertEqual(len(proposals), 1)
+		self.assertEqual(
+			(proposals[0].kind, proposals[0].sku, proposals[0].status, proposals[0].decider_role, proposals[0].created_by_kind),
+			("publish_listing", draft.parent_sku(self.candidate), "Open", "Admin", "to_list"),
+		)
+
+	def test_a_single_draft_asks_on_its_own_sku(self):
+		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, "passed", 0)
+		draft.run(self.candidate.name)
+		red = next(row.item for row in self.candidate.variants if row.variant_id == "31")
+		self.assertEqual(frappe.get_all("Sales Engine Proposal", {"sourcing_candidate": self.candidate.name}, pluck="sku"), [red])
 
 	def test_the_log_has_the_model_and_the_photos_kept_and_dropped_per_sku(self):
 		self.mocks["check"].side_effect = lambda original, edited, asked: (False, "text still there") if original == BLUE else (True, "")
@@ -398,6 +444,24 @@ class TestListingDraft(IntegrationTestCase):
 			child = self.rows()[variant_id]
 			self.assertEqual((child.parent_listing, child.variation_theme, child.is_variation_parent, child.price), (parent.name, "COLOR", 0, 649))
 			self.assertEqual(frappe.parse_json(child.extra_attributes)["color"], [{"value": colour, "marketplace_id": "A21TJRUUN4KGV"}])
+
+	def test_the_family_theme_is_the_product_types_own_name(self):
+		for variant_id, colour, size in (("31", "Red", "S"), ("32", "Red", "M")):
+			frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": variant_id}, "options", frappe.as_json({"Color": colour, "Size": size}))
+		self.candidate.reload()
+		draft.draft(self.candidate)
+		self.assertEqual(frappe.db.get_value("Amazon Product Listing", draft.parent_sku(self.candidate), "variation_theme"), "COLOR/SIZE")
+		self.assertEqual(self.rows()["31"].variation_theme, "COLOR/SIZE")
+
+	def test_a_theme_the_product_type_lacks_stops_the_draft(self):
+		self.mocks["schema"].return_value = schema(themes=["SIZE", "COLOR_NAME"], retired=["COLOR_NAME"])
+		self.assertRaisesRegex(ValueError, "^Amazon product type PET_TOY has no variation theme for color$", draft.draft, self.candidate)
+
+	def test_the_parent_leads_with_the_first_variants_main_photo(self):
+		draft.draft(self.candidate)
+		parent = frappe.get_doc("Amazon Product Listing", draft.parent_sku(self.candidate))
+		mains = [image.image_url for image in parent.images if image.is_main]
+		self.assertEqual(mains, [next(image.image_url for image in self.rows()["31"].images if image.is_main)])
 
 	def test_one_new_variant_drafts_a_single_listing(self):
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "32"}, "passed", 0)

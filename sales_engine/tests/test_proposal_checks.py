@@ -4,9 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import checks, create, gates_version
-from sales_engine.sourcing import approve
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
-from sales_engine.tests.test_sourcing_approve import shown
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store, shown
 
 PROPOSAL = "Sales Engine Proposal"
 
@@ -134,16 +132,12 @@ class TestProposalChecks(IntegrationTestCase):
 		self.assertEqual(checks.decider_role("price_change", {"price": 599}), "Admin")
 		self.assertEqual(checks.decider_role("restock_po", {}), "Admin")
 		self.assertEqual(checks.decider_role("pause", {}), "Operations")
+		self.assertEqual(checks.decider_role("publish_listing", {}), "Admin")
+		self.assertEqual(checks.decider_role("publish_listing", {"fields": {"title": "Cat ball"}}), "Operations")
 		self.assertEqual(checks.decider_role("place_ng_order", {"cost": 900}), "Admin")
 		self.assertEqual(checks.decider_role("place_ng_order", {"cost": 1200}), "Admin")
 		set_single("Sourcing Gates", {"ng_order_operations_limit": None})
 		self.assertEqual(checks.decider_role("place_ng_order", {"cost": 900}), "Admin")
-
-	def test_existing_reprice_still_refuses(self):
-		self.assertRaisesRegex(frappe.ValidationError, "below the retailer's price", approve.reprice, self.red, 449, self.gates())
-		self.assertEqual(self.red.asp, 649)
-		approve.reprice(self.red, 659, self.gates())
-		self.assertEqual(self.red.asp, 659)
 
 	def test_list_product_without_a_sourced_row_is_refused(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "not a sourced SKU"):

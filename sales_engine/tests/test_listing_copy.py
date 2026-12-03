@@ -111,3 +111,29 @@ class TestListingCopy(UnitTestCase):
 		self.assertEqual(len(copy.problems(reply, IDS, 3)), 1)
 		reply["hazardous"] = "maybe"
 		self.assertEqual(len(copy.problems(reply, IDS, 3)), 1)
+
+
+BRANDS = [{"brand": "BLUETAILS", "covers": "Pet items"}, {"brand": "BlueSailor", "covers": "Home improvement"}]
+
+
+class TestBrandPick(UnitTestCase):
+	def test_a_reply_must_pick_one_of_the_brands_when_they_are_offered(self):
+		reply = good()
+		self.assertIn("`brand` must be one of BLUETAILS, BlueSailor or none.", copy.problems(reply, IDS, 3, ["BLUETAILS", "BlueSailor"]))
+		reply["brand"] = "Naya"
+		self.assertTrue(copy.problems(reply, IDS, 3, ["BLUETAILS", "BlueSailor"]))
+		reply["brand"] = "BLUETAILS"
+		self.assertEqual(copy.problems(reply, IDS, 3, ["BLUETAILS", "BlueSailor"]), [])
+
+	def test_no_brand_is_asked_for_when_none_are_offered(self):
+		self.assertEqual(copy.problems(good(), IDS, 3), [])
+
+	def test_none_fits_ends_the_call_without_the_other_checks(self):
+		with patch("sales_engine.sourcing.claude.ask", return_value={"brand": "none"}) as ask:
+			reply, problems = copy.write({**PRODUCT, "brand": None, "brands": BRANDS}, PHOTOS)
+		self.assertEqual((ask.call_count, reply, problems), (1, {"brand": "none"}, []))
+
+	def test_a_picked_brand_is_returned_with_the_copy(self):
+		with patch("sales_engine.sourcing.claude.ask", return_value={**good(), "brand": "BLUETAILS"}) as ask:
+			reply, problems = copy.write({**PRODUCT, "brand": None, "brands": BRANDS}, PHOTOS)
+		self.assertEqual((ask.call_count, reply["brand"], problems), (1, "BLUETAILS", []))

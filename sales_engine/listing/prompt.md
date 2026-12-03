@@ -20,8 +20,12 @@ and gallery photos are shared by all variants.
 ## BRAND
 
 The product data has a `brand`. When it is given, it opens every title, once, exactly as
-given. When it is null, no title has a brand: start with the primary product keyword.
-Never use the supplier's brand or any other brand.
+given. Never use the supplier's brand or any other brand.
+
+When `brand` is null, the product data has `brands`: the retailer's own brands, each with
+what it covers. Pick the one whose `covers` fits this product and put its name in `brand`
+in your reply, exactly as given; it then opens every title. When none of them fits the
+product, reply with only `{"brand": "none"}` and nothing else: the retailer will choose.
 
 ## TITLE
 
@@ -158,6 +162,7 @@ Reply with JSON only, nothing before or after it:
 
 ```
 {
+  "brand": "<the brand you picked from `brands`; leave this key out when `brand` was given>",
   "title_per_variant": {"<variant_id>": "<title>"},
   "bullets": ["<bullet 1>", "<bullet 2>", "<bullet 3>", "<bullet 4>", "<bullet 5>"],
   "description": "<description>",

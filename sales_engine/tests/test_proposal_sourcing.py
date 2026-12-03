@@ -6,8 +6,7 @@ from alaiy_os_commerce.tests.utils import pin_exchange_rate
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import apply, create, decide, sources
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, no_commit, set_single, set_up_store
-from sales_engine.tests.test_sourcing_approve import APPLY_USER, DETAIL, PROPOSAL, shown
+from sales_engine.tests.sourcing_fixtures import APPLY_USER, CUSTOMER, DETAIL, PROPOSAL, no_commit, set_single, set_up_store, shown
 
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
 

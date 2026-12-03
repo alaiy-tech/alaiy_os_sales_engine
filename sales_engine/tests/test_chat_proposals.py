@@ -8,9 +8,8 @@ from frappe.tests import IntegrationTestCase
 from sales_engine import api, merchant, pipeline
 from sales_engine.merchant.amazon_backend import AmazonMerchantBackend
 from sales_engine.sourcing.common import NotSet
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store, shown
 from sales_engine.tests.test_proposal_checks import PROPOSAL
-from sales_engine.tests.test_sourcing_approve import shown
 from sales_engine.tests.test_sourcing_records import make_user
 from sales_engine.vendor.merchant_agent import (
 	ChangeKind,

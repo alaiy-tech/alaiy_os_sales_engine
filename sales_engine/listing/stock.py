@@ -34,7 +34,7 @@ def paused(sku):
 
 def push_stock():
 	gates = frappe.get_single("Sourcing Gates")
-	required(gates, "stock_buffer", "max_listed_qty")
+	required(gates, "stock_buffer", "max_listed_qty", "listed_qty")
 	if not gates.max_listed_qty:
 		raise NotSet("not set: max_listed_qty")
 	items = frappe.get_all("Item", {"supplier": ("is", "set")}, pluck="name")
@@ -42,13 +42,15 @@ def push_stock():
 	if not items or not customers:
 		return {"sent": 0, "recorded": 0}
 	pools = pool(items)
+	unread = set(frappe.get_all("Item", {"name": ("in", items), "supplier_stock_read_at": ("is", "not set")}, pluck="name"))
 	gate_open = live.allowed()
 	result = {"sent": 0, "recorded": 0}
 	for row in channels.supplier_rows(customers, {"items": items, "state": "live"}):
 		if paused(row["sku"]):
 			continue
-		quantity = listed_quantity(pools[row["item"]], gates)
-		if quantity == last_quantity(row["name"], int(gate_open)):
+		quantity = gates.listed_qty if row["item"] in unread else listed_quantity(pools[row["item"]], gates)
+		# Amazon lowers a listing's quantity on each sale, so a sent quantity it no longer shows goes again.
+		if quantity == last_quantity(row["name"], int(gate_open)) and (not gate_open or row["quantity"] == quantity):
 			continue
 		push = frappe.get_doc({"doctype": PUSH, "item": row["item"], "customer": row["customer"], "listing": row["name"], "pool": pools[row["item"]], "quantity": quantity, "sent": 0})
 		if gate_open:

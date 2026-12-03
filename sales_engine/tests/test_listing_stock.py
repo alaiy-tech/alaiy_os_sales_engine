@@ -29,7 +29,7 @@ class TestListingStock(IntegrationTestCase):
 		set_single("Sales Engine Settings", {"live_writes": 1})
 		self.conf = patch.dict(frappe.local.conf, {"sales_engine_allow_live_writes": 1})
 		self.conf.start()
-		self.update = patch(f"{LISTINGS}.update_listing")
+		self.update = patch(f"{LISTINGS}.update_listing", side_effect=self.amazon_takes)
 		self.sent = self.update.start()
 		make_item(YELLOW, supplier_product_id="_TEST-STOCK-1", supplier_items=[{"supplier": SUPPLIER, "supplier_part_no": "_TEST-STOCK-1"}])
 		self.set_stock(12)
@@ -44,6 +44,10 @@ class TestListingStock(IntegrationTestCase):
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
+
+	def amazon_takes(self, sku, changes):
+		# As the connector does: an accepted change is written to the listing.
+		frappe.db.set_value("Amazon Product Listing", sku, "quantity", changes["quantity"])
 
 	def set_stock(self, quantity, read=True):
 		frappe.db.set_value("Item", YELLOW, {"supplier_stock": quantity, "supplier_stock_read_at": frappe.utils.now_datetime() if read else None}, update_modified=False)
@@ -84,14 +88,35 @@ class TestListingStock(IntegrationTestCase):
 		self.assertNotIn(f"{OWN}-A", self.quantities())
 		self.assertFalse(frappe.db.exists("Listing Stock Push", {"item": OWN}))
 
-	def test_unread_stock_lists_zero(self):
+	def test_without_supplier_stock_the_listed_quantity_setting_is_sent(self):
+		set_single("Sourcing Gates", {"listed_qty": 7})
 		self.set_stock(0, read=False)
 		stock.push_stock()
-		self.assertEqual(self.quantities(), {self.first: 0, self.second: 0})
+		self.assertEqual(self.quantities(), {self.first: 7, self.second: 7})
 		self.assertFalse(frappe.get_all("Listing Stock Push", {"item": YELLOW, "error": ("is", "set")}))
+
+	def test_a_sale_is_topped_back_up(self):
+		set_single("Sourcing Gates", {"listed_qty": 7})
+		self.set_stock(0, read=False)
+		stock.push_stock()
+		for sku in (self.first, self.second):
+			frappe.db.set_value("Amazon Product Listing", sku, "quantity", 7)
+		self.sent.reset_mock()
+		self.assertEqual(stock.push_stock(), {"sent": 0, "recorded": 0})
+		frappe.db.set_value("Amazon Product Listing", self.first, "quantity", 6)
+		stock.push_stock()
+		self.assertEqual(self.quantities(), {self.first: 7})
+
+	def test_no_listed_quantity_setting_stops_the_job(self):
+		set_single("Sourcing Gates", {"listed_qty": None})
+		with self.assertRaisesRegex(Exception, "not set: listed_qty"):
+			stock.push_stock()
+		self.sent.assert_not_called()
 
 	def test_unchanged_quantity_is_not_sent_again(self):
 		stock.push_stock()
+		for sku in (self.first, self.second):
+			frappe.db.set_value("Amazon Product Listing", sku, "quantity", 10)
 		self.sent.reset_mock()
 		self.set_stock(13)
 		stock.push_stock()
@@ -106,6 +131,7 @@ class TestListingStock(IntegrationTestCase):
 		def update(sku, changes):
 			if sku == self.first:
 				raise Exception("Amazon refused")
+			self.amazon_takes(sku, changes)
 
 		self.sent.side_effect = update
 		self.assertEqual(stock.push_stock(), {"sent": 1, "recorded": 1})
@@ -113,7 +139,7 @@ class TestListingStock(IntegrationTestCase):
 		self.assertEqual((rows[self.first].sent, rows[self.first].error), (0, "Amazon refused"))
 		self.assertEqual((rows[self.second].sent, rows[self.second].error), (1, None))
 		self.sent.reset_mock()
-		self.sent.side_effect = None
+		self.sent.side_effect = self.amazon_takes
 		self.assertEqual(stock.push_stock(), {"sent": 1, "recorded": 0})
 		self.assertEqual(self.quantities(), {self.first: 10})
 

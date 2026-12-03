@@ -4,9 +4,8 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import apply, checks, create, gates_version
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, STORE, no_commit, set_single, set_up_store
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, DETAIL, STORE, no_commit, set_single, set_up_store, shown
 from sales_engine.tests.test_proposal_checks import PROPOSAL
-from sales_engine.tests.test_sourcing_approve import DETAIL, shown
 from sales_engine.tests.test_sourcing_records import make_user
 
 LISTINGS = "alaiy_os_connector_amazon_sp_api.spapi.listings"
@@ -194,20 +193,41 @@ class TestProposalApply(IntegrationTestCase):
 
 	def test_publish_listing_without_a_main_photo_fails(self):
 		self.listing(self.sku, main_photo=False, listing_status="incomplete")
-		doc = self.applied(self.approved("publish_listing", {"fields": {}}))
+		doc = self.applied(self.approved("publish_listing", {"fields": {}}, decided_by=self.admin))
 		self.assertEqual((doc.status, doc.error), ("Failed", checks.NO_MAIN))
 		self.assertFalse(doc.result)
 
 	def test_publish_listing_without_an_asin_saves_the_body(self):
 		self.listing(self.sku, listing_status="incomplete")
-		doc = self.applied(self.approved("publish_listing", {"fields": {}}))
+		doc = self.applied(self.approved("publish_listing", {"fields": {}}, decided_by=self.admin))
 		self.assertEqual(doc.status, "Applied")
 		self.assertEqual(frappe.parse_json(doc.result), {"function": f"{LISTINGS}.create_asin", "args": {"sku": self.sku}, "body": self.preview["attributes"]})
 		self.mocks["create_asin"].assert_not_called()
 
+	def test_a_new_family_is_created_parent_first(self):
+		self.listing("2001-FAM", listing_status="incomplete", is_variation_parent=1)
+		self.listing(self.sku, listing_status="incomplete", parent_listing="2001-FAM")
+		doc = self.applied(self.approved("publish_listing", {}, sku="2001-FAM", decided_by=self.admin))
+		self.assertEqual(doc.status, "Applied")
+		self.assertEqual(frappe.parse_json(doc.result), {"function": f"{LISTINGS}.create_family", "args": {"sku": "2001-FAM"}, "body": self.preview["attributes"]})
+
+	def test_a_child_with_no_main_photo_stops_the_family(self):
+		self.listing("2001-FAM", listing_status="incomplete", is_variation_parent=1)
+		self.listing(self.sku, main_photo=False, listing_status="incomplete", parent_listing="2001-FAM")
+		doc = self.applied(self.approved("publish_listing", {}, sku="2001-FAM", decided_by=self.admin))
+		self.assertEqual((doc.status, doc.error), ("Failed", f"{self.sku}: {checks.NO_MAIN}"))
+
+	def test_a_child_amazon_would_refuse_stops_the_family(self):
+		self.listing("2001-FAM", listing_status="incomplete", is_variation_parent=1)
+		self.listing(self.sku, listing_status="incomplete", parent_listing="2001-FAM")
+		name = self.approved("publish_listing", {}, sku="2001-FAM", decided_by=self.admin)
+		self.mocks["preview"].side_effect = lambda sku: self.preview if sku == "2001-FAM" else {"ready": False, "blockers": ["No product type"], "attributes": {}}
+		doc = self.applied(name)
+		self.assertEqual((doc.status, doc.error), ("Failed", f"{self.sku}: No product type"))
+
 	def test_new_asin_with_blockers_fails_even_in_dry_run(self):
 		self.listing(self.sku, listing_status="incomplete")
-		name = self.approved("publish_listing", {"fields": {}})
+		name = self.approved("publish_listing", {"fields": {}}, decided_by=self.admin)
 		self.preview = {"ready": False, "blockers": ["No GTIN exemption"], "attributes": {}}
 		doc = self.applied(name)
 		self.assertEqual((doc.status, doc.error), ("Failed", "No GTIN exemption"))
@@ -226,7 +246,7 @@ class TestProposalApply(IntegrationTestCase):
 
 	def test_a_thrown_error_is_saved_as_its_message(self):
 		self.listing(self.sku, listing_status="incomplete")
-		name = self.approved("publish_listing", {"fields": {}})
+		name = self.approved("publish_listing", {"fields": {}}, decided_by=self.admin)
 		calls = iter([{"ready": True, "blockers": [], "attributes": {}}, {"ready": False, "blockers": ["No GTIN exemption"], "attributes": {}}])
 		self.mocks["preview"].side_effect = lambda sku: next(calls)
 		doc = self.applied(name)

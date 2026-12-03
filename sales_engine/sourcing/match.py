@@ -158,7 +158,7 @@ def asked(run, call, *args):
 
 
 def allowed(settings):
-	return {"", "generic"} | ({settings.listing_brand.strip().lower()} if settings.listing_brand else set())
+	return {"", "generic"} | {row.brand.strip().lower() for row in settings.listing_brands}
 
 
 def fail(candidate, rows, name, reason):

@@ -1,5 +1,5 @@
 import frappe
-from alaiy_os_commerce.permissions import allowed_customers
+from alaiy_os_commerce.permissions import RETAILER_ADMIN, allowed_customers
 
 from sales_engine.proposals import checks
 
@@ -11,7 +11,7 @@ def may_decide(decider_role, customer, user):
 	if "System Manager" in roles:
 		return True
 	if decider_role == "Admin":
-		return "Admin" in roles
+		return "Admin" in roles or (RETAILER_ADMIN in roles and customer in allowed_customers(user))
 	return "Retailer" in roles and customer in allowed_customers(user)
 
 

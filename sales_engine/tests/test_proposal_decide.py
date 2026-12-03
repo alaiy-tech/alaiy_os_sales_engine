@@ -4,9 +4,8 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from sales_engine.proposals import create, decide
-from sales_engine.tests.sourcing_fixtures import CUSTOMER, no_commit, set_single, set_up_store
+from sales_engine.tests.sourcing_fixtures import CUSTOMER, no_commit, set_single, set_up_store, shown
 from sales_engine.tests.test_proposal_checks import PROPOSAL
-from sales_engine.tests.test_sourcing_approve import shown
 from sales_engine.tests.test_sourcing_records import make_user
 
 
@@ -72,6 +71,16 @@ class TestProposalDecide(IntegrationTestCase):
 		proposal = self.make("price_change", {"price": 599})
 		frappe.set_user(self.retailer)
 		self.assertRaises(frappe.PermissionError, decide.decide, proposal.name, "approve")
+
+	def test_the_customers_retailer_admin_decides_an_admin_kind_and_no_other_customers(self):
+		team_admin = "_test_proposal_team_admin@example.com"
+		if not frappe.db.exists("User", team_admin):
+			frappe.get_doc({"doctype": "User", "email": team_admin, "first_name": "Team Admin", "send_welcome_email": 0, "roles": [{"role": "Retailer"}, {"role": "Retailer Admin"}]}).insert(ignore_permissions=True)
+		self.assertFalse(decide.may_decide("Admin", CUSTOMER, team_admin))
+		frappe.get_doc({"doctype": "User Permission", "user": team_admin, "allow": "Customer", "for_value": CUSTOMER}).insert(ignore_permissions=True)
+		frappe.clear_cache(user=team_admin)
+		self.assertTrue(decide.may_decide("Admin", CUSTOMER, team_admin))
+		self.assertFalse(decide.may_decide("Admin", CUSTOMER, self.retailer))
 
 	def test_approve_twice_is_refused(self):
 		proposal = self.make()
