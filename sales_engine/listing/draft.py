@@ -214,7 +214,11 @@ def save_claude_draft(candidate, reply):
 	notes += [f"Blocker: {text}" for text in reply.get("blockers") or []]
 	notes += [f"Question: {text}" for text in reply.get("open_questions") or []]
 	feedback = frappe.parse_json(doc.listing_feedback) if doc.listing_feedback else None
-	skus, log = write_draft(doc, gather(doc, load=False, feedback=feedback), reply, notes)
+	try:
+		skus, log = write_draft(doc, gather(doc, load=False, feedback=feedback), reply, notes)
+	except NeedsBrand as error:
+		frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Needs brand", "listing_error": str(error)})
+		return {"needs_brand": str(error)}
 	ask_approvals(doc, skus)
 	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Drafted", "listing_error": None, "listing_feedback": None})
 	record(candidate, with_feedback({"at": str(now_datetime()), "error": None, "skus": log, "by": frappe.session.user}, feedback, log))
@@ -236,7 +240,7 @@ def write_draft(candidate, gathered, reply, problems):
 	if brand == "none":
 		raise NeedsBrand(f"This product fits none of your brands ({', '.join(b['brand'] for b in brands)}). Pick the brand to list it under.")
 	if brand not in [b["brand"] for b in brands]:
-		raise ValueError("listing copy picked no brand: " + "; ".join(problems))
+		raise ValueError("the draft picked no brand: " + "; ".join(problems))
 	frappe.db.set_value("Sourcing Candidate", candidate.name, "listing_brand", brand)
 
 	plan = {p.get("photo"): p for p in reply.get("photos") or [] if isinstance(p, dict)}

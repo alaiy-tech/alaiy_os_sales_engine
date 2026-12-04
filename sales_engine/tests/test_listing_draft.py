@@ -251,8 +251,13 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertEqual(self.rows()["31"].brand, "BlueSailor")
 
 	def test_no_brand_fits_stops_with_needs_brand_and_drafts_nothing(self):
-		self.assertRaisesRegex(NeedsBrand, r"This product fits none of your brands \(Naya, BlueSailor\)\. Pick the brand to list it under\.", drafted, self.candidate, {"brand": "none"})
+		result = drafted(self.candidate, {"brand": "none"})
+		message = "This product fits none of your brands (Naya, BlueSailor). Pick the brand to list it under."
+		self.assertEqual(result, {"needs_brand": message})
+		status, error = frappe.db.get_value("Sourcing Candidate", self.candidate.name, ["listing_status", "listing_error"])
+		self.assertEqual((status, error), ("Needs brand", message))
 		self.assertEqual(self.rows(), {})
+		self.assertFalse(frappe.db.exists("Sales Engine Proposal", {"sourcing_candidate": self.candidate.name}))
 
 	def test_a_reply_with_no_brand_fails_the_draft(self):
 		self.assertRaisesRegex(ValueError, "no brand", drafted, self.candidate, reply(brand=None))

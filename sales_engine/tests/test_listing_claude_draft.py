@@ -81,9 +81,15 @@ class TestListingClaudeDraft(IntegrationTestCase):
 
 	def test_a_failed_claude_draft_raises_and_leaves_status(self):
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "listing_status", "Waiting for Claude")
-		with self.assertRaises(Exception):
+		with self.assertRaisesRegex(ValueError, "the draft picked no brand"):
 			draft.save_claude_draft(self.candidate.name, reply(brand="Nobody"))
 		self.assertEqual(self.candidate_value("listing_status"), "Waiting for Claude")
+
+	def test_brand_none_asks_the_person_to_pick(self):
+		result = draft.save_claude_draft(self.candidate.name, reply(brand="none"))
+		self.assertIn("fits none of your brands", result["needs_brand"])
+		self.assertEqual(self.candidate_value("listing_status"), "Needs brand")
+		self.assertEqual(self.candidate_value("listing_error"), result["needs_brand"])
 
 	def test_a_product_not_waiting_is_not_drafted_over(self):
 		draft.save_claude_draft(self.candidate.name, reply())
