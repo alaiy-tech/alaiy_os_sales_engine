@@ -65,9 +65,9 @@ def run(run):
 	for candidate in candidates:
 		candidate.new_listing = 1 if any(row.passed and row.new_listing for row in candidate.variants) else 0
 
-	# Scores are on a fixed rubric, so a product scored on an earlier night keeps its score: only products never
-	# scored are sent to the agent, and the same products are not paid for and judged again every night.
-	unscored = [candidate for candidate in candidates if not candidate.ranked_on]
+	reshow = add_days(now_datetime(), -(frappe.get_single("Sourcing Gates").reshow_days or 0))
+	# Only new products, and those scored before reshow_days, are sent to the agent.
+	unscored = [candidate for candidate in candidates if not candidate.ranked_on or get_datetime(candidate.ranked_on) < reshow]
 	ranked = {}
 	failures = []
 	track(run, "rank", total=len(unscored), done=0)
@@ -75,16 +75,9 @@ def run(run):
 		batch = unscored[start : start + settings.rank_batch_size]
 		try:
 			entries = ask(settings, batch, run)
-		except (RejectedReply, CutOff) as error:
-			# One bad reply loses only its own batch: those products stay waiting, unscored, for the next run.
-			failures.append(str(error))
-			count(run, "rank", "not scored", len(batch))
 		except Exception as error:
-			# The agent itself failed (down, timed out, not set up): asking again for the next batches would fail
-			# the same way, so stop asking; every product not scored waits for the next run.
-			failures.append(str(error) if isinstance(error, NotSet) else frappe.get_traceback())
-			count(run, "rank", "not scored", len(unscored) - start)
-			break
+			failures.append(str(error) if isinstance(error, (RejectedReply, CutOff, NotSet)) else frappe.get_traceback())
+			count(run, "rank", "not scored", len(batch))
 		else:
 			for entry in entries:
 				ranked[entry["candidate"]] = entry
@@ -113,9 +106,7 @@ def run(run):
 			candidate.ranked_on = now_datetime()
 	scored = [candidate for candidate in candidates if candidate.ranked_on]
 	scored.sort(key=lambda candidate: (-(candidate.agent_score or 0), lowest_asp(candidate)))
-	# A product shown on an earlier night is not shown again until reshow_days have passed, so each night
-	# surfaces new products instead of the same top scorers.
-	reshow = add_days(now_datetime(), -(frappe.get_single("Sourcing Gates").reshow_days or 0))
+	# A product shown recently waits reshow_days before it is shown again.
 	eligible = [candidate for candidate in scored if not candidate.shown_on or get_datetime(candidate.shown_on) < reshow]
 	shown = {candidate.name: position for position, candidate in enumerate(eligible[: settings.shown_per_night], start=1)}
 	for candidate in candidates:

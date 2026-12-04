@@ -134,7 +134,7 @@ def start(products=None, started_by=None, exact_match=0, skip_retry=0):
 		frappe.db.commit()
 
 	shown = frappe.db.count("Sourcing Candidate", {"last_run": run.name, "status": "Shown"})
-	# A product that errored was noted on the run and skipped; only a step that stopped as a whole fails the run.
+	# Only a step that failed as a whole fails the run.
 	run.status = "Failed" if run.flags.step_failed else "Done"
 	run.finished = now_datetime()
 	run.current_step = None
@@ -182,8 +182,7 @@ def latest():
 
 
 def retry_stopped(run):
-	# A product stopped for missing data is checked again only once the recheck window has passed, so the
-	# same products are not re-read and re-judged on every run.
+	# A stopped product is checked again only after recheck_after_days.
 	filters = {"customer": retailer(), "status": "Stopped", "retry": 1}
 	cutoff = recheck_cutoff()
 	if cutoff:
@@ -193,14 +192,14 @@ def retry_stopped(run):
 	for name in names:
 		frappe.db.savepoint("sourcing_candidate")
 		try:
-			retried = retry_one(run, frappe.get_doc("Sourcing Candidate", name))
+			retry_one(run, frappe.get_doc("Sourcing Candidate", name))
 		except Exception:
 			frappe.db.rollback(save_point="sourcing_candidate")
 			offer_id = frappe.db.get_value("Sourcing Candidate", name, "offer_id")
 			note_error(run, f"retry: product {offer_id}: {frappe.get_traceback()}")
 			count(run, "retry", "error")
 		else:
-			count(run, "retry", "retried" if retried else "unchanged")
+			count(run, "retry", "retried")
 		advance(run, "retry")
 		frappe.db.commit()
 
@@ -210,13 +209,7 @@ def retry_one(run, candidate):
 	step = candidate.stopped_step
 	candidate.last_run = run.name
 	if step == "gates":
-		before = frappe.parse_json(candidate.product_data or "{}")
 		pull.refresh(candidate)
-		if frappe.parse_json(candidate.product_data) == before:
-			# NayaGlobal still gives the same data, so the gates would stop it for the same reason: keep it
-			# stopped and start its recheck window again.
-			candidate.save(ignore_permissions=True)
-			return False
 	dropped = {row.variant_id for row in candidate.checks if row.step == step and row.result != "pass" and row.variant_id}
 	for row in candidate.variants:
 		if row.variant_id in dropped:
@@ -227,7 +220,6 @@ def retry_one(run, candidate):
 	candidate.stopped_step = None
 	candidate.retry = 0
 	candidate.save(ignore_permissions=True)
-	return True
 
 
 def alert(run, shown):

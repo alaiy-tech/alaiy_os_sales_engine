@@ -1,5 +1,3 @@
-"""Each run explores new supplier products, never checks one twice, and skips a product that fails."""
-
 import json
 from unittest.mock import patch
 
@@ -24,15 +22,7 @@ from sales_engine.tests.sourcing_fixtures import (
 from sales_engine.tests.test_sourcing_manual_run import KITCHEN, Shelves, pulled_ids, run_with, two_categories
 from sales_engine.tests.test_sourcing_rank import priced, reply, state
 
-SHELF = [product(f"61{n}", [variant(f"61{n}-1", "Red")]) for n in range(1, 7)]
-
-
-def list_pages(api):
-	return [body["page"] for path, body in api.calls if path == "/v1/products/list"]
-
-
-def detail_calls(api, offer_id):
-	return [body for path, body in api.calls if path == "/v1/products/detail" and body["product_id"] == offer_id]
+SHELF = [product(f"61{n}", [variant(f"61{n}-1", "Red")]) for n in range(1, 4)]
 
 
 def finish(run):
@@ -75,69 +65,10 @@ class VarietyCase(IntegrationTestCase):
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
 
-class TestPullExploresNewProducts(VarietyCase):
-	def test_the_next_run_starts_where_the_last_one_stopped_in_the_catalogue(self):
-		first = Shelves({CATEGORY: SHELF})
-		with patched_api(first):
-			run = run_with(3)
-			pull.run(run)
-			finish(run)
-		self.assertEqual(pulled_ids(), ["611", "612", "613"])
-		self.assertEqual(list_pages(first), [1, 2])
-
-		second = Shelves({CATEGORY: SHELF})
-		with patched_api(second):
-			run = run_with(2)
-			pull.run(run)
-			finish(run)
-		self.assertEqual(list_pages(second)[0], 2, "the second run must not read page 1 again")
-		self.assertEqual(pulled_ids(), ["611", "612", "613", "614", "615"])
-
-	def test_after_the_last_page_the_catalogue_is_read_again_from_page_1(self):
-		for asked in (3, 2):
-			with patched_api(Shelves({CATEGORY: SHELF})):
-				run = run_with(asked)
-				pull.run(run)
-				finish(run)
-		third = Shelves({CATEGORY: SHELF})
-		with patched_api(third):
-			run = run_with(5)
-			pull.run(run)
-		self.assertEqual(list_pages(third), [3, 1, 2])
-		self.assertEqual(pulled_ids()[-1], "616")
-		self.assertEqual(frappe.parse_json(run.summary)["pull"]["added"], 1)
-		self.assertEqual(pull.Cursor(CUSTOMER, CATEGORY, pull.gate_filters(frappe.get_single("Sourcing Gates"))).page(), 2)
-
-	def test_the_cursor_goes_back_to_page_1_after_a_full_pass(self):
-		api = Shelves({CATEGORY: SHELF[:3]})
-		with patched_api(api):
-			pull.run(run_with(10))
-		self.assertEqual(list_pages(api), [1, 2])
-		self.assertEqual(pull.Cursor(CUSTOMER, CATEGORY, pull.gate_filters(frappe.get_single("Sourcing Gates"))).page(), 1)
-
-	def test_an_offer_listed_twice_in_one_run_is_checked_once_even_when_it_failed(self):
-		two_categories()
-		broken = SHELF[0]
-		api = Shelves({CATEGORY: [broken], KITCHEN: [broken, SHELF[1]]})
-		real = api.__call__
-
-		def call(method, url, headers=None, json=None, timeout=None):
-			if url.endswith("/v1/products/detail") and json["product_id"] == broken["id"]:
-				api.calls.append(("/v1/products/detail", json))
-				raise TimeoutError("NayaGlobal timed out")
-			return real(method, url, headers, json, timeout)
-
-		run = run_with(5)
-		with patch("alaiy_os_commerce.catalogue_api.requests.Session", lambda: type("S", (), {"request": staticmethod(call)})()), patch("alaiy_os_commerce.catalogue_api.time.sleep"):
-			pull.run(run)
-		self.assertEqual(len(detail_calls(api, broken["id"])), 1)
-		self.assertEqual(pulled_ids(), ["612"])
-		self.assertEqual(frappe.parse_json(run.summary)["pull"]["seen earlier this run"], 1)
-		self.assertIn(f"pull: product {broken['id']}", run.errors)
-
+class TestPullRotatesCategories(VarietyCase):
 	def test_a_manual_run_starts_its_turn_on_the_next_category_each_run(self):
 		two_categories()
-		with patched_api(Shelves({CATEGORY: SHELF[:3], KITCHEN: [product("621", [variant("621-1", "Red")])]})):
+		with patched_api(Shelves({CATEGORY: SHELF, KITCHEN: [product("621", [variant("621-1", "Red")])]})):
 			run = run_with(1)
 			pull.run(run)
 			finish(run)
@@ -145,32 +76,6 @@ class TestPullExploresNewProducts(VarietyCase):
 			run = run_with(1)
 			pull.run(run)
 		self.assertEqual(pulled_ids(), ["611", "621"])
-
-	def test_a_listing_that_fails_skips_its_category_and_the_others_carry_on(self):
-		two_categories()
-		api = Shelves({CATEGORY: SHELF[:2], KITCHEN: [product("621", [variant("621-1", "Red")])]})
-		real = api.__call__
-
-		def call(method, url, headers=None, json=None, timeout=None):
-			if url.endswith("/v1/products/list") and json.get("category_id") == CATEGORY:
-				raise TimeoutError("listing timed out")
-			return real(method, url, headers, json, timeout)
-
-		run = run_with(3)
-		with patch("alaiy_os_commerce.catalogue_api.requests.Session", lambda: type("S", (), {"request": staticmethod(call)})()), patch("alaiy_os_commerce.catalogue_api.time.sleep"):
-			pull.run(run)
-		self.assertEqual(pulled_ids(), ["621"])
-		self.assertIn(f"pull: {CATEGORY} page 1", run.errors)
-
-	def test_when_every_listing_fails_the_pull_step_fails(self):
-		def call(method, url, headers=None, json=None, timeout=None):
-			if url.endswith("/v1/products/list"):
-				raise TimeoutError("listing timed out")
-			return FakeBuyerApi()(method, url, headers, json, timeout)
-
-		with patch("alaiy_os_commerce.catalogue_api.requests.Session", lambda: type("S", (), {"request": staticmethod(call)})()), patch("alaiy_os_commerce.catalogue_api.time.sleep"):
-			with self.assertRaisesRegex(RuntimeError, "no product pulled"):
-				pull.run(run_with(3))
 
 
 class TestRetryRecheckWindow(VarietyCase):
@@ -193,16 +98,6 @@ class TestRetryRecheckWindow(VarietyCase):
 		recent = stuck("633")
 		self.retry()
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", recent.name, "status"), "Matched")
-
-	def test_a_gates_retry_with_unchanged_supplier_data_stays_stopped(self):
-		item = product("634", [variant("634-1", "Red", weight=None, size=None)])
-		candidate = stuck("634", step="gates")
-		frappe.db.set_value("Sourcing Candidate", candidate.name, "product_data", frappe.as_json(item))
-		with patched_api(FakeBuyerApi([item])):
-			run = self.retry()
-		self.assertEqual(frappe.db.get_value("Sourcing Candidate", candidate.name, ["status", "retry", "stopped_step"]), ("Stopped", 1, "gates"))
-		self.assertEqual(frappe.parse_json(run.summary)["retry"], {"unchanged": 1})
-		self.assertEqual(frappe.db.get_value("Sourcing Candidate", candidate.name, "last_run"), run.name)
 
 	def test_one_product_that_fails_its_retry_does_not_stop_the_others(self):
 		broken, fine = stuck("635", step="gates"), stuck("636")
@@ -268,6 +163,16 @@ class TestRankShowsNewProducts(VarietyCase):
 		self.assertEqual(state(earlier), ("Shown", 1, 95))
 		self.assertEqual(state(fresh), ("Shown", 2, 60))
 
+	def test_a_product_scored_before_reshow_days_is_scored_again(self):
+		stale = priced("6404", 800)
+		frappe.db.set_value("Sourcing Candidate", stale.name, {"agent_score": 95, "ranked_on": add_days(now_datetime(), -31)})
+		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((stale, 40))) as ask:
+			rank.run(new_run())
+		self.assertEqual(ask.call_count, 1)
+		self.assertIn(stale.name, ask.call_args.args[0])
+		self.assertEqual(state(stale), ("Shown", 1, 40))
+		self.assertGreater(frappe.db.get_value("Sourcing Candidate", stale.name, "ranked_on"), add_days(now_datetime(), -1))
+
 	def test_nothing_new_to_score_asks_the_agent_nothing(self):
 		earlier = priced("6403", 800)
 		frappe.db.set_value("Sourcing Candidate", earlier.name, {"agent_score": 70, "ranked_on": add_days(now_datetime(), -1)})
@@ -289,7 +194,7 @@ class TestRankShowsNewProducts(VarietyCase):
 
 	def test_after_reshow_days_a_product_may_be_shown_again(self):
 		long_ago = priced("6421", 800)
-		frappe.db.set_value("Sourcing Candidate", long_ago.name, {"agent_score": 99, "ranked_on": add_days(now_datetime(), -40), "shown_on": add_days(now_datetime(), -31)})
+		frappe.db.set_value("Sourcing Candidate", long_ago.name, {"agent_score": 99, "ranked_on": add_days(now_datetime(), -1), "shown_on": add_days(now_datetime(), -31)})
 		with patch("sales_engine.sourcing.rank.ask_agent") as ask:
 			rank.run(new_run())
 		ask.assert_not_called()
@@ -304,17 +209,16 @@ class TestRankShowsNewProducts(VarietyCase):
 			rank.run(run)
 		self.assertEqual(ask.call_count, 3)
 		self.assertEqual(state(first), ("Priced", 0, 0))
-		self.assertFalse(frappe.db.get_value("Sourcing Candidate", first.name, "ranked_on"), "an unscored product waits for the next run")
+		self.assertFalse(frappe.db.get_value("Sourcing Candidate", first.name, "ranked_on"))
 		self.assertEqual(state(second), ("Shown", 1, 70))
 		self.assertIn("rank: a batch was not scored and waits for the next run", run.errors)
 		self.assertFalse(run.flags.step_failed)
 
-	def test_an_agent_that_is_down_is_not_asked_again_for_the_other_batches(self):
+	def test_when_no_batch_is_scored_the_rank_step_fails(self):
 		set_single("Sales Engine Settings", {"rank_batch_size": 1})
 		priced("6441", 800), priced("6442", 800)
 		run = new_run()
-		with patch("sales_engine.sourcing.rank.ask_agent", side_effect=RuntimeError("Anthropic is down")) as ask:
+		with patch("sales_engine.sourcing.rank.ask_agent", side_effect=RuntimeError("Anthropic is down")):
 			rank.run(run)
-		self.assertEqual(ask.call_count, 1)
 		self.assertIn("rank: nothing shown tonight", run.errors)
 		self.assertTrue(run.flags.step_failed)

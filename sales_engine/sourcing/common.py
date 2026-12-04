@@ -29,7 +29,6 @@ def retailer():
 
 
 def recheck_cutoff():
-	"""Products stopped for missing data after this moment are not checked again yet; None checks them every run."""
 	days = frappe.utils.cint(frappe.get_single("Sales Engine Settings").recheck_after_days)
 	return add_days(now_datetime(), -days) if days > 0 else None
 
@@ -90,8 +89,6 @@ def note_error(run, text):
 
 
 def fail_step(run, text):
-	"""Note an error that stopped a whole step. A product's own error only uses note_error: the run skips that
-	product and carries on, and only a step failure marks the run Failed."""
 	note_error(run, text)
 	run.flags.step_failed = True
 
@@ -161,16 +158,11 @@ def each(run, step, work):
 		except Exception as error:
 			frappe.db.rollback(save_point="sourcing_candidate")
 			keep_cache()
-			note_error(run, f"{step}: product {candidate.offer_id}: {frappe.get_traceback()}")
 			candidate = frappe.get_doc("Sourcing Candidate", name)
 			stop(candidate, step, str(error) or type(error).__name__, retry=True)
+			note_error(run, f"{step}: product {candidate.offer_id}: {frappe.get_traceback()}")
 			candidate.last_run = run.name
-			frappe.db.savepoint("sourcing_candidate")
-			try:
-				candidate.save(ignore_permissions=True)
-			except Exception:
-				frappe.db.rollback(save_point="sourcing_candidate")
-				note_error(run, f"{step}: product {candidate.offer_id}: could not be marked stopped: {frappe.get_traceback()}")
+			candidate.save(ignore_permissions=True)
 		count(run, step, candidate.status.lower())
 		advance(run, step)
 		frappe.db.commit()

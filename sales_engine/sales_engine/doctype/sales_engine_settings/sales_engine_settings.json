@@ -816,7 +816,7 @@
   },
   {
    "default": "7",
-   "description": "A product stopped for missing data is checked again only after this many days, and a gates retry only when NayaGlobal's data for it has changed. 0 checks such products again on every run.",
+   "description": "A product stopped for missing data is checked again only after this many days. 0 checks such products again on every run.",
    "fieldname": "recheck_after_days",
    "fieldtype": "Int",
    "label": "Check stopped products again after (days)",
