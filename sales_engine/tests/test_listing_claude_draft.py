@@ -69,7 +69,11 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		red = self.listing("31")
 		self.assertEqual(red.title, "Cat Ball Red")
 		self.assertEqual(self.candidate_value("listing_status"), "Drafted")
-		self.assertIn("Photo 2 needs an edit: the Chinese text", red.review_notes)
+		run = frappe.parse_json(self.candidate_value("listing_runs"))[-1]
+		plans = {url: asked for sku_log in run["skus"].values() for url, asked in (sku_log.get("photo_plan") or {}).items()}
+		kept = {image.image_url for sku in run["skus"] for image in frappe.get_doc("Amazon Product Listing", sku).images}
+		self.assertIn("Remove: the Chinese text", " ".join(plans.values()))
+		self.assertTrue(set(plans) <= kept)
 		self.assertIn("Claude: Good to list", red.review_notes)
 		self.assertIn("Question: Is it BPA free?", red.review_notes)
 		self.assertTrue(frappe.db.exists("Sales Engine Proposal", {"kind": "publish_listing", "sourcing_candidate": self.candidate.name}))
@@ -101,3 +105,23 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			draft.save_claude_draft(self.candidate.name, reply(title_per_variant={"31": "Second", "32": "Second"}))
 		self.assertEqual(self.listing("31").title, "Cat Ball Red")
+
+	def test_comments_wait_for_claude_and_are_answered(self):
+		frappe.db.set_single_value("Sales Engine Settings", "server_drafting", 0)
+		feedback = {"current": {"title": "Old"}, "comments": [{"id": "c1", "text": "Shorter title"}]}
+		draft.queue(self.candidate.name, feedback)
+		doc = frappe.get_doc("Sourcing Candidate", self.candidate.name)
+		gathered = draft.gather(doc, load=False, feedback=frappe.parse_json(doc.listing_feedback))
+		self.assertEqual(gathered["product"]["reviewer_feedback"]["comments"], feedback["comments"])
+		draft.save_claude_draft(self.candidate.name, reply(feedback_replies=[{"id": "c1", "reply": "Cut to 60 characters"}]))
+		run = frappe.parse_json(self.candidate_value("listing_runs"))[-1]
+		self.assertEqual(run["feedback"], ["c1"])
+		self.assertEqual(run["replies"], {"c1": "Cut to 60 characters"})
+		self.assertIsNone(self.candidate_value("listing_feedback"))
+
+	def test_separate_listings_each_ask_approval(self):
+		with patch("sales_engine.listing.draft.amazon_theme", return_value=None):
+			skus = draft.save_claude_draft(self.candidate.name, reply())["skus"]
+		self.assertEqual(len(skus), 2)
+		for sku in skus:
+			self.assertTrue(frappe.db.exists("Sales Engine Proposal", {"kind": "publish_listing", "sku": sku}))

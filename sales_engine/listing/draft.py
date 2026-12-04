@@ -20,6 +20,13 @@ THEMES = {
 	"fragrance": "SCENT",
 	"fragrant type": "SCENT",
 	"scent": "SCENT",
+	"pattern": "PATTERN",
+	"pattern type": "PATTERN",
+	"print": "PATTERN",
+	"material": "MATERIAL",
+	"number of items": "NUMBER_OF_ITEMS",
+	"pack quantity": "NUMBER_OF_ITEMS",
+	"package quantity": "NUMBER_OF_ITEMS",
 }
 
 
@@ -65,20 +72,44 @@ def variation_theme(rows):
 	return themes.pop() if len(themes) == 1 else "STYLE"
 
 
+def theme_part(option):
+	"""A part of an Amazon variation theme as the attribute it names: COLOR_NAME is COLOR."""
+	return option.upper().removesuffix("_NAME")
+
+
 def amazon_theme(theme, product_type, schema):
+	"""The product type's own name for the theme, or None when it has none that is not retired.
+	Amazon names some themes after the attribute's _NAME form (STYLE_NAME, SIZE_NAME/COLOR_NAME);
+	those count as the same theme."""
 	name = (((schema or {}).get("properties") or {}).get("variation_theme") or {}).get("items", {}).get("properties", {}).get("name") or {}
 	retired = set((name.get("$lifecycle") or {}).get("enumDeprecated") or [])
 	wanted = PARTS.get(theme, {theme})
-	for option in name.get("enum") or []:
-		if option not in retired and set(option.split("/")) == wanted:
+	live = [option for option in name.get("enum") or [] if option not in retired]
+	# The exact name first, then the _NAME form.
+	for option in live:
+		if set(option.split("/")) == wanted:
 			return option
-	raise ValueError(f"Amazon product type {product_type} has no variation theme for {' and '.join(sorted(wanted)).lower()}")
+	for option in live:
+		if {theme_part(part) for part in option.split("/")} == wanted:
+			return option
+	return None
 
 
-def child_attributes(theme, options):
+def no_theme_note(theme, product_type):
+	wanted = " and ".join(sorted(PARTS.get(theme, {theme}))).lower().replace("_", " ")
+	return (
+		f"Listed as separate products: Amazon product type {product_type} has no variation theme for {wanted}, "
+		"so each variant is its own listing"
+	)
+
+
+def child_attributes(theme, options, family_theme=None):
+	"""Each child's values in the attribute its family's theme names: color, size, style...
+	A theme Amazon names in the _NAME form (STYLE_NAME) still takes the plain attribute."""
+	single = theme_part(family_theme).lower() if family_theme and "/" not in family_theme else None
 	values = {}
 	for name, value in options.items():
-		attribute = theme_of(name) if theme == "SIZE_COLOR" else theme
+		attribute = theme_of(name) if theme == "SIZE_COLOR" else (single or theme)
 		values.setdefault(attribute.lower(), []).append(str(value))
 	return {attribute: " / ".join(parts) for attribute, parts in values.items()}
 
@@ -94,28 +125,29 @@ def item_values(item):
 	)
 
 
-def queue(candidate):
+def queue(candidate, feedback=None):
 	if not frappe.db.get_single_value("Sales Engine Settings", "server_drafting"):
-		frappe.db.set_value("Sourcing Candidate", candidate, "listing_status", "Waiting for Claude")
+		frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Waiting for Claude", "listing_feedback": frappe.as_json(feedback) if feedback else None})
 		return
 	frappe.db.set_value("Sourcing Candidate", candidate, "listing_status", "Drafting")
 	frappe.enqueue(
 		"sales_engine.listing.draft.run",
 		queue="long",
 		candidate=candidate,
+		feedback=feedback,
 		job_id=f"listing-draft-{candidate}",
 		deduplicate=True,
 		enqueue_after_commit=True,
 	)
 
 
-def run(candidate):
+def run(candidate, feedback=None):
 	frappe.db.savepoint("listing_draft")
 	log = {}
 	try:
 		doc = frappe.get_doc("Sourcing Candidate", candidate)
-		skus, log = draft(doc)
-		ask_approval(doc, parent_sku(doc) if len(skus) > 1 else skus[0])
+		skus, log = draft(doc, feedback)
+		ask_approvals(doc, skus)
 		values = {"listing_status": "Drafted", "listing_error": None}
 	except NeedsBrand as e:
 		frappe.db.rollback(save_point="listing_draft")
@@ -125,11 +157,24 @@ def run(candidate):
 		frappe.log_error(f"Listing draft failed for {candidate}", frappe.get_traceback())
 		values = {"listing_status": "Failed", "listing_error": frappe.get_traceback().strip().splitlines()[-1]}
 	frappe.db.set_value("Sourcing Candidate", candidate, values)
-	record(candidate, {"at": str(now_datetime()), "error": values["listing_error"], "skus": log})
+	record(candidate, with_feedback({"at": str(now_datetime()), "error": values["listing_error"], "skus": log}, feedback, log))
 	customer, items = frappe.db.get_value("Sourcing Candidate", candidate, ["customer", "listing_items"])
 	for item in (items or "").split():
 		update_listing_status(customer, item)
 	frappe.db.commit()
+
+
+def with_feedback(entry, feedback, log):
+	if feedback:
+		entry["feedback"] = [comment["id"] for comment in feedback.get("comments") or []]
+		entry["replies"] = next((sku_log.get("feedback_replies") for sku_log in log.values() if sku_log.get("feedback_replies")), {})
+	return entry
+
+
+def ask_approvals(candidate, skus):
+	parent = frappe.db.get_value("Amazon Product Listing", skus[0], "parent_listing")
+	for sku in [parent] if parent else skus:
+		ask_approval(candidate, sku)
 
 
 def ask_approval(candidate, sku):
@@ -144,7 +189,7 @@ def record(candidate, run_log):
 	frappe.db.set_value("Sourcing Candidate", candidate, "listing_runs", frappe.as_json(runs))
 
 
-def gather(candidate, load=True):
+def gather(candidate, load=True, feedback=None):
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_country_of_origin")
 	brands = [{"brand": row.brand, "covers": row.covers} for row in settings.listing_brands]
@@ -190,11 +235,13 @@ def gather(candidate, load=True):
 	}
 	if not candidate.listing_brand:
 		product["brands"] = brands
+	if feedback and feedback.get("comments"):
+		product["reviewer_feedback"] = {"current_draft": feedback.get("current") or {}, "comments": feedback["comments"]}
 	return {"settings": settings, "gates": gates, "brands": brands, "rows": rows, "photos": photos, "unloaded": unloaded, "product": product, "first": first}
 
 
-def draft(candidate):
-	gathered = gather(candidate)
+def draft(candidate, feedback=None):
+	gathered = gather(candidate, feedback=feedback)
 	photos = gathered["photos"]
 	labels = [label(n, p["variants"]) for n, p in enumerate(photos, 1)]
 	reply, problems = copy.write(gathered["product"], list(zip(labels, [p["url"] for p in photos])))
@@ -211,10 +258,11 @@ def save_claude_draft(candidate, reply):
 	notes = [f"Claude: {reply['verdict']}"] if reply.get("verdict") else []
 	notes += [f"Blocker: {text}" for text in reply.get("blockers") or []]
 	notes += [f"Question: {text}" for text in reply.get("open_questions") or []]
-	skus, log = write_draft(doc, gather(doc, load=False), reply, notes, edit=False)
-	ask_approval(doc, parent_sku(doc) if len(skus) > 1 else skus[0])
-	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Drafted", "listing_error": None})
-	record(candidate, {"at": str(now_datetime()), "error": None, "skus": log, "by": frappe.session.user})
+	feedback = frappe.parse_json(doc.listing_feedback) if doc.listing_feedback else None
+	skus, log = write_draft(doc, gather(doc, load=False, feedback=feedback), reply, notes, edit=False)
+	ask_approvals(doc, skus)
+	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Drafted", "listing_error": None, "listing_feedback": None})
+	record(candidate, with_feedback({"at": str(now_datetime()), "error": None, "skus": log, "by": frappe.session.user}, feedback, log))
 	customer, items = frappe.db.get_value("Sourcing Candidate", candidate, ["customer", "listing_items"])
 	for item in (items or "").split():
 		update_listing_status(customer, item)
@@ -224,6 +272,11 @@ def save_claude_draft(candidate, reply):
 def write_draft(candidate, gathered, reply, problems, edit=True):
 	settings, gates, brands, rows = gathered["settings"], gathered["gates"], gathered["brands"], gathered["rows"]
 	photos, unloaded, first = gathered["photos"], gathered["unloaded"], gathered["first"]
+	replies = {
+		str(row.get("id")): str(row.get("reply") or "").strip()
+		for row in reply.get("feedback_replies") or []
+		if isinstance(row, dict) and row.get("id") is not None
+	}
 	brand = candidate.listing_brand or reply.get("brand")
 	if brand == "none":
 		raise NeedsBrand(f"This product fits none of your brands ({', '.join(b['brand'] for b in brands)}). Pick the brand to list it under.")
@@ -233,6 +286,8 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 
 	plan = {p.get("photo"): p for p in reply.get("photos") or [] if isinstance(p, dict)}
 	mains, gallery, not_listable = {}, [], None
+	# {photo URL: the clean-up the Listing Agent would do}, for photos kept as the supplier's.
+	photo_plan = {}
 	photo_notes = [f"A photo could not be loaded and was left out: {url}" for url in unloaded]
 	for n, photo in enumerate(photos, 1):
 		entry = plan.get(n) or {}
@@ -241,15 +296,14 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 			not_listable = f"Not listable: another brand on the product (photo {n})"
 		if use not in ("variant_main", "gallery"):
 			continue
-		if not edit and action == "clean":
-			photo_notes.append(f"Photo {n} needs an edit: {entry.get('remove') or 'text or marks over the photo'}")
-			continue
 		main = use == "variant_main" and photo["variants"]
-		asked = [images.WHITE] if main and edit else []
+		asked = [images.WHITE] if main else []
 		if action == "clean":
 			asked.append("Remove: " + (entry.get("remove") or ""))
 		image = {"url": photo["url"], "original_url": None}
-		if asked:
+		if asked and (not edit or not settings.listing_edit_photos):
+			photo_plan[photo["url"]] = " ".join(asked)
+		elif asked:
 			instruction = " ".join(asked)
 			try:
 				edited = images.edit(photo["url"], instruction, f"{candidate.name}-photo-{n}")
@@ -281,19 +335,28 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 	titles = reply.get("title_per_variant") or {}
 	product_type = None
 	schema = None
-	with connections.using(settings.store_connection):
-		if similar:
-			items = amazon.read_items([similar])
-			product_type = amazon.describe(items[0])["product_type"] if items else None
-			if product_type:
-				type_note = f"Product type from similar ASIN {similar}"
-		if not product_type:
-			suggested = product_types.suggest_product_types(titles.get(rows[0].variant_id) or first.title)
-			if suggested:
-				product_type = suggested[0]["product_type"]
-				type_note = "Product type suggested by Amazon from the title"
-		if len(rows) > 1 and product_type:
-			schema = product_types.get_definition(product_type)
+	try:
+		with connections.using(settings.store_connection):
+			if similar:
+				items = amazon.read_items([similar])
+				product_type = amazon.describe(items[0])["product_type"] if items else None
+				if product_type:
+					type_note = f"Product type from similar ASIN {similar}"
+			if not product_type:
+				suggested = product_types.suggest_product_types(titles.get(rows[0].variant_id) or first.title)
+				if suggested:
+					product_type = suggested[0]["product_type"]
+					type_note = "Product type suggested by Amazon from the title"
+			if len(rows) > 1 and product_type:
+				schema = product_types.get_definition(product_type)
+	except NotSet:
+		raise
+	except Exception as e:
+		# The copy and photos are written all the same; the review asks for the product type
+		# before the listing can go to Amazon. A family needs it for its variation theme (below).
+		frappe.log_error(f"Product type lookup failed for {candidate.name}", frappe.get_traceback())
+		product_type, schema = None, None
+		type_note = f"No product type: Amazon couldn't be asked ({str(e) or type(e).__name__}). Set it before sending."
 
 	marketplace = frappe.db.get_value("Amazon Connection", settings.store_connection, "primary_marketplace")
 	marketplace_id = frappe.db.get_value("Amazon Marketplace", marketplace, "marketplace_id") if marketplace else None
@@ -332,15 +395,23 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 			{"image_url": image["url"], "original_url": image["original_url"], "is_main": image.get("is_main", 0)}
 			for image in pictures
 		])
+		listing.flags.updater_reference = {"doctype": "Sourcing Candidate", "docname": candidate.name, "label": "Listing Agent"}
 		listing.save(ignore_permissions=True)
 		return listing
 
 	parent, theme, family_theme = None, None, None
 	if len(rows) > 1:
 		theme = variation_theme(rows)
-		if not product_type:
-			raise ValueError("no product type, so no Amazon variation theme for the family")
-		family_theme = amazon_theme(theme, product_type, schema)
+		family_theme = amazon_theme(theme, product_type, schema) if product_type else None
+		if not family_theme:
+			# No family Amazon accepts for these variants: each is its own listing, which it does.
+			shared = shared + [
+				no_theme_note(theme, product_type)
+				if product_type
+				else "Listed as separate products: without a product type there is no variation theme for a family"
+			]
+			theme = None
+	if family_theme:
 		parent = parent_sku(candidate)
 		values = {**common, "title": titles.get(rows[0].variant_id) or "", "price": None, "quantity": 0, "is_variation_parent": 1, "variation_theme": family_theme}
 		lead = [{**mains[rows[0].variant_id], "is_main": 1}] if rows[0].variant_id in mains else []
@@ -362,7 +433,11 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 			"variation_theme": family_theme,
 		}
 		main = [{**mains[row.variant_id], "is_main": 1}] if row.variant_id in mains else []
-		listing = write(row.item, values, notes, main + gallery, child_attributes(theme, frappe.parse_json(row.options or "{}")) if parent else {})
+		listing = write(row.item, values, notes, main + gallery, child_attributes(theme, frappe.parse_json(row.options or "{}"), family_theme) if parent else {})
 		skus.append(listing.name)
 		log[listing.name] = {"model": settings.listing_model, "photos_kept": [image.image_url for image in listing.images], "photos_dropped": photo_notes, "error": None}
+		if photo_plan:
+			log[listing.name]["photo_plan"] = {image.image_url: photo_plan[image.image_url] for image in listing.images if image.image_url in photo_plan}
+		if replies:
+			log[listing.name]["feedback_replies"] = replies
 	return skus, log

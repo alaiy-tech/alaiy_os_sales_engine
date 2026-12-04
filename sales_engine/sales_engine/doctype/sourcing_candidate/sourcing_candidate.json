@@ -34,6 +34,7 @@
   "listing_brand",
   "listing_items",
   "listing_runs",
+  "listing_feedback",
   "section_rows",
   "variants",
   "matches",
@@ -224,6 +225,13 @@
    "read_only": 1
   },
   {
+   "fieldname": "listing_feedback",
+   "fieldtype": "Code",
+   "label": "Reviewer comments waiting for Claude",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
    "fieldname": "section_rows",
    "fieldtype": "Section Break",
    "label": "Section Rows"
@@ -256,7 +264,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-02 16:00:00.000000",
+ "modified": "2026-12-04 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Candidate",
