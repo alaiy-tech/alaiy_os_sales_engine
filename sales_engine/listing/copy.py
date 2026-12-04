@@ -7,8 +7,14 @@ ACTIONS = {"keep", "clean", "brand_on_product"}
 HAZARDOUS = {"no", "yes", "unsure"}
 
 
-def problems(reply, variant_ids, photo_count, brands=None):
+def problems(reply, variant_ids, photo_count, brands=None, feedback_ids=None):
 	found = []
+	if feedback_ids:
+		replies = reply.get("feedback_replies")
+		answered = {str(r.get("id")) for r in replies if isinstance(r, dict) and str(r.get("reply") or "").strip()} if isinstance(replies, list) else set()
+		missing = [str(i) for i in feedback_ids if str(i) not in answered]
+		if missing:
+			found.append(f"`feedback_replies` needs a reply to every reviewer comment; missing: {', '.join(missing)}.")
 	if brands and reply.get("brand") not in [*brands, "none"]:
 		found.append(f"`brand` must be one of {', '.join(brands)} or none.")
 	titles = reply.get("title_per_variant")
@@ -57,6 +63,7 @@ def write(product, photos):
 	user = frappe.as_json(product)
 	variant_ids = [v["variant_id"] for v in product["variants"]]
 	brands = [b["brand"] for b in product.get("brands") or []]
+	feedback_ids = [c["id"] for c in (product.get("reviewer_feedback") or {}).get("comments") or []]
 	reply, found = {}, []
 	for attempt in range(2):
 		message = user if not attempt else user + "\n\nYour last reply had these problems; fix them:\n- " + "\n- ".join(found)
@@ -68,7 +75,7 @@ def write(product, photos):
 		reply = answer if isinstance(answer, dict) else {}
 		if brands and reply.get("brand") == "none":
 			return reply, []
-		found = problems(reply, variant_ids, len(photos), brands) if reply else ["The reply was not a JSON object."]
+		found = problems(reply, variant_ids, len(photos), brands, feedback_ids) if reply else ["The reply was not a JSON object."]
 		if not found:
 			break
 	return reply, found

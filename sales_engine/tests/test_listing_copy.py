@@ -30,6 +30,16 @@ class TestListingCopy(UnitTestCase):
 	def test_good_reply_has_no_problems(self):
 		self.assertEqual(copy.problems(good(), IDS, 3), [])
 
+	def test_every_reviewer_comment_needs_a_reply(self):
+		reply = good()
+		self.assertEqual(len(copy.problems(reply, IDS, 3, feedback_ids=["c1", "c2"])), 1)
+		reply["feedback_replies"] = [{"id": "c1", "reply": "Done."}, {"id": "c2", "reply": " "}]
+		self.assertIn("c2", copy.problems(reply, IDS, 3, feedback_ids=["c1", "c2"])[0])
+		reply["feedback_replies"][1]["reply"] = "Kept: the rules forbid it."
+		self.assertEqual(copy.problems(reply, IDS, 3, feedback_ids=["c1", "c2"]), [])
+		# No comments, no replies needed.
+		self.assertEqual(copy.problems(good(), IDS, 3), [])
+
 	def test_long_title_is_a_problem(self):
 		reply = good()
 		reply["title_per_variant"]["31"] = "x" * 151
