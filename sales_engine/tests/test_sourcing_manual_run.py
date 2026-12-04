@@ -121,7 +121,7 @@ class TestSourcingManualRun(IntegrationTestCase):
 		now = datetime(2026, 12, 1, 14, 3)
 		with patch("frappe.enqueue") as enqueue, patch("sales_engine.sourcing.run.now_datetime", return_value=now):
 			self.assertEqual(sourcing_run.start_now("5"), {"products": 5, "queued_at": now})
-		enqueue.assert_called_once_with("sales_engine.sourcing.run.start", queue="long", timeout=14400, products=5, started_by="Administrator", exact_match=0)
+		enqueue.assert_called_once_with("sales_engine.sourcing.run.start", queue="long", timeout=14400, products=5, started_by="Administrator", exact_match=0, skip_retry=0)
 
 	def test_a_number_outside_1_to_100_is_refused(self):
 		with patch("frappe.enqueue") as enqueue:
@@ -237,3 +237,38 @@ class TestSourcingManualRun(IntegrationTestCase):
 		self.assertEqual(frappe.parse_json(frappe.local.message_log[-1])["message"], "The nightly sourcing run has already started today.")
 		self.assertEqual(pulled.call_count, 1)
 		self.assertEqual(frappe.db.count("Sourcing Run"), 2)
+
+	def stuck(self):
+		return frappe.get_doc({"doctype": "Sourcing Candidate", "customer": CUSTOMER, "offer_id": "511", "status": "Stopped", "stopped_step": "demand", "stop_reason": "not enough data: BSR", "retry": 1}).insert(ignore_permissions=True)
+
+	def start_with_steps_patched(self, **kwargs):
+		steps = [patch(f"sales_engine.sourcing.{step}.run") for step in ("pull", "gates", "match", "demand", "price", "rank")]
+		with patch("frappe.sendmail"):
+			for step in steps:
+				step.start()
+			try:
+				return frappe.get_doc("Sourcing Run", sourcing_run.start(**kwargs))
+			finally:
+				for step in steps:
+					step.stop()
+
+	def test_skip_retries_leaves_stopped_products_alone(self):
+		candidate = self.stuck()
+		run = self.start_with_steps_patched(products=5, skip_retry="1")
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", candidate.name, ["status", "retry"]), ("Stopped", 1))
+		self.assertEqual(run.skip_retry, 1)
+		self.assertEqual(frappe.parse_json(run.progress)["retry"]["skipped"], "retries off")
+		self.assertEqual(sourcing_run.latest()["skip_retry"], 1)
+
+	def test_without_skip_retries_stopped_products_are_retried(self):
+		candidate = self.stuck()
+		run = self.start_with_steps_patched(products=5)
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", candidate.name, ["status", "retry"]), ("Matched", 0))
+		self.assertEqual(run.skip_retry, 0)
+		self.assertNotIn("skipped", frappe.parse_json(run.progress)["retry"])
+
+	def test_queue_passes_skip_retry_through(self):
+		for sent, passed in ((None, 0), ("0", 0), ("1", 1), (True, 1)):
+			with patch("frappe.enqueue") as enqueue:
+				sourcing_run.queue(3, "Administrator", 0, sent)
+			self.assertEqual(enqueue.call_args.kwargs["skip_retry"], passed)
