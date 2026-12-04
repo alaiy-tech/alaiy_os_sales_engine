@@ -4,11 +4,11 @@ import re
 import time
 
 import frappe
-from frappe.utils import now_datetime, today
+from frappe.utils import add_days, get_datetime, now_datetime, today
 from langchain_core.messages import AIMessage, ToolMessage
 
 from sales_engine import merchant
-from sales_engine.sourcing.common import NO_DATA, NotSet, count, missing, note_error, required, retailer, save_live, stop, track
+from sales_engine.sourcing.common import NO_DATA, NotSet, count, fail_step, missing, note_error, required, retailer, save_live, stop, track
 from sales_engine.sourcing.product import variant_values
 from sales_engine.vendor.merchant_agent.fencing import MERCHANT_FENCE
 from sales_engine.vendor.merchant_agent.types import MerchantSessionState
@@ -65,19 +65,28 @@ def run(run):
 	for candidate in candidates:
 		candidate.new_listing = 1 if any(row.passed and row.new_listing for row in candidate.variants) else 0
 
+	reshow = add_days(now_datetime(), -(frappe.get_single("Sourcing Gates").reshow_days or 0))
+	# Only new products, and those scored before reshow_days, are sent to the agent.
+	unscored = [candidate for candidate in candidates if not candidate.ranked_on or get_datetime(candidate.ranked_on) < reshow]
 	ranked = {}
-	track(run, "rank", total=len(candidates), done=0)
-	try:
-		for start in range(0, len(candidates), settings.rank_batch_size):
-			batch = candidates[start : start + settings.rank_batch_size]
-			for entry in ask(settings, batch, run):
+	failures = []
+	track(run, "rank", total=len(unscored), done=0)
+	for start in range(0, len(unscored), settings.rank_batch_size):
+		batch = unscored[start : start + settings.rank_batch_size]
+		try:
+			entries = ask(settings, batch, run)
+		except Exception as error:
+			failures.append(str(error) if isinstance(error, (RejectedReply, CutOff, NotSet)) else frappe.get_traceback())
+			count(run, "rank", "not scored", len(batch))
+		else:
+			for entry in entries:
 				ranked[entry["candidate"]] = entry
-			track(run, "rank", done=frappe.parse_json(run.progress)["rank"]["done"] + len(batch))
-			save_live(run)
-			frappe.db.commit()
-	except Exception as error:
-		why = str(error) if isinstance(error, (RejectedReply, CutOff, NotSet)) else frappe.get_traceback()
-		note_error(run, f"rank: nothing shown tonight: {why}")
+		track(run, "rank", done=frappe.parse_json(run.progress)["rank"]["done"] + len(batch))
+		save_live(run)
+		frappe.db.commit()
+
+	if failures and not ranked:
+		fail_step(run, f"rank: nothing shown tonight: {failures[0]}")
 		for candidate in candidates:
 			if candidate.status == "Shown":
 				candidate.status = "Priced"
@@ -85,17 +94,26 @@ def run(run):
 				candidate.save(ignore_permissions=True)
 		frappe.db.commit()
 		return
+	for why in failures:
+		note_error(run, f"rank: a batch was not scored and waits for the next run: {why}")
 
-	candidates.sort(key=lambda candidate: (-ranked[candidate.name]["score"], lowest_asp(candidate)))
-	for position, candidate in enumerate(candidates, start=1):
-		entry = ranked[candidate.name]
-		candidate.agent_score = entry["score"]
-		candidate.agent_reason = entry["reason"]
-		candidate.agent_signals = frappe.as_json(entry["signals"])
-		candidate.ranked_on = now_datetime()
-		if position <= settings.shown_per_night:
+	for candidate in candidates:
+		entry = ranked.get(candidate.name)
+		if entry:
+			candidate.agent_score = entry["score"]
+			candidate.agent_reason = entry["reason"]
+			candidate.agent_signals = frappe.as_json(entry["signals"])
+			candidate.ranked_on = now_datetime()
+	scored = [candidate for candidate in candidates if candidate.ranked_on]
+	scored.sort(key=lambda candidate: (-(candidate.agent_score or 0), lowest_asp(candidate)))
+	# A product shown recently waits reshow_days before it is shown again.
+	eligible = [candidate for candidate in scored if not candidate.shown_on or get_datetime(candidate.shown_on) < reshow]
+	shown = {candidate.name: position for position, candidate in enumerate(eligible[: settings.shown_per_night], start=1)}
+	for candidate in candidates:
+		if candidate.name in shown:
 			candidate.status = "Shown"
-			candidate.rank = position
+			candidate.rank = shown[candidate.name]
+			candidate.shown_on = now_datetime()
 			candidate.last_run = run.name
 			count(run, "rank", "shown")
 		else:

@@ -25,6 +25,7 @@
   "agent_reason",
   "agent_signals",
   "ranked_on",
+  "shown_on",
   "decided_by",
   "decided_on",
   "reject_reason",
@@ -165,6 +166,13 @@
    "label": "Ranked on"
   },
   {
+   "description": "When a run last showed this product. It is not shown again until the reshow days on Sourcing Gates have passed.",
+   "fieldname": "shown_on",
+   "fieldtype": "Datetime",
+   "label": "Shown on",
+   "read_only": 1
+  },
+  {
    "fieldname": "decided_by",
    "fieldtype": "Link",
    "label": "Decided By",
@@ -264,7 +272,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-04 12:00:00.000000",
+ "modified": "2026-12-04 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Candidate",

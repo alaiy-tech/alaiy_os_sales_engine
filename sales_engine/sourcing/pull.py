@@ -34,7 +34,7 @@ def run(run):
 
 	track(run, "pull", total=run.products_asked or settings.products_per_category * len(sources), done=0)
 	if run.products_asked:
-		pull_in_turn(run, customer, sources, gates.reshow_days)
+		pull_in_turn(run, customer, rotated(sources, run), gates.reshow_days)
 		return
 	for category, summaries in sources:
 		added = 0
@@ -44,6 +44,14 @@ def run(run):
 				break
 			if take(run, customer, category, summary, gates.reshow_days):
 				added += 1
+
+
+# Each manual run starts its turn on the next category.
+def rotated(sources, run):
+	if not sources:
+		return sources
+	start = frappe.db.count("Sourcing Run", {"name": ["!=", run.name]}) % len(sources)
+	return sources[start:] + sources[:start]
 
 
 def pull_in_turn(run, customer, sources, reshow_days):

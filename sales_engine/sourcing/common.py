@@ -28,6 +28,11 @@ def retailer():
 	return customer
 
 
+def recheck_cutoff():
+	days = frappe.utils.cint(frappe.get_single("Sales Engine Settings").recheck_after_days)
+	return add_days(now_datetime(), -days) if days > 0 else None
+
+
 def check(candidate, step, name, result, reason, variant_id=None):
 	candidate.append("checks", {"step": step, "check": name, "result": result, "reason": reason, "variant_id": variant_id})
 
@@ -81,6 +86,11 @@ def product_title(candidate):
 
 def note_error(run, text):
 	run.errors = (run.errors or "") + text + "\n"
+
+
+def fail_step(run, text):
+	note_error(run, text)
+	run.flags.step_failed = True
 
 
 def gap(candidate, row):

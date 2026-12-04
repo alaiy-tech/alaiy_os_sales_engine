@@ -18,6 +18,7 @@ SETTINGS = {
 	"request_timeout_s": 5,
 	"products_per_category": 10,
 	"shown_per_night": 10,
+	"recheck_after_days": 0,
 	"ranking_instructions": "Weigh what this store already sells well.",
 	"rank_batch_size": 20,
 	"rank_max_tokens": 16000,
