@@ -10,22 +10,16 @@ from sales_engine.tests import test_listing_draft as base
 reply = base.reply
 
 
-def stored(candidate):
-	return frappe.parse_json(frappe.db.get_value("Sourcing Candidate", candidate, "listing_progress"))
-
-
+# TestListingDraft's stand-ins for every outside call, without running its tests again.
 class Stood(IntegrationTestCase):
-	"""TestListingDraft's stand-ins for every outside call, without running its tests again."""
-
 	setUp = base.TestListingDraft.setUp
 	tearDown = base.TestListingDraft.tearDown
 	rows = base.TestListingDraft.rows
 
 
+# What the Listing Agent is doing, recorded at each real step of a run. Nothing reaches
+# Claude, the image model, Amazon or the supplier: TestListingDraft stands in for all of them.
 class TestListingProgress(Stood):
-	"""What the Listing Agent is doing, recorded at each real step of a run. Nothing reaches
-	Claude, the image model, Amazon or the supplier: TestListingDraft stands in for all of them."""
-
 	def setUp(self):
 		super().setUp()
 		frappe.cache.delete_value(progress._key(self.candidate.name))
@@ -36,13 +30,14 @@ class TestListingProgress(Stood):
 
 	def test_a_run_records_each_step_in_order(self):
 		draft.run(self.candidate.name)
-		record = stored(self.candidate.name)
+		record = progress.read(self.candidate.name)
 		self.assertEqual(record["state"], "done")
 		self.assertIsNone(record["current"])
 		self.assertIsNone(record["error"])
 		self.assertEqual(self.keys(record), ["reading", "photos", "brand", "photo_edits", "product_type", "writing", "approval"])
 		for step in record["steps"]:
-			self.assertTrue(step["at"] and step["done"], step)
+			self.assertEqual(set(step), {"key", "label", "at", "seconds", "detail"})
+			self.assertTrue(step["at"], step)
 			self.assertIsNotNone(step["seconds"])
 		steps = {step["key"]: step for step in record["steps"]}
 		self.assertEqual(steps["brand"]["detail"], {"brand": "Naya", "chosen_by": "Claude"})
@@ -50,7 +45,15 @@ class TestListingProgress(Stood):
 		self.assertEqual(steps["product_type"]["detail"]["product_type"], "PET_TOY")
 		self.assertEqual(steps["writing"]["label"], "Writing 2 listings")
 		self.assertEqual(steps["photos"]["detail"]["left_out"], 0)
+		self.assertEqual(steps["photo_edits"]["detail"]["dropped"], 0)
 		self.assertTrue(record["started"] and record["finished"])
+
+	def test_dropped_photos_are_counted(self):
+		self.mocks["check"].side_effect = lambda original, edited, asked: (False, "handle colour changed") if original == base.BLUE else (True, "")
+		draft.run(self.candidate.name)
+		step = next(step for step in progress.read(self.candidate.name)["steps"] if step["key"] == "photo_edits")
+		self.assertEqual(step["detail"]["dropped"], 1)
+		self.assertEqual(step["label"], "Photos cleaned: 2 of 3 kept")
 
 	def test_each_step_is_readable_while_the_run_goes(self):
 		seen = []
@@ -71,42 +74,21 @@ class TestListingProgress(Stood):
 			draft.run(self.candidate.name)
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Failed")
 		self.assertFalse(self.rows())
-		record = stored(self.candidate.name)
+		record = progress.read(self.candidate.name)
 		self.assertEqual(record["state"], "failed")
 		self.assertIn("proposal failed", record["error"])
 		self.assertEqual(self.keys(record), ["reading", "photos", "brand", "photo_edits", "product_type", "writing", "approval"])
-		self.assertTrue(all(step["done"] for step in record["steps"]))
-		# The live copy says the same.
-		self.assertEqual(progress.read(self.candidate.name)["state"], "failed")
+		self.assertTrue(all(step["seconds"] is not None for step in record["steps"]))
 		# The run's own log is kept as before.
 		self.assertIn("proposal failed", frappe.parse_json(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_runs"))[-1]["error"])
 
 	def test_needs_brand_is_recorded(self):
 		self.mocks["write"].return_value = (reply(brand="none"), [])
 		draft.run(self.candidate.name)
-		record = stored(self.candidate.name)
+		record = progress.read(self.candidate.name)
 		self.assertEqual(record["state"], "needs_brand")
 		self.assertEqual(self.keys(record)[-1], "brand")
 		self.assertIn("fits none of your brands", record["error"])
-
-	def test_the_database_is_read_when_the_cache_is_empty(self):
-		draft.run(self.candidate.name)
-		frappe.cache.delete_value(progress._key(self.candidate.name))
-		self.assertEqual(progress.read(self.candidate.name)["state"], "done")
-		self.assertIsNone(progress.read(None))
-
-	def test_a_cache_that_fails_never_stops_the_run(self):
-		real = frappe.cache.set_value
-
-		def set_value(key, *args, **kwargs):
-			if str(key).startswith("sales_engine:listing_progress:"):
-				raise ConnectionError("no redis")
-			return real(key, *args, **kwargs)
-
-		with patch.object(frappe.cache, "set_value", side_effect=set_value):
-			draft.run(self.candidate.name)
-		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafted")
-		self.assertEqual(stored(self.candidate.name)["state"], "done")
 
 	def test_the_endpoint_needs_read_permission(self):
 		draft.run(self.candidate.name)
@@ -128,9 +110,8 @@ class TestListingProgress(Stood):
 		self.assertEqual(by_parent["progress"]["state"], "done")
 
 
+# The Claude steps, from copy.write with claude.ask stood in for.
 class TestCopyProgress(Stood):
-	"""The Claude steps, from copy.write with claude.ask stood in for."""
-
 	def setUp(self):
 		super().setUp()
 		self.write.stop()
@@ -145,16 +126,14 @@ class TestCopyProgress(Stood):
 
 	def test_claude_is_sent_the_listing_and_its_answer_is_recorded(self):
 		with patch("sales_engine.sourcing.claude.ask", return_value=reply()) as ask:
-			found_reply, found = copy.write(self.product, self.photos, tracker=self.tracker)
+			found_reply, found = copy.write(self.product, self.photos, self.tracker)
 		ask.assert_called_once()
 		self.assertEqual(found, [])
 		steps = self.tracker.record["steps"]
 		self.assertEqual([s["key"] for s in steps], ["claude", "checking"])
 		claude_step = steps[0]
-		self.assertEqual(claude_step["detail"]["model"], frappe.db.get_single_value("Sales Engine Settings", "listing_model"))
-		self.assertEqual((claude_step["detail"]["attempt"], claude_step["detail"]["photos"]), (1, 3))
-		self.assertTrue(claude_step["detail"]["started"])
-		self.assertIsNotNone(claude_step["detail"]["seconds_to_answer"])
+		self.assertEqual(claude_step["detail"], {"model": frappe.db.get_single_value("Sales Engine Settings", "listing_model"), "attempt": 1, "photos": 3})
+		self.assertIsNotNone(claude_step["seconds"])
 		self.assertTrue(claude_step["label"].startswith("Claude answered in"))
 		self.assertEqual(steps[1]["detail"]["preview"]["title"], "Cat Ball Red")
 		self.assertEqual(len(steps[1]["detail"]["preview"]["bullets"]), 5)
@@ -171,7 +150,7 @@ class TestCopyProgress(Stood):
 			return answers[len(asked) - 1]
 
 		with patch("sales_engine.sourcing.claude.ask", side_effect=ask):
-			_, found = copy.write(self.product, self.photos, tracker=self.tracker)
+			_, found = copy.write(self.product, self.photos, self.tracker)
 		self.assertEqual(found, [])
 		self.assertEqual(asked, ["Claude is writing the listing", "Claude is fixing 1 problem in its reply"])
 		steps = self.tracker.record["steps"]
@@ -182,7 +161,7 @@ class TestCopyProgress(Stood):
 
 	def test_a_rejected_reply_is_noted(self):
 		with patch("sales_engine.sourcing.claude.ask", side_effect=ValueError("listing reply rejected: not JSON")):
-			copy.write(self.product, self.photos, tracker=self.tracker)
+			copy.write(self.product, self.photos, self.tracker)
 		steps = self.tracker.record["steps"]
 		self.assertEqual([s["key"] for s in steps], ["claude", "claude"])
 		self.assertIn("not JSON", steps[0]["detail"]["rejected"])

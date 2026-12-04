@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from frappe.tests import UnitTestCase
 
@@ -89,7 +89,7 @@ class TestListingCopy(UnitTestCase):
 		bad = good()
 		bad["bullets"] = []
 		with patch("sales_engine.sourcing.claude.ask", side_effect=[bad, bad]) as ask:
-			reply, problems = copy.write(PRODUCT, PHOTOS)
+			reply, problems = copy.write(PRODUCT, PHOTOS, Mock())
 		self.assertEqual(ask.call_count, 2)
 		self.assertIn("Your last reply had these problems", ask.call_args_list[1].args[1])
 		self.assertEqual(ask.call_args_list[0].kwargs["model_field"], "listing_model")
@@ -98,19 +98,19 @@ class TestListingCopy(UnitTestCase):
 
 	def test_write_retries_a_reply_that_is_not_json(self):
 		with patch("sales_engine.sourcing.claude.ask", side_effect=[ValueError("listing reply rejected: not JSON"), good()]) as ask:
-			reply, problems = copy.write(PRODUCT, PHOTOS)
+			reply, problems = copy.write(PRODUCT, PHOTOS, Mock())
 		self.assertEqual((ask.call_count, problems), (2, []))
 
 	def test_write_stops_after_a_good_reply(self):
 		with patch("sales_engine.sourcing.claude.ask", return_value=good()) as ask:
-			reply, problems = copy.write(PRODUCT, PHOTOS)
+			reply, problems = copy.write(PRODUCT, PHOTOS, Mock())
 		self.assertEqual((ask.call_count, problems), (1, []))
 
 	def test_write_keeps_a_parsed_reply_when_the_retry_fails(self):
 		bad = good()
 		bad["bullets"] = []
 		with patch("sales_engine.sourcing.claude.ask", side_effect=[bad, ValueError("listing reply rejected: not JSON")]):
-			reply, problems = copy.write(PRODUCT, PHOTOS)
+			reply, problems = copy.write(PRODUCT, PHOTOS, Mock())
 		self.assertEqual(reply, bad)
 		self.assertIn("There must be exactly 5 bullets.", problems)
 		self.assertIn("listing reply rejected: not JSON", problems)
@@ -140,10 +140,10 @@ class TestBrandPick(UnitTestCase):
 
 	def test_none_fits_ends_the_call_without_the_other_checks(self):
 		with patch("sales_engine.sourcing.claude.ask", return_value={"brand": "none"}) as ask:
-			reply, problems = copy.write({**PRODUCT, "brand": None, "brands": BRANDS}, PHOTOS)
+			reply, problems = copy.write({**PRODUCT, "brand": None, "brands": BRANDS}, PHOTOS, Mock())
 		self.assertEqual((ask.call_count, reply, problems), (1, {"brand": "none"}, []))
 
 	def test_a_picked_brand_is_returned_with_the_copy(self):
 		with patch("sales_engine.sourcing.claude.ask", return_value={**good(), "brand": "BLUETAILS"}) as ask:
-			reply, problems = copy.write({**PRODUCT, "brand": None, "brands": BRANDS}, PHOTOS)
+			reply, problems = copy.write({**PRODUCT, "brand": None, "brands": BRANDS}, PHOTOS, Mock())
 		self.assertEqual((ask.call_count, reply["brand"], problems), (1, "BLUETAILS", []))

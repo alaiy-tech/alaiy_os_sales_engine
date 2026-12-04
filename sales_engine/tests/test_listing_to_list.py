@@ -103,10 +103,10 @@ class TestToList(IntegrationTestCase):
 	def test_to_list_records_the_request_as_queued(self):
 		from sales_engine.listing import progress
 
+		self.addCleanup(frappe.cache.delete_value, progress._key(self.candidate.name))
 		to_list.request(CUSTOMER, self.items["31"])
-		stored = frappe.parse_json(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_progress"))
-		self.assertEqual((stored["state"], stored["steps"]), ("queued", []))
-		self.assertEqual(progress.read(self.candidate.name)["state"], "queued")
+		record = progress.read(self.candidate.name)
+		self.assertEqual((record["state"], record["steps"]), ("queued", []))
 
 	def test_without_supplier_stock_the_listed_quantity_setting_is_listed(self):
 		self.detail.stop()

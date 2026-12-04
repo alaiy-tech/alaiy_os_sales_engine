@@ -72,8 +72,8 @@ def get_draft(sku):
 	return shown(own_draft(sku))
 
 
+# The Sourcing Candidate the draft was written for; a family's parent has it on its children.
 def request_of(row):
-	"""The Sourcing Candidate the draft was written for; a family's parent has it on its children."""
 	candidate = candidate_of(row) if row.product else None
 	if candidate:
 		return candidate
@@ -81,9 +81,9 @@ def request_of(row):
 	return candidate_of(frappe._dict(product=child)) if child else None
 
 
+# What the Listing Agent is doing on the draft right now (listing.progress), for its review.
 @frappe.whitelist(methods=["GET"])
 def progress(sku):
-	"""What the Listing Agent is doing on the draft right now (listing.progress), for its review."""
 	from sales_engine.listing import progress as live
 
 	candidate = request_of(own_draft(sku))

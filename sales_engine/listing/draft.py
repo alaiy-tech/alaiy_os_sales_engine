@@ -145,7 +145,7 @@ def queue(candidate, feedback=None):
 def run(candidate, feedback=None):
 	frappe.db.savepoint("listing_draft")
 	log = {}
-	# Live in the cache as it goes; kept on the candidate below, after any rollback.
+	# In the cache, so the rollback below doesn't take it.
 	tracker = progress.Tracker(candidate)
 	try:
 		doc = frappe.get_doc("Sourcing Candidate", candidate)
@@ -164,7 +164,7 @@ def run(candidate, feedback=None):
 		values = {"listing_status": "Failed", "listing_error": frappe.get_traceback().strip().splitlines()[-1]}
 		state = "failed"
 	frappe.db.set_value("Sourcing Candidate", candidate, values)
-	progress.keep(candidate, tracker.finish(state, values["listing_error"]))
+	tracker.finish(state, values["listing_error"])
 	record(candidate, with_feedback({"at": str(now_datetime()), "error": values["listing_error"], "skus": log}, feedback, log))
 	customer, items = frappe.db.get_value("Sourcing Candidate", candidate, ["customer", "listing_items"])
 	for item in (items or "").split():
@@ -198,7 +198,7 @@ def record(candidate, run_log):
 
 
 def gather(candidate, load=True, feedback=None, tracker=None):
-	tracker = tracker or progress.Silent()
+	tracker = tracker or progress.Tracker(candidate.name)
 	tracker.step("reading")
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_country_of_origin")
@@ -263,7 +263,7 @@ def draft(candidate, feedback=None, tracker=None):
 	gathered = gather(candidate, feedback=feedback, tracker=tracker)
 	photos = gathered["photos"]
 	labels = [label(n, p["variants"]) for n, p in enumerate(photos, 1)]
-	reply, problems = copy.write(gathered["product"], list(zip(labels, [p["url"] for p in photos])), tracker=tracker)
+	reply, problems = copy.write(gathered["product"], list(zip(labels, [p["url"] for p in photos])), gathered["tracker"])
 	if not reply:
 		raise ValueError("listing copy failed: " + "; ".join(problems))
 	return write_draft(candidate, gathered, reply, problems)
@@ -278,8 +278,10 @@ def save_claude_draft(candidate, reply):
 	notes += [f"Blocker: {text}" for text in reply.get("blockers") or []]
 	notes += [f"Question: {text}" for text in reply.get("open_questions") or []]
 	feedback = frappe.parse_json(doc.listing_feedback) if doc.listing_feedback else None
-	skus, log = write_draft(doc, gather(doc, load=False, feedback=feedback), reply, notes, edit=False)
+	gathered = gather(doc, load=False, feedback=feedback)
+	skus, log = write_draft(doc, gathered, reply, notes, edit=False)
 	ask_approvals(doc, skus)
+	gathered["tracker"].finish("done")
 	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Drafted", "listing_error": None, "listing_feedback": None})
 	record(candidate, with_feedback({"at": str(now_datetime()), "error": None, "skus": log, "by": frappe.session.user}, feedback, log))
 	customer, items = frappe.db.get_value("Sourcing Candidate", candidate, ["customer", "listing_items"])
@@ -291,7 +293,7 @@ def save_claude_draft(candidate, reply):
 def write_draft(candidate, gathered, reply, problems, edit=True):
 	settings, gates, brands, rows = gathered["settings"], gathered["gates"], gathered["brands"], gathered["rows"]
 	photos, unloaded, first = gathered["photos"], gathered["unloaded"], gathered["first"]
-	tracker = gathered.get("tracker") or progress.Silent()
+	tracker = gathered["tracker"]
 	replies = {
 		str(row.get("id")): str(row.get("reply") or "").strip()
 		for row in reply.get("feedback_replies") or []
@@ -311,6 +313,7 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 	photo_plan = {}
 	photo_notes = [f"A photo could not be loaded and was left out: {url}" for url in unloaded]
 	editing = edit and settings.listing_edit_photos
+	dropped = 0
 	if editing:
 		tracker.step("photo_edits", total=len(photos), cleaned=0)
 	for n, photo in enumerate(photos, 1):
@@ -341,6 +344,7 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 				ok, reason = False, str(e)
 			if not ok:
 				photo_notes.append(f"Photo {n} dropped: {reason}")
+				dropped += 1
 				continue
 			image = {"url": edited, "original_url": photo["url"]}
 		if main:
@@ -357,7 +361,6 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 		frappe.db.set_value("Sourcing Candidate", candidate.name, "needs_photos", 1 if short else 0)
 
 	if editing:
-		dropped = sum(1 for note in photo_notes if " dropped: " in note)
 		tracker.note(f"Photos cleaned: {len(photos) - dropped} of {len(photos)} kept", cleaned=len(photos), dropped=dropped)
 	type_note = "No product type found"
 	similar = next((row.similar_asin for row in rows if row.similar_asin), None)
