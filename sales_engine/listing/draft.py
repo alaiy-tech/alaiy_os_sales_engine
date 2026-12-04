@@ -6,7 +6,7 @@ from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings, product_types
 from frappe.utils import now_datetime
 
-from sales_engine.listing import copy, images
+from sales_engine.listing import copy, images, progress
 from sales_engine.proposals import create
 from sales_engine.sourcing import amazon, claude
 from sales_engine.sourcing.common import NotSet, required
@@ -130,6 +130,7 @@ def queue(candidate, feedback=None):
 		frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Waiting for Claude", "listing_feedback": frappe.as_json(feedback) if feedback else None})
 		return
 	frappe.db.set_value("Sourcing Candidate", candidate, "listing_status", "Drafting")
+	progress.queued(candidate)
 	frappe.enqueue(
 		"sales_engine.listing.draft.run",
 		queue="long",
@@ -144,19 +145,26 @@ def queue(candidate, feedback=None):
 def run(candidate, feedback=None):
 	frappe.db.savepoint("listing_draft")
 	log = {}
+	# Live in the cache as it goes; kept on the candidate below, after any rollback.
+	tracker = progress.Tracker(candidate)
 	try:
 		doc = frappe.get_doc("Sourcing Candidate", candidate)
-		skus, log = draft(doc, feedback)
+		skus, log = draft(doc, feedback, tracker=tracker)
+		tracker.step("approval")
 		ask_approvals(doc, skus)
 		values = {"listing_status": "Drafted", "listing_error": None}
+		state = "done"
 	except NeedsBrand as e:
 		frappe.db.rollback(save_point="listing_draft")
 		values = {"listing_status": "Needs brand", "listing_error": str(e)}
+		state = "needs_brand"
 	except Exception:
 		frappe.db.rollback(save_point="listing_draft")
 		frappe.log_error(f"Listing draft failed for {candidate}", frappe.get_traceback())
 		values = {"listing_status": "Failed", "listing_error": frappe.get_traceback().strip().splitlines()[-1]}
+		state = "failed"
 	frappe.db.set_value("Sourcing Candidate", candidate, values)
+	progress.keep(candidate, tracker.finish(state, values["listing_error"]))
 	record(candidate, with_feedback({"at": str(now_datetime()), "error": values["listing_error"], "skus": log}, feedback, log))
 	customer, items = frappe.db.get_value("Sourcing Candidate", candidate, ["customer", "listing_items"])
 	for item in (items or "").split():
@@ -189,7 +197,9 @@ def record(candidate, run_log):
 	frappe.db.set_value("Sourcing Candidate", candidate, "listing_runs", frappe.as_json(runs))
 
 
-def gather(candidate, load=True, feedback=None):
+def gather(candidate, load=True, feedback=None, tracker=None):
+	tracker = tracker or progress.Silent()
+	tracker.step("reading")
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_country_of_origin")
 	brands = [{"brand": row.brand, "covers": row.covers} for row in settings.listing_brands]
@@ -221,8 +231,17 @@ def gather(candidate, load=True, feedback=None):
 			if url not in by_url:
 				by_url[url] = {"url": url, "variants": []}
 				photos.append(by_url[url])
-	unloaded = [p["url"] for p in photos if not claude.image_bytes(p["url"], settings.request_timeout_s)] if load else []
+	tracker.note(variants=len(rows))
+	unloaded = []
+	if load:
+		tracker.step("photos", total=len(photos), loaded=0, left_out=0)
+		for n, p in enumerate(photos, 1):
+			if not claude.image_bytes(p["url"], settings.request_timeout_s):
+				unloaded.append(p["url"])
+			tracker.note(loaded=n - len(unloaded), left_out=len(unloaded))
 	photos = [p for p in photos if p["url"] not in unloaded][: settings.listing_max_images]
+	if load:
+		tracker.note(f"{len(photos)} photo{'' if len(photos) == 1 else 's'} loaded" + (f", {len(unloaded)} left out" if unloaded else ""), used=len(photos))
 
 	first = sources[rows[0].variant_id]
 	product = {
@@ -237,14 +256,14 @@ def gather(candidate, load=True, feedback=None):
 		product["brands"] = brands
 	if feedback and feedback.get("comments"):
 		product["reviewer_feedback"] = {"current_draft": feedback.get("current") or {}, "comments": feedback["comments"]}
-	return {"settings": settings, "gates": gates, "brands": brands, "rows": rows, "photos": photos, "unloaded": unloaded, "product": product, "first": first}
+	return {"settings": settings, "gates": gates, "brands": brands, "rows": rows, "photos": photos, "unloaded": unloaded, "product": product, "first": first, "tracker": tracker}
 
 
-def draft(candidate, feedback=None):
-	gathered = gather(candidate, feedback=feedback)
+def draft(candidate, feedback=None, tracker=None):
+	gathered = gather(candidate, feedback=feedback, tracker=tracker)
 	photos = gathered["photos"]
 	labels = [label(n, p["variants"]) for n, p in enumerate(photos, 1)]
-	reply, problems = copy.write(gathered["product"], list(zip(labels, [p["url"] for p in photos])))
+	reply, problems = copy.write(gathered["product"], list(zip(labels, [p["url"] for p in photos])), tracker=tracker)
 	if not reply:
 		raise ValueError("listing copy failed: " + "; ".join(problems))
 	return write_draft(candidate, gathered, reply, problems)
@@ -272,12 +291,14 @@ def save_claude_draft(candidate, reply):
 def write_draft(candidate, gathered, reply, problems, edit=True):
 	settings, gates, brands, rows = gathered["settings"], gathered["gates"], gathered["brands"], gathered["rows"]
 	photos, unloaded, first = gathered["photos"], gathered["unloaded"], gathered["first"]
+	tracker = gathered.get("tracker") or progress.Silent()
 	replies = {
 		str(row.get("id")): str(row.get("reply") or "").strip()
 		for row in reply.get("feedback_replies") or []
 		if isinstance(row, dict) and row.get("id") is not None
 	}
 	brand = candidate.listing_brand or reply.get("brand")
+	tracker.step("brand", f"Brand: {brand}" if brand and brand != "none" else None, brand=brand, chosen_by="you" if candidate.listing_brand else "Claude")
 	if brand == "none":
 		raise NeedsBrand(f"This product fits none of your brands ({', '.join(b['brand'] for b in brands)}). Pick the brand to list it under.")
 	if brand not in [b["brand"] for b in brands]:
@@ -289,7 +310,12 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 	# {photo URL: the clean-up the Listing Agent would do}, for photos kept as the supplier's.
 	photo_plan = {}
 	photo_notes = [f"A photo could not be loaded and was left out: {url}" for url in unloaded]
+	editing = edit and settings.listing_edit_photos
+	if editing:
+		tracker.step("photo_edits", total=len(photos), cleaned=0)
 	for n, photo in enumerate(photos, 1):
+		if editing:
+			tracker.note(f"Cleaning photo {n} of {len(photos)}", cleaned=n - 1)
 		entry = plan.get(n) or {}
 		use, action = entry.get("use"), entry.get("action")
 		if action == "brand_on_product" and not not_listable:
@@ -330,8 +356,12 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 			photo_notes.append(f"Needs photos: {usable} of {MIN_PHOTOS} usable.")
 		frappe.db.set_value("Sourcing Candidate", candidate.name, "needs_photos", 1 if short else 0)
 
+	if editing:
+		dropped = sum(1 for note in photo_notes if " dropped: " in note)
+		tracker.note(f"Photos cleaned: {len(photos) - dropped} of {len(photos)} kept", cleaned=len(photos), dropped=dropped)
 	type_note = "No product type found"
 	similar = next((row.similar_asin for row in rows if row.similar_asin), None)
+	tracker.step("product_type", similar_asin=similar)
 	titles = reply.get("title_per_variant") or {}
 	product_type = None
 	schema = None
@@ -357,6 +387,7 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 		frappe.log_error(f"Product type lookup failed for {candidate.name}", frappe.get_traceback())
 		product_type, schema = None, None
 		type_note = f"No product type: Amazon couldn't be asked ({str(e) or type(e).__name__}). Set it before sending."
+	tracker.note(f"Amazon product type: {product_type}" if product_type else "No Amazon product type found", product_type=product_type, note=type_note)
 
 	marketplace = frappe.db.get_value("Amazon Connection", settings.store_connection, "primary_marketplace")
 	marketplace_id = frappe.db.get_value("Amazon Marketplace", marketplace, "marketplace_id") if marketplace else None
@@ -399,6 +430,7 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 		listing.save(ignore_permissions=True)
 		return listing
 
+	tracker.step("writing", f"Writing {len(rows)} listing{'' if len(rows) == 1 else 's'}", listings=len(rows))
 	parent, theme, family_theme = None, None, None
 	if len(rows) > 1:
 		theme = variation_theme(rows)

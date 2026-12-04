@@ -34,6 +34,7 @@
   "listing_brand",
   "listing_items",
   "listing_runs",
+  "listing_progress",
   "listing_feedback",
   "section_rows",
   "variants",
@@ -225,6 +226,13 @@
    "read_only": 1
   },
   {
+   "fieldname": "listing_progress",
+   "fieldtype": "Code",
+   "label": "Listing Agent Progress",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
    "fieldname": "listing_feedback",
    "fieldtype": "Code",
    "label": "Reviewer comments waiting for Claude",
@@ -264,7 +272,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-04 12:00:00.000000",
+ "modified": "2026-12-04 14:13:08.376990",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Candidate",

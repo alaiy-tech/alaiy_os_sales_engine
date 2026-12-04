@@ -1,4 +1,5 @@
 import frappe
+from frappe.utils import now_datetime
 
 from sales_engine.sourcing import claude
 
@@ -58,24 +59,49 @@ def problems(reply, variant_ids, photo_count, brands=None, feedback_ids=None):
 	return found
 
 
-def write(product, photos):
+def preview(reply):
+	"""What Claude wrote, short, for the live view: the first title and the bullets."""
+	titles = reply.get("title_per_variant")
+	title = next((t for t in titles.values() if isinstance(t, str)), None) if isinstance(titles, dict) else None
+	bullets = reply.get("bullets")
+	return {
+		"title": title,
+		"bullets": [b[:200] for b in bullets if isinstance(b, str)][:5] if isinstance(bullets, list) else [],
+	}
+
+
+def write(product, photos, tracker=None):
+	"""Claude's listing copy for the product, asked again once with what was wrong in its reply.
+	`tracker` (listing.progress) is told when each ask goes to Claude and how it came back."""
 	system = open(frappe.get_app_path("sales_engine", "listing", "prompt.md")).read()
 	user = frappe.as_json(product)
 	variant_ids = [v["variant_id"] for v in product["variants"]]
 	brands = [b["brand"] for b in product.get("brands") or []]
 	feedback_ids = [c["id"] for c in (product.get("reviewer_feedback") or {}).get("comments") or []]
+	model = frappe.db.get_single_value("Sales Engine Settings", "listing_model")
 	reply, found = {}, []
 	for attempt in range(2):
 		message = user if not attempt else user + "\n\nYour last reply had these problems; fix them:\n- " + "\n- ".join(found)
+		if tracker:
+			label = "Claude is writing the listing" if not attempt else f"Claude is fixing {len(found)} problem{'' if len(found) == 1 else 's'} in its reply"
+			tracker.step("claude", label, model=model, attempt=attempt + 1, photos=len(photos), started=str(now_datetime()))
 		try:
 			answer = claude.ask(system, message, photos, model_field="listing_model", tokens_field="listing_max_tokens")
 		except ValueError as e:
 			found = found + [str(e)] if reply else [str(e)]
+			if tracker:
+				tracker.note(seconds_to_answer=tracker.elapsed(), rejected=str(e))
 			continue
 		reply = answer if isinstance(answer, dict) else {}
+		if tracker:
+			seconds = tracker.elapsed()
+			tracker.note(f"Claude answered in {seconds}s" if not attempt else f"Claude fixed its reply in {seconds}s", seconds_to_answer=seconds)
+			tracker.step("checking")
 		if brands and reply.get("brand") == "none":
 			return reply, []
 		found = problems(reply, variant_ids, len(photos), brands, feedback_ids) if reply else ["The reply was not a JSON object."]
+		if tracker:
+			tracker.note(problems=len(found), preview=preview(reply))
 		if not found:
 			break
 	return reply, found
