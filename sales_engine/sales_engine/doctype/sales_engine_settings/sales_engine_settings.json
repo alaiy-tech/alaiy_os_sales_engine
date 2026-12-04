@@ -131,10 +131,8 @@
   "section_listing",
   "vertex_service_account_key",
   "image_model",
-  "listing_edit_photos",
   "listing_brands",
   "column_listing",
-  "server_drafting",
   "listing_model",
   "listing_max_tokens",
   "listing_max_images",
@@ -908,29 +906,15 @@
    "default": "gemini-3-pro-image"
   },
   {
-   "default": "0",
-   "description": "Off: a draft keeps the supplier's photos as they are, with what the Listing Agent would clean on each, and a person cleans the photos they choose on the listing review (Enhance image). On: every photo is cleaned while the draft is written.",
-   "fieldname": "listing_edit_photos",
-   "fieldtype": "Check",
-   "label": "Clean photos while drafting"
-  },
-  {
    "fieldname": "listing_brands",
    "fieldtype": "Table",
    "label": "Listing brands",
    "options": "Listing Brand",
-   "description": "The retailer's brands. The listing writer picks one for each product; when none fits, the retailer is asked."
+   "description": "The retailer's brands. Claude picks one for each product; when none fits, the retailer is asked."
   },
   {
    "fieldname": "column_listing",
    "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "server_drafting",
-   "fieldtype": "Check",
-   "label": "Draft listings on the server",
-   "default": "0",
-   "description": "On: this site drafts listings with the Anthropic API. Off: each person's Claude drafts them through the connector, and approved products wait as Waiting for Claude."
   },
   {
    "fieldname": "listing_model",

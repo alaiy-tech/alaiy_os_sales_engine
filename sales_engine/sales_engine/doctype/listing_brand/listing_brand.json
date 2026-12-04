@@ -19,7 +19,7 @@
    "fieldname": "covers",
    "fieldtype": "Small Text",
    "label": "Covers",
-   "description": "What products this brand is for, in plain words. The listing writer picks the brand from these.",
+   "description": "What products this brand is for, in plain words. Claude picks the brand from these.",
    "in_list_view": 1,
    "reqd": 1
   }

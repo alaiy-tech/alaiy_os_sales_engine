@@ -144,7 +144,7 @@ function variantTable(card) {
 
 function draftBlock(card) {
 	const box = el("div", "facts");
-	if (card.listing_status === "Drafting") { box.appendChild(el("div", "nodata", "The listing agent is drafting the listing. Reload in a minute or two.")); return box; }
+	if (card.listing_status === "Waiting for Claude") { box.appendChild(el("div", "nodata", "This listing is waiting for Claude to draft it.")); return box; }
 	if (card.listing_status === "Failed") box.appendChild(el("div", "fail", "The draft failed: " + (card.listing_error || "no reason given")));
 	if (!card.listing_status) box.appendChild(el("div", "nodata", "Not drafted yet."));
 	for (const d of card.drafts || []) {

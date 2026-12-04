@@ -72,24 +72,6 @@ def get_draft(sku):
 	return shown(own_draft(sku))
 
 
-# The Sourcing Candidate the draft was written for; a family's parent has it on its children.
-def request_of(row):
-	candidate = candidate_of(row) if row.product else None
-	if candidate:
-		return candidate
-	child = frappe.db.get_value("Amazon Product Listing", {"parent_listing": row.name}, "product")
-	return candidate_of(frappe._dict(product=child)) if child else None
-
-
-# What the Listing Agent is doing on the draft right now (listing.progress), for its review.
-@frappe.whitelist(methods=["GET"])
-def progress(sku):
-	from sales_engine.listing import progress as live
-
-	candidate = request_of(own_draft(sku))
-	return live.shown(candidate) if candidate else None
-
-
 @frappe.whitelist(methods=["POST"])
 def save_draft(sku, title, bullets, description, keywords):
 	row = own_draft(sku)
@@ -122,7 +104,7 @@ def listing_runs(candidate):
 
 
 def photo_plans(candidate, runs=None):
-	"""{photo URL: the clean-up the Listing Agent would do} from the candidate's latest draft run."""
+	"""{photo URL: the clean-up the Claude would do} from the candidate's latest draft run."""
 	if not candidate:
 		return {}
 	runs = listing_runs(candidate) if runs is None else runs
@@ -134,7 +116,7 @@ def photo_plans(candidate, runs=None):
 
 
 def suggested_edit(candidate, image, plans=None):
-	"""What to ask the image model for this photo: the Listing Agent's plan for it, else a white
+	"""What to ask the image model for this photo: the Claude's plan for it, else a white
 	background for a main photo; None for a gallery photo it found nothing to clean on."""
 	plan = (plans if plans is not None else photo_plans(candidate)).get(image.image_url)
 	return plan or (images.WHITE if image.is_main else None)
@@ -167,7 +149,7 @@ def _swap_photo(row, source, image_url, original_url, user):
 
 @frappe.whitelist(methods=["POST"])
 def enhance_image(sku, source, instruction=None):
-	"""Clean one photo of the draft with the image model, as asked (the Listing Agent's suggestion
+	"""Clean one photo of the draft with the image model, as asked (the Claude's suggestion
 	when not said), check the edit kept the product, and use it on every listing of the family
 	that shows the photo. The supplier's photo is kept, to go back to (revert_image)."""
 	return enhance_photo(own_draft(sku), source, instruction)
@@ -237,7 +219,7 @@ RUN_WINDOW_S = 600
 def change_log(row):
 	"""What happened to the draft, newest first: [{"at", "kind", "actor", "summary", "changes",
 	"note"}]. From the listing's Versions (copy edits, by the person named in the Version or the
-	Listing Agent), the candidate's draft runs, and its publish proposals. `changes` are
+	Claude), the candidate's draft runs, and its publish proposals. `changes` are
 	[{"label", "before", "after"}] for a field, or [{"label", "added", "removed"}] for rows."""
 	candidate = candidate_of(row)
 	runs = [r for r in frappe.parse_json(frappe.db.get_value("Sourcing Candidate", candidate, "listing_runs") or "[]") or [] if isinstance(r, dict) and r.get("at")] if candidate else []
@@ -261,7 +243,7 @@ def change_log(row):
 		events.append({
 			"at": str(version.creation),
 			"kind": "edited",
-			"actor": frappe.utils.get_fullname(person) if person else ("Listing Agent" if by_agent else "Alaiy"),
+			"actor": frappe.utils.get_fullname(person) if person else ("Claude" if by_agent else "Alaiy"),
 			"summary": "Edited the copy" if person else "The listing changed",
 			"changes": changes,
 			"note": None,
@@ -275,7 +257,7 @@ def change_log(row):
 			kind, summary = "revised", f"Wrote a new draft from {len(feedback)} comment{'' if len(feedback) == 1 else 's'}"
 		else:
 			kind, summary = "drafted", "Wrote the draft"
-		actor = f"{frappe.utils.get_fullname(r['by'])}'s Claude" if r.get("by") else "Listing Agent"
+		actor = f"{frappe.utils.get_fullname(r['by'])}'s Claude" if r.get("by") else "Claude"
 		events.append({"at": r["at"], "kind": kind, "actor": actor, "summary": summary, "changes": agent_changes.get(n, []), "note": r.get("error")})
 
 	for p in frappe.get_all(PROPOSAL, filters={"kind": "publish_listing", "sku": row.name}, fields=["status", "creation", "modified", "decided_by", "decided_on", "reject_reason", "error", "dry_run"], order_by="creation asc"):

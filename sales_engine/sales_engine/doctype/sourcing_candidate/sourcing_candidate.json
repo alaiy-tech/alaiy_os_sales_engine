@@ -36,6 +36,7 @@
   "listing_items",
   "listing_runs",
   "listing_feedback",
+  "claude_session",
   "section_rows",
   "variants",
   "matches",
@@ -192,7 +193,7 @@
    "fieldname": "listing_status",
    "fieldtype": "Select",
    "label": "Listing status",
-   "options": "\nDrafting\nWaiting for Claude\nDrafted\nFailed\nNeeds brand",
+   "options": "\nWaiting for Claude\nDrafted\nFailed\nNeeds brand",
    "in_list_view": 1,
    "read_only": 1,
    "description": "The Amazon listing draft for a new listing."
@@ -212,11 +213,17 @@
    "depends_on": "eval:doc.listing_status=='Failed'"
   },
   {
+   "fieldname": "claude_session",
+   "fieldtype": "Data",
+   "label": "Claude session",
+   "read_only": 1
+  },
+  {
    "fieldname": "listing_brand",
    "fieldtype": "Data",
    "label": "Listing brand",
    "read_only": 1,
-   "description": "The brand the listing is written under: the retailer's choice, or the listing writer's pick."
+   "description": "The brand the listing is written under: the retailer's choice, or Claude's pick."
   },
   {
    "fieldname": "listing_items",

@@ -16,10 +16,9 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		set_up_store()
 		store_connection()
 		self.candidate = shown_gap()
-		# Approving the product for listing leaves it waiting for a Claude draft (server_drafting off).
+		# Approving the product for listing leaves it waiting for a Claude draft.
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "listing_status", "Waiting for Claude")
 		self.patches = [
-			patch("sales_engine.listing.copy.write", side_effect=AssertionError("no API call")),
 			patch("sales_engine.listing.images.edit", side_effect=AssertionError("no image edit")),
 			patch("sales_engine.sourcing.amazon.read_items", return_value=[{"asin": "B0SIM", "productTypes": [{"productType": "PET_TOY"}]}]),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.product_types.get_definition", return_value=schema()),
@@ -33,6 +32,10 @@ class TestListingClaudeDraft(IntegrationTestCase):
 			p.stop()
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
+		if hasattr(frappe.local, "claude_routine_asked"):
+			del frappe.local.claude_routine_asked
+		frappe.db.after_commit.reset()
+		frappe.db.after_rollback.reset()
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
 
@@ -42,20 +45,6 @@ class TestListingClaudeDraft(IntegrationTestCase):
 	def listing(self, variant_id):
 		item = next(row.item for row in self.candidate.variants if row.variant_id == variant_id)
 		return frappe.get_doc("Amazon Product Listing", item)
-
-	def test_server_drafting_off_queues_nothing(self):
-		frappe.db.set_single_value("Sales Engine Settings", "server_drafting", 0)
-		with patch("frappe.enqueue") as enqueue:
-			draft.queue(self.candidate.name)
-		enqueue.assert_not_called()
-		self.assertEqual(self.candidate_value("listing_status"), "Waiting for Claude")
-
-	def test_server_drafting_on_queues_the_job(self):
-		frappe.db.set_single_value("Sales Engine Settings", "server_drafting", 1)
-		with patch("frappe.enqueue") as enqueue:
-			draft.queue(self.candidate.name)
-		enqueue.assert_called_once()
-		self.assertEqual(self.candidate_value("listing_status"), "Drafting")
 
 	def test_gather_numbers_every_photo_without_loading(self):
 		set_images(self.candidate, "31", [RED, SHARED])
@@ -96,9 +85,17 @@ class TestListingClaudeDraft(IntegrationTestCase):
 
 	def test_a_failed_claude_draft_raises_and_leaves_status(self):
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "listing_status", "Waiting for Claude")
-		with self.assertRaises(Exception):
+		with self.assertRaisesRegex(ValueError, "the draft picked no brand"):
 			draft.save_claude_draft(self.candidate.name, reply(brand="Nobody"))
 		self.assertEqual(self.candidate_value("listing_status"), "Waiting for Claude")
+
+	def test_brand_none_asks_the_person_to_pick(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "claude_session", "https://claude.ai/code/session_x")
+		result = draft.save_claude_draft(self.candidate.name, reply(brand="none"))
+		self.assertIn("fits none of your brands", result["needs_brand"])
+		self.assertEqual(self.candidate_value("listing_status"), "Needs brand")
+		self.assertEqual(self.candidate_value("listing_error"), result["needs_brand"])
+		self.assertIsNone(self.candidate_value("claude_session"))
 
 	def test_a_product_not_waiting_is_not_drafted_over(self):
 		draft.save_claude_draft(self.candidate.name, reply())
@@ -107,7 +104,6 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		self.assertEqual(self.listing("31").title, "Cat Ball Red")
 
 	def test_comments_wait_for_claude_and_are_answered(self):
-		frappe.db.set_single_value("Sales Engine Settings", "server_drafting", 0)
 		feedback = {"current": {"title": "Old"}, "comments": [{"id": "c1", "text": "Shorter title"}]}
 		draft.queue(self.candidate.name, feedback)
 		doc = frappe.get_doc("Sourcing Candidate", self.candidate.name)
@@ -118,6 +114,17 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		self.assertEqual(run["feedback"], ["c1"])
 		self.assertEqual(run["replies"], {"c1": "Cut to 60 characters"})
 		self.assertIsNone(self.candidate_value("listing_feedback"))
+
+	def test_saving_the_draft_clears_the_claude_session(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "claude_session", "https://claude.ai/code/session_x")
+		draft.save_claude_draft(self.candidate.name, reply())
+		self.assertIsNone(self.candidate_value("claude_session"))
+
+	def test_a_product_stuck_drafting_waits_for_claude_after_the_patch(self):
+		frappe.db.sql("update `tabSourcing Candidate` set listing_status='Drafting' where name=%s", self.candidate.name)
+		from sales_engine.patches import drafting_waits_for_claude
+		drafting_waits_for_claude.execute()
+		self.assertEqual(self.candidate_value("listing_status"), "Waiting for Claude")
 
 	def test_separate_listings_each_ask_approval(self):
 		with patch("sales_engine.listing.draft.amazon_theme", return_value=None):
