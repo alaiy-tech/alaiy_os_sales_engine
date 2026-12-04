@@ -22,7 +22,12 @@ def state(customer, item):
 		frappe.clear_messages()
 		return None
 	row = frappe.db.get_value("Amazon Product Listing", item, ["name", "parent_listing"], as_dict=True)
+	variant = next((v for v in candidate.variants if v.item == item), None)
 	return {
+		"candidate": candidate.name,
+		# A variant already on Amazon is listed as an offer on its ASIN, not written as a new product.
+		"new_listing": bool(variant and variant.new_listing),
+		"asin": (variant.asin or None) if variant and not variant.new_listing else None,
 		"status": candidate.listing_status or None,
 		"error": candidate.listing_error or None,
 		"brand": candidate.listing_brand or None,

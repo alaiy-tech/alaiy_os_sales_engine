@@ -115,6 +115,7 @@
   "run_timeout_s",
   "products_per_category",
   "shown_per_night",
+  "recheck_after_days",
   "ranking_instructions",
   "web_search_for_ranking",
   "column_sourcing",
@@ -812,6 +813,14 @@
    "label": "Products shown per night"
   },
   {
+   "default": "7",
+   "description": "A product stopped for missing data is checked again only after this many days. 0 checks such products again on every run.",
+   "fieldname": "recheck_after_days",
+   "fieldtype": "Int",
+   "label": "Check stopped products again after (days)",
+   "non_negative": 1
+  },
+  {
    "description": "What the merchant agent weighs when it ranks the night's priced products. Empty stops the rank step.",
    "fieldname": "ranking_instructions",
    "fieldtype": "Long Text",
@@ -941,7 +950,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-03 23:30:00.000000",
+ "modified": "2026-12-04 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sales Engine Settings",

@@ -215,6 +215,7 @@ class TestSourcingRank(IntegrationTestCase):
 			rank.run(new_run())
 		self.assertIs(ask.call_args.args[1], True)
 		set_single("Sales Engine Settings", {"web_search_for_ranking": 0})
+		waiting = priced("5502", 800)
 		with patch("sales_engine.sourcing.rank.ask_agent", return_value=reply((waiting, 50))) as ask:
 			rank.run(new_run())
 		self.assertIs(ask.call_args.args[1], False)
