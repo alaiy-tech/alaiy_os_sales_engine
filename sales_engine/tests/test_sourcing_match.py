@@ -348,14 +348,11 @@ class TestSourcingMatch(IntegrationTestCase):
 				price.make_item(candidate, row)
 		candidate.save(ignore_permissions=True)
 		with (
-			patch("sales_engine.listing.copy.write", return_value=(reply(title_per_variant={"74": "Cat Ball Yellow", "75": "Cat Ball Purple"}), [])),
-			patch("sales_engine.listing.images.edit", side_effect=lambda url, instruction, name: f"/files/e-{name}"),
-			patch("sales_engine.listing.images.check", return_value=(True, "")),
-			patch("sales_engine.sourcing.claude.image_bytes", return_value=(b"jpeg", "image/jpeg")),
 			patch("sales_engine.sourcing.amazon.read_items", return_value=[{"asin": "B0BLU", "productTypes": [{"productType": "PET_TOY"}]}]),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.product_types.get_definition", return_value=schema()),
 		):
-			skus, _ = draft.draft(candidate)
+			frappe.db.set_value("Sourcing Candidate", candidate.name, "listing_status", "Waiting for Claude")
+			skus = draft.save_claude_draft(candidate.name, reply(title_per_variant={"74": "Cat Ball Yellow", "75": "Cat Ball Purple"}))["skus"]
 		self.assertEqual(skus, [rows["74"].item, rows["75"].item])
 		children = frappe.get_all("Amazon Product Listing", {"parent_listing": draft.parent_sku(candidate)}, pluck="name", order_by="name")
 		self.assertEqual(children, sorted(skus))

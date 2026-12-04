@@ -6,7 +6,7 @@ from alaiy_os_connector_amazon_sp_api import connections
 from alaiy_os_connector_amazon_sp_api.spapi import listings, product_types
 from frappe.utils import now_datetime
 
-from sales_engine.listing import copy, images
+from sales_engine.listing import images
 from sales_engine.proposals import create
 from sales_engine.sourcing import amazon, claude
 from sales_engine.sourcing.common import NotSet, required
@@ -126,42 +126,7 @@ def item_values(item):
 
 
 def queue(candidate, feedback=None):
-	if not frappe.db.get_single_value("Sales Engine Settings", "server_drafting"):
-		frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Waiting for Claude", "listing_feedback": frappe.as_json(feedback) if feedback else None})
-		return
-	frappe.db.set_value("Sourcing Candidate", candidate, "listing_status", "Drafting")
-	frappe.enqueue(
-		"sales_engine.listing.draft.run",
-		queue="long",
-		candidate=candidate,
-		feedback=feedback,
-		job_id=f"listing-draft-{candidate}",
-		deduplicate=True,
-		enqueue_after_commit=True,
-	)
-
-
-def run(candidate, feedback=None):
-	frappe.db.savepoint("listing_draft")
-	log = {}
-	try:
-		doc = frappe.get_doc("Sourcing Candidate", candidate)
-		skus, log = draft(doc, feedback)
-		ask_approvals(doc, skus)
-		values = {"listing_status": "Drafted", "listing_error": None}
-	except NeedsBrand as e:
-		frappe.db.rollback(save_point="listing_draft")
-		values = {"listing_status": "Needs brand", "listing_error": str(e)}
-	except Exception:
-		frappe.db.rollback(save_point="listing_draft")
-		frappe.log_error(f"Listing draft failed for {candidate}", frappe.get_traceback())
-		values = {"listing_status": "Failed", "listing_error": frappe.get_traceback().strip().splitlines()[-1]}
-	frappe.db.set_value("Sourcing Candidate", candidate, values)
-	record(candidate, with_feedback({"at": str(now_datetime()), "error": values["listing_error"], "skus": log}, feedback, log))
-	customer, items = frappe.db.get_value("Sourcing Candidate", candidate, ["customer", "listing_items"])
-	for item in (items or "").split():
-		update_listing_status(customer, item)
-	frappe.db.commit()
+	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Waiting for Claude", "listing_feedback": frappe.as_json(feedback) if feedback else None})
 
 
 def with_feedback(entry, feedback, log):
@@ -191,7 +156,7 @@ def record(candidate, run_log):
 
 def gather(candidate, load=True, feedback=None):
 	settings = frappe.get_single("Sales Engine Settings")
-	required(settings, "listing_model", "listing_max_tokens", "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_country_of_origin")
+	required(settings, "listing_max_images", "image_model", "store_connection", "request_timeout_s", "listing_country_of_origin")
 	brands = [{"brand": row.brand, "covers": row.covers} for row in settings.listing_brands]
 	if not brands:
 		raise NotSet("not set: listing_brands")
@@ -240,16 +205,6 @@ def gather(candidate, load=True, feedback=None):
 	return {"settings": settings, "gates": gates, "brands": brands, "rows": rows, "photos": photos, "unloaded": unloaded, "product": product, "first": first}
 
 
-def draft(candidate, feedback=None):
-	gathered = gather(candidate, feedback=feedback)
-	photos = gathered["photos"]
-	labels = [label(n, p["variants"]) for n, p in enumerate(photos, 1)]
-	reply, problems = copy.write(gathered["product"], list(zip(labels, [p["url"] for p in photos])))
-	if not reply:
-		raise ValueError("listing copy failed: " + "; ".join(problems))
-	return write_draft(candidate, gathered, reply, problems)
-
-
 def save_claude_draft(candidate, reply):
 	doc = frappe.get_doc("Sourcing Candidate", candidate)
 	if doc.listing_status != "Waiting for Claude":
@@ -259,7 +214,7 @@ def save_claude_draft(candidate, reply):
 	notes += [f"Blocker: {text}" for text in reply.get("blockers") or []]
 	notes += [f"Question: {text}" for text in reply.get("open_questions") or []]
 	feedback = frappe.parse_json(doc.listing_feedback) if doc.listing_feedback else None
-	skus, log = write_draft(doc, gather(doc, load=False, feedback=feedback), reply, notes, edit=False)
+	skus, log = write_draft(doc, gather(doc, load=False, feedback=feedback), reply, notes)
 	ask_approvals(doc, skus)
 	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Drafted", "listing_error": None, "listing_feedback": None})
 	record(candidate, with_feedback({"at": str(now_datetime()), "error": None, "skus": log, "by": frappe.session.user}, feedback, log))
@@ -269,7 +224,7 @@ def save_claude_draft(candidate, reply):
 	return {"skus": skus, "needs_photos": frappe.db.get_value("Sourcing Candidate", candidate, "needs_photos")}
 
 
-def write_draft(candidate, gathered, reply, problems, edit=True):
+def write_draft(candidate, gathered, reply, problems):
 	settings, gates, brands, rows = gathered["settings"], gathered["gates"], gathered["brands"], gathered["rows"]
 	photos, unloaded, first = gathered["photos"], gathered["unloaded"], gathered["first"]
 	replies = {
@@ -301,34 +256,19 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 		if action == "clean":
 			asked.append("Remove: " + (entry.get("remove") or ""))
 		image = {"url": photo["url"], "original_url": None}
-		if asked and (not edit or not settings.listing_edit_photos):
+		if asked:
 			photo_plan[photo["url"]] = " ".join(asked)
-		elif asked:
-			instruction = " ".join(asked)
-			try:
-				edited = images.edit(photo["url"], instruction, f"{candidate.name}-photo-{n}")
-				ok, reason = images.check(photo["url"], edited, instruction)
-			except NotSet:
-				raise
-			except Exception as e:
-				frappe.log_error(f"Listing photo {n} failed for {candidate.name}", frappe.get_traceback())
-				ok, reason = False, str(e)
-			if not ok:
-				photo_notes.append(f"Photo {n} dropped: {reason}")
-				continue
-			image = {"url": edited, "original_url": photo["url"]}
 		if main:
 			for variant_id in photo["variants"]:
 				mains[variant_id] = image
 		else:
 			gallery.append(image)
 
-	if not edit:
-		usable = len({image["url"] for image in mains.values()} | {image["url"] for image in gallery})
-		short = usable < MIN_PHOTOS or any(row.variant_id not in mains for row in rows)
-		if short:
-			photo_notes.append(f"Needs photos: {usable} of {MIN_PHOTOS} usable.")
-		frappe.db.set_value("Sourcing Candidate", candidate.name, "needs_photos", 1 if short else 0)
+	usable = len({image["url"] for image in mains.values()} | {image["url"] for image in gallery})
+	short = usable < MIN_PHOTOS or any(row.variant_id not in mains for row in rows)
+	if short:
+		photo_notes.append(f"Needs photos: {usable} of {MIN_PHOTOS} usable.")
+	frappe.db.set_value("Sourcing Candidate", candidate.name, "needs_photos", 1 if short else 0)
 
 	type_note = "No product type found"
 	similar = next((row.similar_asin for row in rows if row.similar_asin), None)
@@ -435,7 +375,7 @@ def write_draft(candidate, gathered, reply, problems, edit=True):
 		main = [{**mains[row.variant_id], "is_main": 1}] if row.variant_id in mains else []
 		listing = write(row.item, values, notes, main + gallery, child_attributes(theme, frappe.parse_json(row.options or "{}"), family_theme) if parent else {})
 		skus.append(listing.name)
-		log[listing.name] = {"model": settings.listing_model, "photos_kept": [image.image_url for image in listing.images], "photos_dropped": photo_notes, "error": None}
+		log[listing.name] = {"photos_kept": [image.image_url for image in listing.images], "photos_dropped": photo_notes, "error": None}
 		if photo_plan:
 			log[listing.name]["photo_plan"] = {image.image_url: photo_plan[image.image_url] for image in listing.images if image.image_url in photo_plan}
 		if replies:

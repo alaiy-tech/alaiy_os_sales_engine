@@ -16,10 +16,9 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		set_up_store()
 		store_connection()
 		self.candidate = shown_gap()
-		# Approving the product for listing leaves it waiting for a Claude draft (server_drafting off).
+		# Approving the product for listing leaves it waiting for a Claude draft.
 		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "listing_status", "Waiting for Claude")
 		self.patches = [
-			patch("sales_engine.listing.copy.write", side_effect=AssertionError("no API call")),
 			patch("sales_engine.listing.images.edit", side_effect=AssertionError("no image edit")),
 			patch("sales_engine.sourcing.amazon.read_items", return_value=[{"asin": "B0SIM", "productTypes": [{"productType": "PET_TOY"}]}]),
 			patch("alaiy_os_connector_amazon_sp_api.spapi.product_types.get_definition", return_value=schema()),
@@ -42,20 +41,6 @@ class TestListingClaudeDraft(IntegrationTestCase):
 	def listing(self, variant_id):
 		item = next(row.item for row in self.candidate.variants if row.variant_id == variant_id)
 		return frappe.get_doc("Amazon Product Listing", item)
-
-	def test_server_drafting_off_queues_nothing(self):
-		frappe.db.set_single_value("Sales Engine Settings", "server_drafting", 0)
-		with patch("frappe.enqueue") as enqueue:
-			draft.queue(self.candidate.name)
-		enqueue.assert_not_called()
-		self.assertEqual(self.candidate_value("listing_status"), "Waiting for Claude")
-
-	def test_server_drafting_on_queues_the_job(self):
-		frappe.db.set_single_value("Sales Engine Settings", "server_drafting", 1)
-		with patch("frappe.enqueue") as enqueue:
-			draft.queue(self.candidate.name)
-		enqueue.assert_called_once()
-		self.assertEqual(self.candidate_value("listing_status"), "Drafting")
 
 	def test_gather_numbers_every_photo_without_loading(self):
 		set_images(self.candidate, "31", [RED, SHARED])
@@ -107,7 +92,6 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		self.assertEqual(self.listing("31").title, "Cat Ball Red")
 
 	def test_comments_wait_for_claude_and_are_answered(self):
-		frappe.db.set_single_value("Sales Engine Settings", "server_drafting", 0)
 		feedback = {"current": {"title": "Old"}, "comments": [{"id": "c1", "text": "Shorter title"}]}
 		draft.queue(self.candidate.name, feedback)
 		doc = frappe.get_doc("Sourcing Candidate", self.candidate.name)
