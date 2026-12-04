@@ -67,6 +67,16 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		self.assertIn("Question: Is it BPA free?", red.review_notes)
 		self.assertTrue(frappe.db.exists("Sales Engine Proposal", {"kind": "publish_listing", "sourcing_candidate": self.candidate.name}))
 
+	def test_a_reply_in_another_shape_is_saved_whole(self):
+		photos = [{"n": 1, "role": "main", "action": "use"}, {"n": 2, "role": "main", "action": "use"}, {"n": 3, "action": "clean", "note": "Chinese text"}]
+		changes = {"needs_review": True, "notes": "Blades look metal.", "keywords": ["kitten toy", "rolling ball"], "hazardous": False, "photos": photos}
+		draft.save_claude_draft(self.candidate.name, reply(**changes))
+		red = self.listing("31")
+		self.assertEqual(self.candidate_value("listing_status"), "Drafted")
+		self.assertEqual([image.image_url for image in red.images], [RED])
+		self.assertIn("Blades look metal.", red.review_notes.splitlines())
+		self.assertEqual([row.keyword for row in red.keywords], ["kitten toy rolling ball"])
+
 	def test_claude_draft_with_few_photos_flags_needs_photos(self):
 		draft.save_claude_draft(self.candidate.name, reply())
 		self.assertEqual(self.candidate_value("needs_photos"), 1)
