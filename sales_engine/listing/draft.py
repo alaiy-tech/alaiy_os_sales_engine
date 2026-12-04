@@ -245,7 +245,7 @@ def write_draft(candidate, gathered, reply, problems):
 
 	plan = {p.get("photo"): p for p in reply.get("photos") or [] if isinstance(p, dict)}
 	mains, gallery, not_listable = {}, [], None
-	# {photo URL: the clean-up the Listing Agent would do}, for photos kept as the supplier's.
+	# {photo URL: the clean-up the Claude would do}, for photos kept as the supplier's.
 	photo_plan = {}
 	photo_notes = [f"A photo could not be loaded and was left out: {url}" for url in unloaded]
 	for n, photo in enumerate(photos, 1):
@@ -339,7 +339,7 @@ def write_draft(candidate, gathered, reply, problems):
 			{"image_url": image["url"], "original_url": image["original_url"], "is_main": image.get("is_main", 0)}
 			for image in pictures
 		])
-		listing.flags.updater_reference = {"doctype": "Sourcing Candidate", "docname": candidate.name, "label": "Listing Agent"}
+		listing.flags.updater_reference = {"doctype": "Sourcing Candidate", "docname": candidate.name, "label": "Claude"}
 		listing.save(ignore_permissions=True)
 		return listing
 

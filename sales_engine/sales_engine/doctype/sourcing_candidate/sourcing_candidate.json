@@ -215,7 +215,7 @@
    "fieldtype": "Data",
    "label": "Listing brand",
    "read_only": 1,
-   "description": "The brand the listing is written under: the retailer's choice, or the listing writer's pick."
+   "description": "The brand the listing is written under: the retailer's choice, or Claude's pick."
   },
   {
    "fieldname": "listing_items",

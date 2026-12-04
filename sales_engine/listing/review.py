@@ -104,7 +104,7 @@ def listing_runs(candidate):
 
 
 def photo_plans(candidate, runs=None):
-	"""{photo URL: the clean-up the Listing Agent would do} from the candidate's latest draft run."""
+	"""{photo URL: the clean-up the Claude would do} from the candidate's latest draft run."""
 	if not candidate:
 		return {}
 	runs = listing_runs(candidate) if runs is None else runs
@@ -116,7 +116,7 @@ def photo_plans(candidate, runs=None):
 
 
 def suggested_edit(candidate, image, plans=None):
-	"""What to ask the image model for this photo: the Listing Agent's plan for it, else a white
+	"""What to ask the image model for this photo: the Claude's plan for it, else a white
 	background for a main photo; None for a gallery photo it found nothing to clean on."""
 	plan = (plans if plans is not None else photo_plans(candidate)).get(image.image_url)
 	return plan or (images.WHITE if image.is_main else None)
@@ -149,7 +149,7 @@ def _swap_photo(row, source, image_url, original_url, user):
 
 @frappe.whitelist(methods=["POST"])
 def enhance_image(sku, source, instruction=None):
-	"""Clean one photo of the draft with the image model, as asked (the Listing Agent's suggestion
+	"""Clean one photo of the draft with the image model, as asked (the Claude's suggestion
 	when not said), check the edit kept the product, and use it on every listing of the family
 	that shows the photo. The supplier's photo is kept, to go back to (revert_image)."""
 	return enhance_photo(own_draft(sku), source, instruction)
@@ -219,7 +219,7 @@ RUN_WINDOW_S = 600
 def change_log(row):
 	"""What happened to the draft, newest first: [{"at", "kind", "actor", "summary", "changes",
 	"note"}]. From the listing's Versions (copy edits, by the person named in the Version or the
-	Listing Agent), the candidate's draft runs, and its publish proposals. `changes` are
+	Claude), the candidate's draft runs, and its publish proposals. `changes` are
 	[{"label", "before", "after"}] for a field, or [{"label", "added", "removed"}] for rows."""
 	candidate = candidate_of(row)
 	runs = [r for r in frappe.parse_json(frappe.db.get_value("Sourcing Candidate", candidate, "listing_runs") or "[]") or [] if isinstance(r, dict) and r.get("at")] if candidate else []
