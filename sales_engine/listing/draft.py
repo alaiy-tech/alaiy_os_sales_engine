@@ -212,7 +212,7 @@ def save_claude_draft(candidate, reply):
 	doc = frappe.get_doc("Sourcing Candidate", candidate)
 	if doc.listing_status != "Waiting for Claude":
 		frappe.throw(f"{candidate} isn't waiting for a draft (it is {doc.listing_status or 'not approved for listing'}), so this draft wasn't saved over it.")
-	reply = frappe.parse_json(reply) if isinstance(reply, str) else dict(reply or {})
+	reply = normal_reply(frappe.parse_json(reply) if isinstance(reply, str) else dict(reply or {}))
 	notes = [f"Claude: {reply['verdict']}"] if reply.get("verdict") else []
 	notes += [f"Blocker: {text}" for text in reply.get("blockers") or []]
 	notes += [f"Question: {text}" for text in reply.get("open_questions") or []]
@@ -232,6 +232,34 @@ def save_claude_draft(candidate, reply):
 	for item in (items or "").split():
 		update_listing_status(customer, item)
 	return {"skus": skus, "needs_photos": frappe.db.get_value("Sourcing Candidate", candidate, "needs_photos")}
+
+
+def normal_reply(reply):
+	"""The reply in the shape prompt.md asks for, from the shapes Claude has sent instead: text
+	or true for a list, a list of keywords, photos as {n, role: main, action: use}."""
+	for key in ("needs_review", "notes", "blockers", "open_questions"):
+		value = reply.get(key)
+		if isinstance(value, str):
+			reply[key] = [value] if value.strip() else []
+		elif not isinstance(value, list):
+			reply[key] = []
+	if isinstance(reply.get("keywords"), list):
+		reply["keywords"] = " ".join(str(k) for k in reply["keywords"] if k)
+	if isinstance(reply.get("hazardous"), bool):
+		reply["hazardous"] = "yes" if reply["hazardous"] else "no"
+	photos = []
+	for photo in reply.get("photos") or []:
+		if isinstance(photo, dict) and "use" not in photo and "n" in photo:
+			kept = photo.get("action") in ("use", "keep")
+			photo = {
+				"photo": photo["n"],
+				"use": ("variant_main" if photo.get("role") == "main" else "gallery") if kept else "skip",
+				"action": "keep" if kept else photo.get("action"),
+				"remove": photo.get("remove") or photo.get("note") or "",
+			}
+		photos.append(photo)
+	reply["photos"] = photos
+	return reply
 
 
 def write_draft(candidate, gathered, reply, problems):
