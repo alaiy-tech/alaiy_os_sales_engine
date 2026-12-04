@@ -220,7 +220,7 @@ def save_claude_draft(candidate, reply):
 		frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Needs brand", "listing_error": str(error)})
 		return {"needs_brand": str(error)}
 	ask_approvals(doc, skus)
-	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Drafted", "listing_error": None, "listing_feedback": None})
+	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Drafted", "listing_error": None, "listing_feedback": None, "claude_session": None})
 	record(candidate, with_feedback({"at": str(now_datetime()), "error": None, "skus": log, "by": frappe.session.user}, feedback, log))
 	customer, items = frappe.db.get_value("Sourcing Candidate", candidate, ["customer", "listing_items"])
 	for item in (items or "").split():

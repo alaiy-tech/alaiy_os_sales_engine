@@ -243,7 +243,7 @@ def change_log(row):
 		events.append({
 			"at": str(version.creation),
 			"kind": "edited",
-			"actor": frappe.utils.get_fullname(person) if person else ("Listing Agent" if by_agent else "Alaiy"),
+			"actor": frappe.utils.get_fullname(person) if person else ("Claude" if by_agent else "Alaiy"),
 			"summary": "Edited the copy" if person else "The listing changed",
 			"changes": changes,
 			"note": None,
@@ -257,7 +257,7 @@ def change_log(row):
 			kind, summary = "revised", f"Wrote a new draft from {len(feedback)} comment{'' if len(feedback) == 1 else 's'}"
 		else:
 			kind, summary = "drafted", "Wrote the draft"
-		actor = f"{frappe.utils.get_fullname(r['by'])}'s Claude" if r.get("by") else "Listing Agent"
+		actor = f"{frappe.utils.get_fullname(r['by'])}'s Claude" if r.get("by") else "Claude"
 		events.append({"at": r["at"], "kind": kind, "actor": actor, "summary": summary, "changes": agent_changes.get(n, []), "note": r.get("error")})
 
 	for p in frappe.get_all(PROPOSAL, filters={"kind": "publish_listing", "sku": row.name}, fields=["status", "creation", "modified", "decided_by", "decided_on", "reject_reason", "error", "dry_run"], order_by="creation asc"):

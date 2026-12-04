@@ -901,7 +901,7 @@
    "fieldtype": "Table",
    "label": "Listing brands",
    "options": "Listing Brand",
-   "description": "The retailer's brands. The listing writer picks one for each product; when none fits, the retailer is asked."
+   "description": "The retailer's brands. Claude picks one for each product; when none fits, the retailer is asked."
   },
   {
    "fieldname": "column_listing",

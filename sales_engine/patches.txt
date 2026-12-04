@@ -14,3 +14,4 @@ sales_engine.patches.demand_search_settings
 sales_engine.patches.rank_max_tokens
 sales_engine.patches.listing_brands
 sales_engine.patches.listed_qty
+sales_engine.patches.drafting_waits_for_claude

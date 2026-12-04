@@ -35,8 +35,8 @@ def request(customer, item, brand=None):
 	if customer != retailer():
 		frappe.throw(f"The Sales Engine runs for {retailer()}; it can't list for {customer}.")
 	candidate = candidate_of(customer, item)
-	if candidate.listing_status == "Drafting":
-		frappe.throw("The listing is being drafted now.")
+	if candidate.listing_status == "Waiting for Claude":
+		frappe.throw("This listing is already waiting for Claude.")
 	brands = [row.brand for row in frappe.get_single("Sales Engine Settings").listing_brands]
 	if brand and brand not in brands:
 		frappe.throw(f"{brand} is not one of your brands: {', '.join(brands)}.")

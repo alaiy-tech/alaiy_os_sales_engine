@@ -20,13 +20,10 @@ class TestToList(IntegrationTestCase):
 		self.candidate = shown_gap()
 		self.items = {row.variant_id: row.item for row in self.candidate.variants}
 		self.detail = patch("alaiy_os_commerce.catalogue_api.detail", return_value=DETAIL)
-		self.enqueue = patch("sales_engine.listing.draft.frappe.enqueue")
 		self.detail.start()
-		self.enqueued = self.enqueue.start()
 
 	def tearDown(self):
 		self.detail.stop()
-		self.enqueue.stop()
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
@@ -38,11 +35,10 @@ class TestToList(IntegrationTestCase):
 	def state(self):
 		return frappe.get_doc("Sourcing Candidate", self.candidate.name)
 
-	def test_to_list_drafts_the_variant_asked_for(self):
+	def test_to_list_leaves_the_variant_asked_for_waiting_for_claude(self):
 		to_list.request(CUSTOMER, self.items["31"])
 		candidate = self.state()
-		self.assertEqual((candidate.listing_items, candidate.listing_status), (self.items["31"], "Drafting"))
-		self.assertEqual(self.enqueued.call_args.kwargs["candidate"], self.candidate.name)
+		self.assertEqual((candidate.listing_items, candidate.listing_status), (self.items["31"], "Waiting for Claude"))
 
 	def test_the_products_other_shortlisted_variants_are_drafted_with_it(self):
 		self.shortlist(self.items["32"])
@@ -65,7 +61,7 @@ class TestToList(IntegrationTestCase):
 
 	def test_asking_again_while_drafting_is_refused(self):
 		to_list.request(CUSTOMER, self.items["31"])
-		self.assertRaisesRegex(frappe.ValidationError, "being drafted now", to_list.request, CUSTOMER, self.items["31"])
+		self.assertRaisesRegex(frappe.ValidationError, "already waiting for Claude", to_list.request, CUSTOMER, self.items["31"])
 
 	def test_an_item_the_sales_engine_did_not_find_is_refused(self):
 		self.assertRaisesRegex(frappe.ValidationError, "not a product the Sales Engine found", to_list.request, CUSTOMER, "_Test Item")
@@ -92,7 +88,7 @@ class TestToList(IntegrationTestCase):
 		self.shortlist(self.items["32"])
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "31"}, {"new_listing": 0, "asin": "B0RED"})
 		self.assertRaisesRegex(frappe.ValidationError, "already on Amazon as B0RED", to_list.request, CUSTOMER, self.items["31"])
-		self.enqueued.assert_not_called()
+		self.assertFalse(self.state().listing_status)
 
 	def test_without_supplier_stock_the_listed_quantity_setting_is_listed(self):
 		self.detail.stop()

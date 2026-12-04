@@ -168,26 +168,21 @@ class TestListingReview(IntegrationTestCase):
 			self.assertTrue(review.preview_create(self.sku)["ready"])
 		self.assertEqual(preview.call_args.args[0], self.sku)
 
-	def test_redraft_queues_the_job(self):
-		with patch("sales_engine.listing.review.frappe.enqueue") as enqueue:
-			self.assertEqual(review.redraft(self.sku), {"queued": True})
-		self.assertEqual(enqueue.call_args.args[0], "sales_engine.listing.draft.run")
-		self.assertEqual(enqueue.call_args.kwargs["candidate"], self.candidate.name)
-		self.assertEqual((enqueue.call_args.kwargs["job_id"], enqueue.call_args.kwargs["deduplicate"]), (f"listing-draft-{self.candidate.name}", True))
-		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Drafting")
+	def test_redraft_leaves_the_product_waiting_for_claude(self):
+		self.assertEqual(review.redraft(self.sku), {"queued": True})
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Waiting for Claude")
 
 	def test_redraft_with_comments_sends_them_with_the_current_draft(self):
 		comments = [{"id": "c1", "text": "Shorter title"}, {"id": "c2", "text": "  "}, {"text": "no id"}]
-		with patch("sales_engine.listing.review.frappe.enqueue") as enqueue:
-			review.redraft(self.sku, frappe.as_json(comments))
-		feedback = enqueue.call_args.kwargs["feedback"]
+		review.redraft(self.sku, frappe.as_json(comments))
+		self.assertEqual(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_status"), "Waiting for Claude")
+		feedback = frappe.parse_json(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_feedback"))
 		# Only comments with an id and some text.
 		self.assertEqual(feedback["comments"], [{"id": "c1", "text": "Shorter title"}])
 		self.assertEqual(feedback["current"]["title"], "Cat Ball Red")
 		self.assertEqual(feedback["current"]["bullets"], ["ONE - a"])
-		with patch("sales_engine.listing.review.frappe.enqueue") as enqueue:
-			review.redraft(self.sku)
-		self.assertIsNone(enqueue.call_args.kwargs["feedback"])
+		review.redraft(self.sku)
+		self.assertIsNone(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_feedback"))
 
 	def test_the_draft_shows_the_last_revision_that_followed_comments(self):
 		self.assertIsNone(review.get_draft(self.sku)["last_revision"])

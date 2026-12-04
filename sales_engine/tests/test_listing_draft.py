@@ -147,11 +147,10 @@ class TestListingDraft(IntegrationTestCase):
 		self.assertRaisesRegex(ValueError, "variant 32 has no Item", drafted, self.candidate, reply())
 
 	def test_photos_are_kept_for_the_review(self):
-		frappe.db.set_single_value("Sales Engine Settings", "listing_edit_photos", 0)
 		drafted(self.candidate, reply())
 		log = self.log()["skus"]
 		row = self.rows()["32"]
-		# The supplier's photo, not an edit, with what the Listing Agent would clean.
+		# The supplier's photo, not an edit, with what Claude would clean.
 		self.assertEqual((row.images[0].image_url, row.images[0].original_url, row.images[0].is_main), (BLUE, None, 1))
 		plan = log[row.name]["photo_plan"]
 		self.assertIn(images.WHITE, plan[BLUE])

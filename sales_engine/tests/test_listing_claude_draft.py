@@ -109,6 +109,17 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		self.assertEqual(run["replies"], {"c1": "Cut to 60 characters"})
 		self.assertIsNone(self.candidate_value("listing_feedback"))
 
+	def test_saving_the_draft_clears_the_claude_session(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "claude_session", "https://claude.ai/code/session_x")
+		draft.save_claude_draft(self.candidate.name, reply())
+		self.assertIsNone(self.candidate_value("claude_session"))
+
+	def test_a_product_stuck_drafting_waits_for_claude_after_the_patch(self):
+		frappe.db.sql("update `tabSourcing Candidate` set listing_status='Drafting' where name=%s", self.candidate.name)
+		from sales_engine.patches import drafting_waits_for_claude
+		drafting_waits_for_claude.execute()
+		self.assertEqual(self.candidate_value("listing_status"), "Waiting for Claude")
+
 	def test_separate_listings_each_ask_approval(self):
 		with patch("sales_engine.listing.draft.amazon_theme", return_value=None):
 			skus = draft.save_claude_draft(self.candidate.name, reply())["skus"]
