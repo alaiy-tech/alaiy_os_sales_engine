@@ -1,5 +1,5 @@
 import frappe
-from alaiy_os_commerce import channels, claude_routine
+from alaiy_os_commerce import channels
 from alaiy_os_commerce.alaiy_os_commerce.doctype.item_shortlist.item_shortlist import update_listing_status
 from alaiy_os_commerce.supplier_item import get_item_images
 from alaiy_os_connector_amazon_sp_api import connections
@@ -127,6 +127,8 @@ def item_values(item):
 
 def queue(candidate, feedback=None):
 	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Waiting for Claude", "listing_feedback": frappe.as_json(feedback) if feedback else None, "claude_session": None})
+	from alaiy_os_commerce import claude_routine
+
 	claude_routine.ask(candidate)
 
 
@@ -218,7 +220,10 @@ def save_claude_draft(candidate, reply):
 	try:
 		skus, log = write_draft(doc, gather(doc, load=False, feedback=feedback), reply, notes)
 	except NeedsBrand as error:
-		frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Needs brand", "listing_error": str(error)})
+		frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Needs brand", "listing_error": str(error), "claude_session": None})
+		customer, items = frappe.db.get_value("Sourcing Candidate", candidate, ["customer", "listing_items"])
+		for item in (items or "").split():
+			update_listing_status(customer, item)
 		return {"needs_brand": str(error)}
 	ask_approvals(doc, skus)
 	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Drafted", "listing_error": None, "listing_feedback": None, "claude_session": None})

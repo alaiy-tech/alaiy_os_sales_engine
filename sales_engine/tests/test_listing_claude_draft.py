@@ -90,10 +90,12 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		self.assertEqual(self.candidate_value("listing_status"), "Waiting for Claude")
 
 	def test_brand_none_asks_the_person_to_pick(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "claude_session", "https://claude.ai/code/session_x")
 		result = draft.save_claude_draft(self.candidate.name, reply(brand="none"))
 		self.assertIn("fits none of your brands", result["needs_brand"])
 		self.assertEqual(self.candidate_value("listing_status"), "Needs brand")
 		self.assertEqual(self.candidate_value("listing_error"), result["needs_brand"])
+		self.assertIsNone(self.candidate_value("claude_session"))
 
 	def test_a_product_not_waiting_is_not_drafted_over(self):
 		draft.save_claude_draft(self.candidate.name, reply())
