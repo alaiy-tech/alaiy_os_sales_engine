@@ -16,6 +16,8 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		set_up_store()
 		store_connection()
 		self.candidate = shown_gap()
+		# Approving the product for listing leaves it waiting for a Claude draft (server_drafting off).
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "listing_status", "Waiting for Claude")
 		self.patches = [
 			patch("sales_engine.listing.copy.write", side_effect=AssertionError("no API call")),
 			patch("sales_engine.listing.images.edit", side_effect=AssertionError("no image edit")),
@@ -93,3 +95,9 @@ class TestListingClaudeDraft(IntegrationTestCase):
 		with self.assertRaises(Exception):
 			draft.save_claude_draft(self.candidate.name, reply(brand="Nobody"))
 		self.assertEqual(self.candidate_value("listing_status"), "Waiting for Claude")
+
+	def test_a_product_not_waiting_is_not_drafted_over(self):
+		draft.save_claude_draft(self.candidate.name, reply())
+		with self.assertRaises(frappe.ValidationError):
+			draft.save_claude_draft(self.candidate.name, reply(title_per_variant={"31": "Second", "32": "Second"}))
+		self.assertEqual(self.listing("31").title, "Cat Ball Red")

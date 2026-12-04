@@ -205,6 +205,8 @@ def draft(candidate):
 
 def save_claude_draft(candidate, reply):
 	doc = frappe.get_doc("Sourcing Candidate", candidate)
+	if doc.listing_status != "Waiting for Claude":
+		frappe.throw(f"{candidate} isn't waiting for a draft (it is {doc.listing_status or 'not approved for listing'}), so this draft wasn't saved over it.")
 	reply = frappe.parse_json(reply) if isinstance(reply, str) else dict(reply or {})
 	notes = [f"Claude: {reply['verdict']}"] if reply.get("verdict") else []
 	notes += [f"Blocker: {text}" for text in reply.get("blockers") or []]
