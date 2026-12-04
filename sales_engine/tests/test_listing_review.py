@@ -64,6 +64,23 @@ class TestListingReview(IntegrationTestCase):
 		self.assertEqual((draft["title"], len(draft["bullets"]), draft["keywords"]), ("Round Cat Ball", 5, ["kitten ball"]))
 		self.assertEqual(frappe.db.get_value("Amazon Product Listing", self.sku, "description"), "New text.")
 
+	def test_live_listing_syncs_keep_no_history(self):
+		frappe.set_user("Administrator")
+		make_property_setter("Amazon Product Listing", None, "track_changes", 1, "Check", for_doctype=True)
+		frappe.clear_cache(doctype="Amazon Product Listing")
+		versions = lambda: frappe.db.count("Version", {"ref_doctype": "Amazon Product Listing", "docname": self.sku})
+		frappe.db.set_value("Amazon Product Listing", self.sku, "asin", "B0LIVE")
+		before = versions()
+		with patch.object(frappe, "in_test", False):
+			listing = frappe.get_doc("Amazon Product Listing", self.sku)
+			listing.title = "Synced title"
+			listing.save(ignore_permissions=True)
+			self.assertEqual(versions(), before)
+			listing.title = "Edited title"
+			listing.flags.updater_reference = review.edited_by("Administrator")
+			listing.save(ignore_permissions=True)
+		self.assertEqual(versions(), before + 1)
+
 	def publish_listing(self):
 		frappe.set_user("Administrator")
 		with patch("alaiy_os_connector_amazon_sp_api.spapi.listings.preview_asin_creation", return_value=READY):

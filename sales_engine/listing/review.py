@@ -34,7 +34,8 @@ def proposal_of(sku):
 
 def shown(row):
 	candidate = candidate_of(row)
-	plans = photo_plans(candidate)
+	runs = listing_runs(candidate)
+	plans = photo_plans(candidate, runs)
 	status = frappe.db.get_value("Sourcing Candidate", candidate, ["listing_status", "listing_error"], as_dict=True) or {}
 	return {
 		"sku": row.name,
@@ -62,7 +63,7 @@ def shown(row):
 		"listing_status": status.get("listing_status") or None,
 		"listing_error": status.get("listing_error") or None,
 		"proposal": proposal_of(row.name),
-		"last_revision": last_revision(candidate),
+		"last_revision": last_revision(candidate, runs),
 	}
 
 
@@ -93,11 +94,20 @@ CLEAN = (
 )
 
 
-def photo_plans(candidate):
+def skip_live_versions(doc, method=None):
+	if not doc.flags.updater_reference and (doc.asin or doc.listing_status != "incomplete"):
+		doc.flags.ignore_version = True
+
+
+def listing_runs(candidate):
+	return (frappe.parse_json(frappe.db.get_value("Sourcing Candidate", candidate, "listing_runs") or "[]") or []) if candidate else []
+
+
+def photo_plans(candidate, runs=None):
 	"""{photo URL: the clean-up the Listing Agent would do} from the candidate's latest draft run."""
 	if not candidate:
 		return {}
-	runs = frappe.parse_json(frappe.db.get_value("Sourcing Candidate", candidate, "listing_runs") or "[]") or []
+	runs = listing_runs(candidate) if runs is None else runs
 	run = next((r for r in reversed(runs) if isinstance(r, dict) and r.get("skus")), None) or {}
 	plans = {}
 	for sku_log in (run.get("skus") or {}).values():
@@ -247,7 +257,8 @@ def change_log(row):
 			kind, summary = "revised", f"Wrote a new draft from {len(feedback)} comment{'' if len(feedback) == 1 else 's'}"
 		else:
 			kind, summary = "drafted", "Wrote the draft"
-		events.append({"at": r["at"], "kind": kind, "actor": "Listing Agent", "summary": summary, "changes": agent_changes.get(n, []), "note": r.get("error")})
+		actor = f"{frappe.utils.get_fullname(r['by'])}'s Claude" if r.get("by") else "Listing Agent"
+		events.append({"at": r["at"], "kind": kind, "actor": actor, "summary": summary, "changes": agent_changes.get(n, []), "note": r.get("error")})
 
 	for p in frappe.get_all(PROPOSAL, filters={"kind": "publish_listing", "sku": row.name}, fields=["status", "creation", "modified", "decided_by", "decided_on", "reject_reason", "error", "dry_run"], order_by="creation asc"):
 		events.append({"at": str(p.creation), "kind": "proposed", "actor": "Sales Engine", "summary": "Sent for approval", "changes": [], "note": None})
@@ -325,12 +336,12 @@ def feedback_for(row, comments):
 	return {"current": current, "comments": comments}
 
 
-def last_revision(candidate):
+def last_revision(candidate, runs=None):
 	"""The candidate's latest draft run that followed reviewer comments: when it ran, its
 	error, the comment ids it was given and the agent's reply to each; None when no run had any."""
 	if not candidate:
 		return None
-	runs = frappe.parse_json(frappe.db.get_value("Sourcing Candidate", candidate, "listing_runs") or "[]")
+	runs = listing_runs(candidate) if runs is None else runs
 	run = next((r for r in reversed(runs or []) if isinstance(r, dict) and r.get("feedback")), None)
 	if not run:
 		return None

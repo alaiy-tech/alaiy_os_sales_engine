@@ -149,6 +149,8 @@ fixtures = [{"dt": "Role", "filters": [["name", "in", ["Admin", "Operations", "B
 # ---------------
 # Hook on document methods and events
 
+doc_events = {"Amazon Product Listing": {"before_save": "sales_engine.listing.review.skip_live_versions"}}
+
 # doc_events = {
 # 	"*": {
 # 		"on_update": "method",
