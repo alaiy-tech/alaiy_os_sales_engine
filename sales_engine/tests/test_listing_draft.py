@@ -95,6 +95,10 @@ class TestListingDraft(IntegrationTestCase):
 			p.stop()
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
+		if hasattr(frappe.local, "claude_routine_asked"):
+			del frappe.local.claude_routine_asked
+		frappe.db.after_commit.reset()
+		frappe.db.after_rollback.reset()
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
 		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
@@ -105,6 +109,13 @@ class TestListingDraft(IntegrationTestCase):
 
 	def log(self):
 		return frappe.parse_json(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "listing_runs"))[-1]
+
+	def test_queue_asks_the_clickers_claude(self):
+		frappe.db.set_value("Sourcing Candidate", self.candidate.name, "claude_session", "https://claude.ai/code/session_old")
+		with patch("alaiy_os_commerce.claude_routine.ask") as ask:
+			draft.queue(self.candidate.name)
+		ask.assert_called_once_with(self.candidate.name)
+		self.assertIsNone(frappe.db.get_value("Sourcing Candidate", self.candidate.name, "claude_session"))
 
 	def test_queue_waits_for_claude_and_starts_no_job(self):
 		with patch("frappe.enqueue") as enqueue:

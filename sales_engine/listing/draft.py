@@ -1,5 +1,5 @@
 import frappe
-from alaiy_os_commerce import channels
+from alaiy_os_commerce import channels, claude_routine
 from alaiy_os_commerce.alaiy_os_commerce.doctype.item_shortlist.item_shortlist import update_listing_status
 from alaiy_os_commerce.supplier_item import get_item_images
 from alaiy_os_connector_amazon_sp_api import connections
@@ -126,7 +126,8 @@ def item_values(item):
 
 
 def queue(candidate, feedback=None):
-	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Waiting for Claude", "listing_feedback": frappe.as_json(feedback) if feedback else None})
+	frappe.db.set_value("Sourcing Candidate", candidate, {"listing_status": "Waiting for Claude", "listing_feedback": frappe.as_json(feedback) if feedback else None, "claude_session": None})
+	claude_routine.ask(candidate)
 
 
 def with_feedback(entry, feedback, log):

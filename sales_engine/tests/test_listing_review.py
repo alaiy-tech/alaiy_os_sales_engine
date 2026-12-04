@@ -48,6 +48,10 @@ class TestListingReview(IntegrationTestCase):
 		self.enqueue.stop()
 		self.no_commit.stop()
 		frappe.db.rollback(save_point="before_test")
+		if hasattr(frappe.local, "claude_routine_asked"):
+			del frappe.local.claude_routine_asked
+		frappe.db.after_commit.reset()
+		frappe.db.after_rollback.reset()
 		frappe.clear_document_cache("Sales Engine Settings", "Sales Engine Settings")
 		frappe.clear_document_cache("Supplier Catalogue API Settings", "Supplier Catalogue API Settings")
 		frappe.clear_document_cache("Sourcing Gates", "Sourcing Gates")
