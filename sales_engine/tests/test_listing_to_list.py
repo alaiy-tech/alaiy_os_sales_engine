@@ -81,7 +81,10 @@ class TestToList(IntegrationTestCase):
 
 	def test_state_reads_the_draft_for_the_product_page(self):
 		self.assertIsNone(to_list.state(CUSTOMER, "_Test Item"))
-		self.assertEqual(to_list.state(CUSTOMER, self.items["31"]), {"status": None, "error": None, "brand": None, "draft": None, "brands": ["Naya", "BlueSailor"]})
+		self.assertEqual(
+			to_list.state(CUSTOMER, self.items["31"]),
+			{"candidate": self.candidate.name, "new_listing": True, "asin": None, "status": None, "error": None, "brand": None, "draft": None, "brands": ["Naya", "BlueSailor"]},
+		)
 		self.candidate.db_set({"listing_status": "Needs brand", "listing_error": "fits none"})
 		self.assertEqual(to_list.state(CUSTOMER, self.items["31"])["status"], "Needs brand")
 		frappe.get_doc({"doctype": "Amazon Product Listing", "name": "3001-FAM", "sku": "3001-FAM", "is_variation_parent": 1}).db_insert()
@@ -93,6 +96,17 @@ class TestToList(IntegrationTestCase):
 		frappe.db.set_value("Sourcing Candidate Variant", {"parent": self.candidate.name, "variant_id": "31"}, {"new_listing": 0, "asin": "B0RED"})
 		self.assertRaisesRegex(frappe.ValidationError, "already on Amazon as B0RED", to_list.request, CUSTOMER, self.items["31"])
 		self.enqueued.assert_not_called()
+		# The product page offers that ASIN instead of writing a new product.
+		state = to_list.state(CUSTOMER, self.items["31"])
+		self.assertEqual((state["new_listing"], state["asin"]), (False, "B0RED"))
+
+	def test_to_list_records_the_request_as_queued(self):
+		from sales_engine.listing import progress
+
+		self.addCleanup(frappe.cache.delete_value, progress._key(self.candidate.name))
+		to_list.request(CUSTOMER, self.items["31"])
+		record = progress.read(self.candidate.name)
+		self.assertEqual((record["state"], record["steps"]), ("queued", []))
 
 	def test_without_supplier_stock_the_listed_quantity_setting_is_listed(self):
 		self.detail.stop()
