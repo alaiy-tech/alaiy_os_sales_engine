@@ -47,9 +47,9 @@ def fail_dead_runs():
 
 
 @frappe.whitelist(methods=["POST"])
-def start_now(products, exact_match=0):
+def start_now(products, exact_match=0, skip_retry=0):
 	frappe.only_for(MANUAL_ROLES)
-	return queue(products, frappe.session.user, exact_match)
+	return queue(products, frappe.session.user, exact_match, skip_retry)
 
 
 def switch(value):
@@ -60,12 +60,12 @@ def switch(value):
 	return 1 if value else 0
 
 
-def queue(products, started_by, exact_match=0):
+def queue(products, started_by, exact_match=0, skip_retry=0):
 	products = asked(products)
 	refuse_if_running()
 	settings = frappe.get_single("Sales Engine Settings")
 	required(settings, "run_timeout_s")
-	frappe.enqueue("sales_engine.sourcing.run.start", queue="long", timeout=settings.run_timeout_s, products=products, started_by=started_by, exact_match=switch(exact_match))
+	frappe.enqueue("sales_engine.sourcing.run.start", queue="long", timeout=settings.run_timeout_s, products=products, started_by=started_by, exact_match=switch(exact_match), skip_retry=switch(skip_retry))
 	return {"products": products, "queued_at": now_datetime()}
 
 
@@ -85,7 +85,7 @@ def refuse_if_running():
 		frappe.throw("A sourcing run is already running.")
 
 
-def start(products=None, started_by=None, exact_match=0):
+def start(products=None, started_by=None, exact_match=0, skip_retry=0):
 	if products is None:
 		fail_dead_runs()
 		if frappe.db.exists("Sourcing Run", {"status": "Running", "started": [">=", today()]}):
@@ -104,6 +104,7 @@ def start(products=None, started_by=None, exact_match=0):
 		"products_asked": products or 0,
 		"started_by": started_by,
 		"exact_match": 1 if exact_match else 0,
+		"skip_retry": switch(skip_retry),
 	}).insert(ignore_permissions=True)
 	frappe.db.commit()
 
@@ -115,7 +116,12 @@ def start(products=None, started_by=None, exact_match=0):
 		save_live(run)
 		frappe.db.commit()
 		try:
-			retry_stopped(run) if module is None else module.run(run)
+			if module is None and run.skip_retry:
+				track(run, "retry", skipped="retries off")
+			elif module is None:
+				retry_stopped(run)
+			else:
+				module.run(run)
 		except NotSet as error:
 			summary = frappe.parse_json(run.summary or "{}")
 			summary.setdefault(step, {})["stopped"] = str(error)
@@ -161,6 +167,7 @@ def latest():
 		"products_asked": run.products_asked,
 		"started_by": get_fullname(run.started_by) if run.started_by else None,
 		"exact_match": run.exact_match,
+		"skip_retry": run.skip_retry,
 		"pulled": summary.get("pull", {}).get("added", 0),
 		"shown": summary.get("rank", {}).get("shown", 0),
 		"stopped_at": [step for step in STEP_NAMES if step in stopped or any(line.startswith(f"{step}: ") for line in errors)],

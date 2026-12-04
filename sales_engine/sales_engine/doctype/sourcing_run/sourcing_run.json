@@ -10,6 +10,7 @@
   "products_asked",
   "started_by",
   "exact_match",
+  "skip_retry",
   "current_step",
   "current_product",
   "progress",
@@ -58,6 +59,13 @@
    "description": "Whether this run found the exact Amazon listing with Google Lens"
   },
   {
+   "fieldname": "skip_retry",
+   "fieldtype": "Check",
+   "label": "Skip retries",
+   "read_only": 1,
+   "description": "Whether this run left products stopped with not enough data alone instead of trying them again"
+  },
+  {
    "fieldname": "current_step",
    "fieldtype": "Data",
    "label": "Current step",
@@ -96,7 +104,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-02 12:00:00.000000",
+ "modified": "2026-12-04 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Engine",
  "name": "Sourcing Run",
