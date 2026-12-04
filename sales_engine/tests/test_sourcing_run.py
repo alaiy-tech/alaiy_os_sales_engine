@@ -145,7 +145,7 @@ class TestSourcingRun(IntegrationTestCase):
 		self.assertIn("never finished", stale.errors)
 		sendmail.assert_called_once()
 
-	def test_a_step_that_fails_after_a_commit_still_finishes_the_run(self):
+	def test_a_product_that_fails_after_a_commit_is_skipped_and_the_run_finishes(self):
 		from alaiy_os_commerce.tests.utils import pin_exchange_rate
 
 		from sales_engine.tests.sourcing_fixtures import gated, mariadb_commit
@@ -166,7 +166,7 @@ class TestSourcingRun(IntegrationTestCase):
 			frappe.db.set_value("Sourcing Candidate", candidate.name, "product_data", frappe.as_json(data))
 
 		def price_values(price_list, cost, currency, weight, run_date=None):
-			if cost == 160:
+			if cost in (2.00, 160):
 				raise ZeroDivisionError("a step broke")
 			return {"price": 902, "saved": {"nlc": 407.8, "sv": 507.34, "svc": 577.34, "sva": 721.68, "asp": 902}}
 
@@ -181,8 +181,8 @@ class TestSourcingRun(IntegrationTestCase):
 				done = frappe.get_doc("Sourcing Run", nightly_run.start())
 		finally:
 			self.no_commit.start()
-		self.assertEqual(done.status, "Failed")
-		self.assertIn("4402", done.errors)
+		self.assertEqual(done.status, "Done")
+		self.assertIn("price: product 4402", done.errors)
 		sendmail.assert_called_once()
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", good.name, "status"), "Shown")
 		self.assertEqual(frappe.db.get_value("Sourcing Candidate", bad.name, ["status", "retry"]), ("Stopped", 1))

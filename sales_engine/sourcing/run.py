@@ -2,7 +2,7 @@ import frappe
 from frappe.utils import add_to_date, get_datetime, get_fullname, now_datetime, today
 
 from sales_engine.sourcing import demand, gates, match, price, pull, rank
-from sales_engine.sourcing.common import INPUT_STATUS, NotSet, advance, note_error, product_title, required, retailer, save_live, track, working_on
+from sales_engine.sourcing.common import INPUT_STATUS, NotSet, advance, count, fail_step, note_error, product_title, recheck_cutoff, required, retailer, save_live, track, working_on
 
 STEPS = [("pull", pull), ("gates", gates), ("match", match), ("demand", demand), ("price", price), ("rank", rank)]
 STEP_NAMES = ["retry", *(step for step, _module in STEPS)]
@@ -127,14 +127,15 @@ def start(products=None, started_by=None, exact_match=0, skip_retry=0):
 			summary.setdefault(step, {})["stopped"] = str(error)
 			run.summary = frappe.as_json(summary)
 		except Exception:
-			note_error(run, f"{step}: {frappe.get_traceback()}")
+			fail_step(run, f"{step}: {frappe.get_traceback()}")
 		finished = now_datetime()
 		track(run, step, finished=str(finished.replace(microsecond=0)), seconds=round((finished - started).total_seconds()))
 		run.save(ignore_permissions=True)
 		frappe.db.commit()
 
 	shown = frappe.db.count("Sourcing Candidate", {"last_run": run.name, "status": "Shown"})
-	run.status = "Failed" if run.errors else "Done"
+	# A product that errored was noted on the run and skipped; only a step that stopped as a whole fails the run.
+	run.status = "Failed" if run.flags.step_failed else "Done"
 	run.finished = now_datetime()
 	run.current_step = None
 	run.current_product = None
@@ -181,34 +182,52 @@ def latest():
 
 
 def retry_stopped(run):
-	names = frappe.get_all("Sourcing Candidate", filters={"customer": retailer(), "status": "Stopped", "retry": 1}, pluck="name")
+	# A product stopped for missing data is checked again only once the recheck window has passed, so the
+	# same products are not re-read and re-judged on every run.
+	filters = {"customer": retailer(), "status": "Stopped", "retry": 1}
+	cutoff = recheck_cutoff()
+	if cutoff:
+		filters["modified"] = ["<", cutoff]
+	names = frappe.get_all("Sourcing Candidate", filters=filters, order_by="modified asc", pluck="name")
 	track(run, "retry", total=len(names), done=0)
 	for name in names:
-		candidate = frappe.get_doc("Sourcing Candidate", name)
-		working_on(run, candidate.offer_id, product_title(candidate), candidate.variant_count)
-		step = candidate.stopped_step
-		if step == "gates":
-			frappe.db.savepoint("sourcing_candidate")
-			try:
-				pull.refresh(candidate)
-			except Exception:
-				frappe.db.rollback(save_point="sourcing_candidate")
-				note_error(run, f"retry: product {candidate.offer_id}: {frappe.get_traceback()}")
-				advance(run, "retry")
-				frappe.db.commit()
-				continue
-		dropped = {row.variant_id for row in candidate.checks if row.step == step and row.result != "pass" and row.variant_id}
-		for row in candidate.variants:
-			if row.variant_id in dropped:
-				row.passed = 1
-		candidate.checks = [row for row in candidate.checks if row.step != step]
-		candidate.status = INPUT_STATUS[step]
-		candidate.stop_reason = None
-		candidate.stopped_step = None
-		candidate.retry = 0
-		candidate.save(ignore_permissions=True)
+		frappe.db.savepoint("sourcing_candidate")
+		try:
+			retried = retry_one(run, frappe.get_doc("Sourcing Candidate", name))
+		except Exception:
+			frappe.db.rollback(save_point="sourcing_candidate")
+			offer_id = frappe.db.get_value("Sourcing Candidate", name, "offer_id")
+			note_error(run, f"retry: product {offer_id}: {frappe.get_traceback()}")
+			count(run, "retry", "error")
+		else:
+			count(run, "retry", "retried" if retried else "unchanged")
 		advance(run, "retry")
 		frappe.db.commit()
+
+
+def retry_one(run, candidate):
+	working_on(run, candidate.offer_id, product_title(candidate), candidate.variant_count)
+	step = candidate.stopped_step
+	candidate.last_run = run.name
+	if step == "gates":
+		before = frappe.parse_json(candidate.product_data or "{}")
+		pull.refresh(candidate)
+		if frappe.parse_json(candidate.product_data) == before:
+			# NayaGlobal still gives the same data, so the gates would stop it for the same reason: keep it
+			# stopped and start its recheck window again.
+			candidate.save(ignore_permissions=True)
+			return False
+	dropped = {row.variant_id for row in candidate.checks if row.step == step and row.result != "pass" and row.variant_id}
+	for row in candidate.variants:
+		if row.variant_id in dropped:
+			row.passed = 1
+	candidate.checks = [row for row in candidate.checks if row.step != step]
+	candidate.status = INPUT_STATUS[step]
+	candidate.stop_reason = None
+	candidate.stopped_step = None
+	candidate.retry = 0
+	candidate.save(ignore_permissions=True)
+	return True
 
 
 def alert(run, shown):

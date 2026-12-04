@@ -1,9 +1,12 @@
+import hashlib
+import json
+
 import frappe
 from alaiy_os_commerce import catalogue_api
 from alaiy_os_commerce.categories import get_categories
 from frappe.utils import add_days, now_datetime
 
-from sales_engine.sourcing.common import NotSet, advance, count, most, note_error, required, retailer, track, working_on
+from sales_engine.sourcing.common import NotSet, advance, count, most, note_error, required, retailer, save_cache, track, working_on
 
 
 def run(run):
@@ -30,23 +33,37 @@ def run(run):
 			count(run, "pull", "unknown category")
 			note_error(run, f"pull: {category} is neither a NayaGlobal category nor a NayaGlobal store")
 			continue
-		sources.append((category, offers(by, category, filters)))
+		cursor = Cursor(customer, category, filters)
+		sources.append((category, offers(by, category, filters, cursor, run)))
 
 	track(run, "pull", total=run.products_asked or settings.products_per_category * len(sources), done=0)
+	seen = set()
 	if run.products_asked:
-		pull_in_turn(run, customer, sources, gates.reshow_days)
-		return
-	for category, summaries in sources:
-		added = 0
-		while added < settings.products_per_category:
-			summary = next(summaries, None)
-			if summary is None:
-				break
-			if take(run, customer, category, summary, gates.reshow_days):
-				added += 1
+		pull_in_turn(run, customer, rotated(sources, run), gates.reshow_days, seen)
+	else:
+		for category, summaries in sources:
+			added = 0
+			while added < settings.products_per_category:
+				summary = next(summaries, None)
+				if summary is None:
+					break
+				if take(run, customer, category, summary, gates.reshow_days, seen):
+					added += 1
+	summary = frappe.parse_json(run.summary or "{}").get("pull", {})
+	if summary.get("listing error") and not summary.get("added"):
+		raise RuntimeError("no product pulled: every NayaGlobal listing the run read failed")
 
 
-def pull_in_turn(run, customer, sources, reshow_days):
+def rotated(sources, run):
+	"""A manual run takes one product from each category in turn and may stop before the last category; each run
+	starts the turn on the next category so the first few categories do not take every run's products."""
+	if not sources:
+		return sources
+	start = frappe.db.count("Sourcing Run", {"name": ["!=", run.name]}) % len(sources)
+	return sources[start:] + sources[:start]
+
+
+def pull_in_turn(run, customer, sources, reshow_days, seen):
 	added = 0
 	while sources and added < run.products_asked:
 		for source in list(sources):
@@ -54,24 +71,73 @@ def pull_in_turn(run, customer, sources, reshow_days):
 				break
 			category, summaries = source
 			for summary in summaries:
-				if take(run, customer, category, summary, reshow_days):
+				if take(run, customer, category, summary, reshow_days, seen):
 					added += 1
 					break
 			else:
 				sources.remove(source)
 
 
-def offers(by, category, filters):
-	page = 1
+CURSOR = "pull cursor"
+
+
+class Cursor:
+	"""Where the last run stopped reading one category's catalogue. NayaGlobal lists a category best sellers
+	first, so starting each run on page 1 would walk past the same products every night; a run starts on the
+	page the one before it stopped on and goes round to page 1 after the last page."""
+
+	def __init__(self, customer, category, filters):
+		self.source = frappe.as_json({"customer": customer, "category": category, "filters": filters})
+		self.name = hashlib.sha1(f"{CURSOR}\n{self.source}".encode()).hexdigest()
+
+	def page(self):
+		value = frappe.db.get_value("Sourcing Cache", self.name, "value")
+		return max(1, frappe.utils.cint((json.loads(value) if value else {}).get("page")))
+
+	def save(self, page):
+		save_cache(self.name, CURSOR, self.source, {"page": page})
+
+
+def offers(by, category, filters, cursor=None, run=None):
+	"""Every offer in the category once, from the cursor's page to the last page, then from page 1 up to it."""
+	first = cursor.page() if cursor else 1
+	page, wrapped = first, first == 1
 	while True:
-		products, has_more = catalogue_api.list_products(by, category, filters, page)
-		yield from products
-		if not has_more or not products:
+		try:
+			products, has_more = catalogue_api.list_products(by, category, filters, page)
+		except NotSet:
+			raise
+		except Exception:
+			if run is None:
+				raise
+			# A listing that times out or is rate limited ends this category for the run, not the whole pull.
+			note_error(run, f"pull: {category} page {page}: {frappe.get_traceback()}")
+			count(run, "pull", "listing error")
 			return
-		page += 1
+		if cursor:
+			cursor.save(page if has_more or products else 1)
+		yield from products
+		if has_more and products:
+			page += 1
+		elif wrapped:
+			if cursor:
+				cursor.save(1)
+			return
+		else:
+			page, wrapped = 1, True
+		if wrapped and page >= first > 1:
+			return
 
 
-def take(run, customer, category, summary, reshow_days):
+def take(run, customer, category, summary, reshow_days, seen=None):
+	offer_id = str(summary["id"])
+	if seen is not None:
+		if offer_id in seen:
+			# The same offer listed again in this run (on a later page, or in another category): it was already
+			# taken or tried, so never read or check it twice in one run.
+			count(run, "pull", "seen earlier this run")
+			return False
+		seen.add(offer_id)
 	if not wanted(customer, summary["id"], reshow_days):
 		count(run, "pull", "already a candidate")
 		return False
